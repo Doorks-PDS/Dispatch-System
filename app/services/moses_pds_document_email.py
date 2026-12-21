@@ -698,7 +698,7 @@ def _sync_sent_document_status(request, snapshot):
     return target
 
 
-def decide(request, proposal_id, approve):
+def decide(request, proposal_id, approve, *, use_saved_recipients=False):
     _guard(request)
     if not isinstance(approve, bool):
         raise HTTPException(422, 'Explicit approval decision required')
@@ -734,11 +734,15 @@ def decide(request, proposal_id, approve):
             row.update(state='stale', decided_at=_now())
             _save(path, rows)
             raise HTTPException(409, 'Saved email review changed; reopen the email preview before sending')
-        fresh = _snapshot(request, snap['kind'], snap['number'], {
+        # The batch board always uses the saved audience. Read it again inside the
+        # send lock so an AP change cannot turn a reviewed default into a manual override.
+        recipients = None if use_saved_recipients else {
             **({'covers_followup': True} if snap.get('covers_followup') else {}),
             'to': snap.get('to_recipients') or [snap['to']],
             'cc': snap.get('cc_recipients') or [],
-        }, approving=True, **({'service_note':snap['service_note']} if snap.get('service_note') else {}))
+        }
+        fresh = _snapshot(request, snap['kind'], snap['number'], recipients, approving=True,
+                          **({'service_note':snap['service_note']} if snap.get('service_note') else {}))
         # Older pending reviews predate the jobsite tax snapshot.
         if 'accounting_source_hash' not in snap:
             fresh.pop('accounting_source_hash', None)

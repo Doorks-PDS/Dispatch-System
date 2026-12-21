@@ -20,6 +20,10 @@ class WorkspaceSessionMiddleware(SessionMiddleware):
         super().__init__(remember_session, **options)
 
     async def __call__(self, scope, receive, send):
+        from app.services.public_boundary import protect
+        return await protect(scope, receive, send, self._session_request, self.session_cookie)
+
+    async def _session_request(self, scope, receive, send):
         navigation = (b"sec-fetch-mode", b"navigate") in scope.get("headers", ())
         if scope["type"] != "http" or navigation or scope.get("path") == "/ui":
             return await super().__call__(scope, receive, send)

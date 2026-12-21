@@ -12,7 +12,7 @@ from test_pds_conversation_615 import ctx
 
 
 @pytest.mark.parametrize(('kind','role'), [('dispatch','office'),('sales_lead','office_admin')])
-def test_saved_date_changes_reporting_period(ctx,kind,role):
+def test_saved_date_changes_reporting_period(ctx,kind,role,monkeypatch):
     req,_=ctx
     req.state.auth_role=role
     store=req.app.state.calendar_store
@@ -24,7 +24,8 @@ def test_saved_date_changes_reporting_period(ctx,kind,role):
     assert store.get_job(job['id'])['completion_forms'][0]['date']=='2027-01-02'
     assert store.get_job(job['id'])['date']==job['date']
     req.state.auth_role='office_admin'
-    req.session['pds_office_report_user']=req.state.auth_user['id']
+    from report_pin_fixture import unlock_reports
+    unlock_reports(req, monkeypatch)
     req.app.state.timecards_store=SimpleNamespace(list=lambda **kw:[])
     def ids(month):
         return [f['id'] for j in pds_office_reports.rollup_month(req,Response(),month)['jobs'] for f in j['completion_forms']]

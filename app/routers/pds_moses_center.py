@@ -428,6 +428,9 @@ def classify(data,extracted,files=()):
         kind='Customer purchase order'
     if kind not in ('Spam','Financial statement') and reading.REMINDER_REPLY.match(data.subject):
         kind='Invoice correspondence'
+    from app.services import pds_po_evidence as evidence
+    if not link_po or not reading.portal_po(data.subject,current):
+        kind=evidence.classify(kind,data.subject,current)
     pickup_pending=kind in ('Shipment','Order confirmation') and pds_shipment_inbox.will_call_method(content)
     if pickup_pending:
         kind='Will-call pickup'
@@ -495,7 +498,8 @@ def classify(data,extracted,files=()):
         reference=first(r'\bservice request\s*(?:number|no\.?|#|:)\s*([A-Z0-9-]*\d[A-Z0-9-]*)',content)
     shipment_tracking=''
     if kind=='Shipment':
-        shipment_tracking=first(r'https?://(?:[\w-]+\.)?fedex\.com/[^\s<>]*?[?&](?:trknbr|tracknumbers?|trackingnumber)=(\d{10,25})\b',content)
+        parcel=evidence.FEDEX_URL.search(content)
+        shipment_tracking=parcel[1] if parcel else ''
     reference_text=' '.join((data.subject,email_request_text(cover),clean,extracted,*files))
     portal=reading.portal_po(data.subject,clean)
     property_name=first(r'^property\s*:\s*([^\r\n]+)',clean) if portal else ''
@@ -528,6 +532,20 @@ def classify(data,extracted,files=()):
     if kind=='Order confirmation' and not vendor_order:
         vendor_order=first(r'\b(?:your order|order confirmation)\s*(?:number|no\.|#)?\s+([A-Z0-9-]*\d[A-Z0-9-]*)\b',data.subject)
         vendor_order=vendor_order or first(r'\byour order\s*(?:number|no\.|#)\s*([A-Z0-9-]*\d[A-Z0-9-]*)\b',current)
+    supplier_po=''
+    if kind in ('Shipment','Order confirmation','Will-call pickup'):
+        references=evidence.tokens(content)
+        if len(references)==1:
+            supplier_po=next(iter(references))
+            if re.search(r'(?i)\bPO-'+re.escape(supplier_po)+r'\b',content):
+                supplier_po='PO-'+supplier_po
+        sales=evidence.vendor_orders(content)
+        if len(sales)==1:
+            vendor_order=next(iter(sales))
+        elif sales or vendor_order.upper().startswith('PO-') or vendor_order in references:
+            vendor_order=''
+        if kind=='Shipment' and not shipment_tracking:
+            shipment_tracking=evidence.tracking_code(content)
     if followup and kind == followup:
         # Keep quoted work orders available in the original, never as a new ticket scope.
         source['inbox_followup'] = True
@@ -537,7 +555,7 @@ def classify(data,extracted,files=()):
                 bid_facts=intake_reading.bid_facts(bid_text) if kind=='Large-scale bid' else {},requested_documents=documents_requested,estimate_review=estimate_review,vendor_order_number=vendor_order,job_reference=reading.job_reference(reference_text),work_order_reference=reference,carrier=carrier,phone=phone or signature.get('phone',''),site_contact=person or signature.get('person',''),kind=kind,suggested_work=suggested_work,customer=onboarding.get('account') or first(r'^(?:customer(?: name)?|company|supplier|client(?: name)?|location name)\s*:\s*([^\r\n]+)',content) or property_name or signature.get('company') or name,address=packet.get('address') or site or fallback_address,
                 contact=reply_address,scope=(packet.get('scope') or work or clean or extracted or data.subject)[:4000],owner='',note='',
                 acceptance=not followup and bool(re.search(r'(?:must|required to|please)\s+accept|accept (?:this |the )?work order',content,re.I)),
-                po_number=requested_billing_po(data.body) if kind=='Estimate approval' else (
+                po_number=requested_billing_po(data.body) if kind=='Estimate approval' else supplier_po or (
                     first(r'\b(?:P\.?O\.?|purchase order)\s*(?:number|no\.?|#|:)\s*[:#]?\s*([\w-]*\d[\w-]*)',content) or first(r'\b(PO-?\d+)\b',content) or first(r'\b(?:PO|purchase order)\s+(\d[\w-]*)',content)),
                 bill_number=first(r'\b(?:bill|invoice)\s*(?:number|no\.?|#|:)\s*[:#]?\s*([\w-]*\d[\w-]*)',content) or first(r'\b(?:bill|invoice)\s+(\d[\w-]*)',content),
                 due_date=first(r'\bdue(?:\s+date)?\s*[:#]?\s*(\d{4}-\d\d-\d\d|\d{1,2}/\d{1,2}/\d{2,4})',content),
@@ -794,7 +812,7 @@ def read_case(req,row):
             billing=pds_billing_replies.assess(row['subject'],row.get('body',''),row.get('sender',''))
             if billing:
                 view.update(billing_review=billing,next_step=billing['summary'])
-        if (view.get('kind')=='Shipment' or view.get('pickup_pending')) and not view.get('order_id'):
+        if view.get('kind') in ('Shipment','Order confirmation','Will-call pickup') and not view.get('order_id'):
             pds_shipment_inbox.describe(req,view)
         context,_=pds_reply_drafts.contextual(view,req)
         if context:view['contextual_reply']=context
@@ -992,6 +1010,12 @@ def store(req,data,source,files=(),warnings=(),auto_route=False,estimate=None,ma
             row.update(kind=label,lane=destination(label),document_change=True,suggested_work='',acceptance=False,
                        next_step='Review requested '+request_info['kind']+' changes')
 
+        # A signed-in office admin may supply an original directly. This authenticates
+        # the intake, never the typed From line, an approval or a change to a customer.
+        if (row.get('entered_by') and not row.get('mail_signal') and not row.get('document_change')
+                and row['kind'] in ('Shipment','Order confirmation','Will-call pickup','Supplier bill',
+                                    'Expense receipt','Financial statement','Payment inquiry')):
+            row['mail_trust']='office'
         if row.get('mail_trust') and not row.get('pickup_pending') and (row['kind'] in ('Shipment','Order confirmation','Will-call pickup','Supplier bill') or
                 row['mail_trust']=='office' and row['kind'] in ('Expense receipt','Financial statement')):
             row.update(auto_intake='pending',evidence_only=True)
@@ -1195,10 +1219,23 @@ async def inbound(req:Request):
     return await run_in_threadpool(receive,req,event)
 
 
+def enter_original(req, actor, item, files=()):
+    from app.services import moses_mail_actions
+    source='manual-'+uuid4().hex
+    ident=store(req,item,source,files,auto_route=True,mail={'entered_by':actor['id']})
+    try:
+        moses_mail_actions.process(req,source)
+    except Exception:
+        # A stored original must not prompt a second upload on filing failure.
+        import logging
+        logging.getLogger(__name__).exception("Saved manual intake needs review")
+        return {'id':ident, 'filing_warning':'Saved. Check the filing status before retrying.'}
+    return {'id':ident}
+
+
 @router.post('/cases')
 def manual(req:Request,payload:Input):
-    admin(req)
-    return {'id':store(req,payload,'manual-'+uuid4().hex,auto_route=True)}
+    return enter_original(req,admin(req),payload)
 
 
 def prepare_existing_inquiries(db,req=None):
@@ -1560,6 +1597,7 @@ def configure_visit(req:Request, ident:str, payload:VisitPermission):
 @router.get('/cases')
 def index(req:Request):
     actor=admin(req)
+    pds_shipment_inbox.recheck(req)
     with database(req) as db:
         prepare_existing_inquiries(db,req)
         rows=[read_case(req,json.loads(r[0])) for r in db.execute('SELECT data FROM cases ORDER BY rowid DESC')]
@@ -1855,6 +1893,7 @@ def morning_review(req:Request):
     actor=access.office(req)
     today=datetime.now(ZoneInfo('America/Los_Angeles'))
     if today.hour<8:return {'show':False}
+    pds_shipment_inbox.recheck(req)
     with database(req) as db:
         db.execute('CREATE TABLE IF NOT EXISTS morning_reviews(actor TEXT PRIMARY KEY, day TEXT NOT NULL)')
         db.execute('BEGIN IMMEDIATE')
@@ -2560,6 +2599,7 @@ def attach_estimate(req:Request,ident:str,payload:AttachEstimate):
 
 
 class BillReview(BaseModel):
+    order_version:str=Field(default='',max_length=64)
     version:int
     order_id:str=Field(min_length=1,max_length=150)
     vendor_order_number:str=Field(default='',max_length=100)
@@ -2609,8 +2649,8 @@ def record_bill(req:Request,ident:str,payload:BillReview):
         row=json.loads(found[0])
         if row.get('routing_pending') or row['state']!='Review' or row['version']!=payload.version or row['kind']!='Supplier bill':
             raise HTTPException(409,'Refresh and review the supplier bill first.')
-        selected=next((p for p in orders.list_orders(req,payables=True)['items'] if p.get('id')==payload.order_id),None)
-        if not selected:raise HTTPException(409,'Select a current purchase order.')
+        from app.services import pds_po_review
+        selected=pds_po_review.selected(orders.list_orders(req,payables=True)['items'],payload.order_id,payload.order_version)
         try:
             date.fromisoformat(payload.bill_date)
             if payload.due_date:date.fromisoformat(payload.due_date)
@@ -2643,7 +2683,7 @@ def record_bill(req:Request,ident:str,payload:BillReview):
 
 @router.post('/manual')
 async def upload_manual(req:Request):
-    admin(req)
+    actor=admin(req)
     from starlette.datastructures import UploadFile
     async with req.form(max_files=8,max_fields=4,max_part_size=120000) as form:
         try:
@@ -2656,10 +2696,11 @@ async def upload_manual(req:Request):
             raw=await file.read(LIMIT-used+1);used+=len(raw)
             if used>LIMIT:raise HTTPException(413,'Attachments exceed 8 MB.')
             files.append((Path(file.filename or 'Attachment').name[:180],raw))
-    return {'id':await run_in_threadpool(store,req,item,'manual-'+uuid4().hex,files,auto_route=True)}
+    return await run_in_threadpool(enter_original,req,actor,item,files)
 
 
 class TrackingReview(BaseModel):
+    order_version:str=Field(default='',max_length=64)
     slip_file_id:str=Field(default='',max_length=150)
     version:int
     order_id:str=Field(min_length=1,max_length=150)
@@ -2673,9 +2714,8 @@ def record_tracking(req:Request,ident:str,payload:TrackingReview):
     actor=admin(req)
     ledger.guard(req,'pds')
     tracking=payload.tracking.strip()
-    imported=None
-    if payload.order_id.startswith('qbpo-'):
-        imported=next((o for o in orders.list_orders(req,payables=True)['items'] if o['id']==payload.order_id),None)
+    from app.services import pds_po_review
+    reviewed=pds_po_review.selected(orders.list_orders(req,payables=True)['items'],payload.order_id,payload.order_version,tracking)
     with database(req) as db:
         db.execute('BEGIN IMMEDIATE')
         found=db.execute('SELECT data FROM cases WHERE id=?',(ident,)).fetchone()
@@ -2702,15 +2742,13 @@ def record_tracking(req:Request,ident:str,payload:TrackingReview):
             row.update(packing_slip_id=slip["id"],job_id=slip.get("job_id",""),job_number=slip.get("job_number",""))
 
         if payload.order_id.startswith('qbpo-'):
-            order=imported
-            if not order:raise HTTPException(404,'Choose a current QuickBooks purchase order.')
+            order=reviewed
             file_original(order)
         else:
             with po_write_lock(req,'pds'), orders._lock:
                 path,_=orders._paths(req,create=False)
                 items=orders._read(path,[])
-                order=next((p for p in items if p.get('id')==payload.order_id),None)
-                if not order:raise HTTPException(404,'Choose a Doorks purchase order.')
+                order=pds_po_review.locked_selection(items,reviewed,tracking)
                 if tracking and order.get("tracking_number") not in (None, "", tracking):
                     known = tracking in (order.get("shipment_notices") or {})
                     same_po = str(row.get("po_number") or "").strip().casefold() == order["po_number"].casefold()

@@ -411,18 +411,22 @@ def _build_document(request, job, document_type, details):
     from app.routers.documents import generate_description_from_data
     if document_type == 'estimate':
         scope = details.get('scope', '').strip()
-        if not scope:
-            scope = '\n'.join(_text(form.get('recommendations') or form.get('additional_recommendations'), 3000)
-                              for form in forms if form.get('ready_to_quote') is True).strip()
-        if not scope:
-            missing.append('Proposed work scope')
-            work = ''
+        if scope:
+            recommendations = [{'ready_to_quote':True, 'recommendations':scope, 'door_location':opening}]
         else:
-            work = generate_description_from_data({'doc_type': 'estimate', 'door_location': opening,
-                'recommendation_forms': [{'ready_to_quote': True, 'recommendations': scope,
-                                         'door_location': opening}]})
+            # Keep selected proposals separate without disclosing incidental field or office notes.
+            keys = ('recommendations','additional_recommendations','additionalRecommendations','recommendation')
+            recommendations = [{k:form[k] for k in (*keys,'door_id','doorId','opening_id','door_location',
+                                'doorLocation','door_type','doorType','ready_to_quote') if k in form}
+                               for form in forms if form.get('ready_to_quote') is True and any(form.get(k) for k in keys)]
+        review = []
+        work = generate_description_from_data({'doc_type':'estimate', 'door_location':opening,
+            'recommendation_forms':recommendations}, office_review=review) if recommendations else ''
+        if not work:
+            missing.append('Proposed work scope')
+        missing.extend(review)
     else:
-        from app.services.pds_invoice_description import invoice_source, invoice_fallback
+        from app.services.pds_invoice_description import invoice_description
         reported = details.get('completed_work', '').strip()
         completed = _confirmed_completed(request, reported)
         if reported and not completed:
@@ -433,10 +437,11 @@ def _build_document(request, job, document_type, details):
             source_data['completion_forms'] = [{'work_performed': completed, 'door_location': opening}]
             source_data['technician_name'] = [str(form.get('technician_name') or form.get('tech_name') or '')
                                                for form in forms if form.get('technician_name') or form.get('tech_name')]
-        source = invoice_source(source_data)
-        if not any(row['completed_work'] for row in source['openings']):
+        review = []
+        work, _ = invoice_description(source_data, office_review=review)
+        missing.extend(review)
+        if not work:
             missing.append('Completed-work notes; proposed repairs cannot establish completed work')
-        work = invoice_fallback(source_data, source)
         if str(job.get('status') or '').strip().casefold() not in ('to be invoiced', 'complete', 'completed', 'done'):
             warnings.append('Job is not marked completed or ready for invoicing; review the completed-work evidence.')
         if job.get('invoice_number'):

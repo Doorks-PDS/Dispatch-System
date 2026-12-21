@@ -375,7 +375,7 @@ def _visible_order(request, item):
 
 
 @router.get('')
-def list_orders(request: Request, payables: bool=False):
+def list_orders(request: Request, payables: bool=False, case_link: bool=False):
     if payables:
         _office_guard(request)
     else:
@@ -403,11 +403,14 @@ def list_orders(request: Request, payables: bool=False):
                         entry=json.loads(case)
                         order=by_id.get(entry['order_id'])
                         if order is not None and entry.get('inbox_folder')!='Trash':
-                            order.setdefault('shipping_updates',[]).append({k:entry.get(k,'') for k in ('subject','kind','tracking','carrier','created','packing_slip_id','job_number','auto_notice')})
+                            order.setdefault('shipping_updates',[]).append({k:entry.get(k,'') for k in ('subject','kind','tracking','carrier','created','packing_slip_id','job_number','auto_notice','vendor_order_number')})
         elif can_view_prices(request):
             from app.services.pds_native_purchase_orders import payable_orders
             items=payable_orders(request,items,include_external=False)
-        return {'items': [_visible_order(request, item) for item in items]}
+    if payables and case_link:
+        from app.services.pds_po_review import annotate
+        annotate(request, items)
+    return {'items': [_visible_order(request, item) for item in items]}
 
 @router.get('/jobs/{job_id}/estimate-parts')
 def job_estimate_parts(job_id: str, request: Request):

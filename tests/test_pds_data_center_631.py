@@ -23,7 +23,7 @@ def source(c, kind, number, issued=False):
         snap = c.sent(doc)["snapshot"]
         snap["pdf_sha256"] = sha256((c.folder/doc["filename"]).read_bytes()).hexdigest()
     c.save()
-    c.request.session["pds_office_report_user"]="user-jason"
+    c.unlock_reports()
     c.request.session["accounting_pin_user"]="user-jason"
     return doc,job
 

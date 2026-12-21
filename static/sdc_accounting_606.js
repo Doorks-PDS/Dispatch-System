@@ -150,7 +150,7 @@
       for (const [title, key, note, action] of [
         ['Sales from orders','net_order_sales','Order totals less refunds · Order dates', () => q('sdcAccountOrders').scrollIntoView({behavior:'smooth'})],
         ['Recorded money received','recorded_receipts','Explicit payment dates · Before customer refunds', () => q('sdcAccountPayments').scrollIntoView({behavior:'smooth'})],
-        ['Net expenses','net_expenses','All expense types · Expenses less refunds', () => go('onExpenses', expenseFilters())],
+        ['Net expenses','net_expenses','All uses, less refunds · Includes '+money(summary.other_uncategorized_expenses)+' in Other / Uncategorized', () => go('onExpenses', expenseFilters())],
         ['Order sales less business expenses','order_sales_less_business_expenses',
           'Business expenses '+money(summary.business_expenses)+' · Personal '+money(summary.personal_expenses)+' · Unclassified '+money(summary.unclassified_expenses),
           () => go('onExpenses',{...expenseFilters(),scope:'business'})],
@@ -254,7 +254,9 @@
           amount.textContent=summary[key]==null?'Needs review':Number(summary[key]).toLocaleString('en-US',{style:'currency',currency:'USD'});
           card.onclick=()=>openAccounting({filters});
         }
-        status.textContent=summary.partial?'Some source records need review. Open a total for details.':'Sales and expenses include recorded refunds.';
+        const usd=key=>Number(summary[key]||0).toLocaleString('en-US',{style:'currency',currency:'USD'});
+        status.textContent='Business '+usd('business_expenses')+' · Personal '+usd('personal_expenses')+' · Unclassified '+usd('unclassified_expenses')+
+          (summary.partial?' · Some records need review.':' · Net of refunds.');
       }catch(error){
         if(!section.isConnected || current!==sequence)return;
         status.textContent='Accounting totals unavailable. ';

@@ -49,3 +49,9 @@
 .atlas-campaign-desk .campaign-target{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(15rem,100%),1fr));gap:.7rem}
 .atlas-campaign-desk .campaign-content,.atlas-campaign-desk .campaign-fields,.atlas-campaign-desk .campaign-card{grid-template-columns:minmax(0,1fr)}
 .atlas-campaign-desk .campaign-content :is(input,select,textarea,label){width:100%;min-width:0;box-sizing:border-box;overflow-wrap:anywhere}
+
+.atlas-po-picker{min-width:0;max-width:100%;overflow-wrap:anywhere}
+.atlas-po-picker summary{cursor:pointer;font-weight:650}
+.atlas-po-picker input[type=search]{display:block;box-sizing:border-box;width:100%;margin:.6rem 0}
+.atlas-po-picker article{display:grid;gap:.35rem;margin:.6rem 0;padding:.75rem;border:1px solid #c2d8d2;border-radius:.65rem}
+.atlas-po-picker article .btn{justify-self:start;max-width:100%;white-space:normal}

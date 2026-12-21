@@ -165,6 +165,7 @@ def normalized(row, source, kind, index, known_people):
             'document_links': raw_links(row), 'authorization_status': text(row.get('authorization_status'), 100),
             'issues': issues, 'issue_codes': codes, 'conflict': False,
             'editable': bool(record_id or source == 'legacy'), 'duplicate_record_ids': [],
+            'po_id': text(row.get('po_id')), 'po_number': text(row.get('po_number')),
             'atlas_ticket_id': text(row.get('atlas_ticket_id')), 'source_record_id': record_id, 'source_index': index}
 
 
@@ -504,7 +505,7 @@ def save_expense(request, payload, record_id=None, *, atlas_ticket_id=None):
     return _write_expense(request,payload,record_id,atlas_ticket_id,request.state.auth_user)
 
 
-def _write_expense(request,payload,record_id,atlas_ticket_id,actor):
+def _write_expense(request,payload,record_id,atlas_ticket_id,actor,*,purchase_link=None):
     from app.routers import workspaces as ws, document_vault as vault
     if not isinstance(payload, dict) or set(payload) - EDITABLE:
         raise HTTPException(422, 'Unsupported expense fields')
@@ -575,6 +576,8 @@ def _write_expense(request,payload,record_id,atlas_ticket_id,actor):
                            created_by_name=text(actor.get('name') or actor.get('username'), 180))
             if atlas_ticket_id:
                 current['atlas_ticket_id'] = atlas_ticket_id
+                if purchase_link:
+                    current.update(po_id=purchase_link['id'],po_number=purchase_link['number'])
             if origin:
                 current.update(legacy_saddleback_key=requested_legacy, legacy_saddleback_id=text(origin[1].get('id')),
                                legacy_record_type=origin[0], source='historical_saddleback', migrated_at=now)

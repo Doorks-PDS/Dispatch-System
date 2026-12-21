@@ -88,7 +88,7 @@ def infer_order(request, item, text):
     """Use printed PO evidence or an exact job, merchant and amount together."""
     import re
     from app.routers import pds_purchase_orders as orders
-    from app.services import pds_supplier_notices as notices, pds_shipment_inbox as inbox
+    from app.services import pds_supplier_notices as notices
     from app.services import pds_operations_settings, pds_quickbooks_purchase_orders as qb, statement_review
     if item.get('po_id') or not pds_operations_settings.read(request)['rules']['link_receipt_po']:
         return
@@ -110,16 +110,12 @@ def infer_order(request, item, text):
         return
     if numbers:
         number=next(iter(numbers))
-        local=[o for o in available if notices.reference(o.get('po_number'))==number]
-        match=inbox.find(request,available,dict(subject=text,body='',kind='Supplier bill',
-                      po_number=item.get('po_number') or number)) if getattr(request,'state',None) else None
-        if match:
-            if match.status!='linked' or match.external or local:
-                return
-            local=[match.order]
-        if len(local)!=1 or local[0] not in candidates:
+        from app.services import pds_po_evidence
+        match=pds_po_evidence.resolve(request,available,dict(subject=text,body='',kind='Supplier bill',
+                                     po_number=item.get('po_number') or number))
+        if match.status!='linked' or match.external or match.order not in candidates:
             return
-        candidates=local
+        candidates=[match.order]
     elif not jobs or not statement_review.cents(item.get('amount')) or re.search(r'(?i)\b(?:PO|purchase order)\b',text):
         return
     else:

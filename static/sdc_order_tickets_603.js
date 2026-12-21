@@ -124,6 +124,18 @@
       overview.append(meta);
       if (options.onEdit) { const actions = element('div', 'sdc603-actions'); actions.append(button('Edit order', () => navigate(options.onEdit, next.order))); overview.append(actions); }
       main.append(overview);
+      if(next.atlas_messages?.length && window.atlasInbox?.detail){
+        const mail=element('details','sdc603-card');
+        mail.append(element('summary','','Atlas Center emails ('+next.atlas_messages.length+')'));
+        for(const item of next.atlas_messages){
+          const link=button([item.received?.slice(0,10),item.subject||'Email'].filter(Boolean).join(' · '),()=>{
+            if(close(true))window.atlasInbox.detail(item.id);
+          });
+          link.style.cssText='display:block;max-width:100%;white-space:normal;overflow-wrap:anywhere;text-align:left;margin-top:.5rem';
+          mail.append(link);
+        }
+        main.append(mail);
+      }
 
       const financial = element('section', 'sdc603-card'); financial.append(element('h3', '', '💳 Payment & cost review'));
       const values = element('dl', 'sdc603-meta');

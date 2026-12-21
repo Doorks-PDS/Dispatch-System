@@ -227,14 +227,12 @@ def answer(brief,question,previous):
 def proposed_lines(request, forms):
     """Prefill only stated return labor and uniquely identified, priced catalog materials."""
     from app.routers.documents import _scope_from_notes
-    from app.services.pds_field_narrative import return_labor
-    from app.services.pds_invoice_description import field_note_text
+    from app.services.pds_field_narrative import proposed_labor
     from app.services.pds_quote_followup import has_scope
 
     catalog=[r for r in pds_technical_library._catalog(request).values()
              if r.get('part_number') and not r.get('catalog_archived') and r.get('item_type','part')=='part']
     evidence=defaultdict(dict)
-    durations=set()
     warnings=[]
     for form in forms:
         location=str(form.get('door_id') or form.get('door_location') or '').strip().casefold()
@@ -257,15 +255,6 @@ def proposed_lines(request, forms):
             count=re.search(r'\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten)\s*[x×]?\s*$',before,re.I)
             qty=matching.quantity(line) if not count else (int(count[1]) if count[1].isdigit() else matching.WORDS.index(count[1].lower())+1)
             if 0<qty<=100000:evidence[part['id']].setdefault(location,set()).add(qty)
-        raw=str(form.get('time_required') or return_labor(field_note_text(form)) or '').strip()
-        if raw:
-            m=re.fullmatch(r'(?:(?:allow|budget)\s+)?(\d+(?:\.\d+)?|one|an?)\s*(hours?|hrs?|minutes?|mins?)(?:\s*(?:[·,/-]|for|of)?\s*(?:a |one |1 |2 |two |single )?(crew|techs?|technicians?|men))?\.?',raw,re.I)
-            if m:
-                count=1 if not m[1][0].isdigit() else float(m[1])
-                hours=count/60 if m[2].lower().startswith('m') else count
-                crew=bool(re.search(r'\b(?:crew|(?:two|2)\s+(?:techs?|technicians?|men))\b',raw,re.I))
-                if 0<hours<=24:durations.add((hours,crew,location))
-            else:warnings.append('Review the proposed labor: '+raw[:100])
     parts=[]
     by_id={p['id']:p for p in catalog}
     for key,openings in evidence.items():
@@ -273,9 +262,7 @@ def proposed_lines(request, forms):
             warnings.append('Confirm the quantity for '+by_id[key]['part_number']+'.');continue
         p=by_id[key]
         parts.append(dict(catalog_part_id=key,code=p['part_number'],description=p.get('description',''),qty=sum(next(iter(q)) for q in openings.values()),rate=float(p['price']),kind='part',taxable=True))
-    labor=None
-    if len(durations)==1:
-        hours,crew,_=durations.pop()
-        labor=dict(hours=hours,crew=crew)
-    elif durations:warnings.append('Compare the reported return visits and crew hours before pricing labor.')
+    labor, review = proposed_labor(forms, suggest_single=True)
+    if review:
+        warnings.append('Confirm proposed time and staffing · ' + review)
     return dict(parts=parts,labor=labor,warnings=list(dict.fromkeys(warnings)))

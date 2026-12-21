@@ -20,7 +20,14 @@ for i,(title,body) in enumerate([
     ('Re: Billing address', 'Please send invoices to ap@example.test instead of old@example.test.')
 ]):
     row=center.Input(sender='customer@example.test',subject=title,body=body)
-    center.store(req,row,'inbound-'+str(i),auto_route=True,mail=dict(mail_to=['inbox@example.test']))
+    mail=dict(mail_to=['inbox@example.test'])
+    if i==1:
+        # Only show a scheduled Web Connector retry when intake really queued it.
+        mail['mail_trust']='office'
+    center.store(req,row,'inbound-'+str(i),auto_route=True,mail=mail)
+    if i==1:
+        from app.services import moses_mail_actions
+        moses_mail_actions.process(req,'inbound-'+str(i))
 """
 
 

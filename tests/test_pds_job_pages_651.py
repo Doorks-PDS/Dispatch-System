@@ -55,7 +55,7 @@ def test_changed_calendar_read_by_other_instance(ctx, tmp_path):
     assert rows[0]["contact"]=="New site manager" and first[1][0].get("contact")!="New site manager"
 
 
-def test_rollup_report_uses_pin_and_form_month(ctx):
+def test_rollup_report_uses_pin_and_form_month(ctx,monkeypatch):
     request,job=ctx
     request.app.state.timecards_store=SimpleNamespace(list=lambda **kwargs: [])
     request.app.state.calendar_store.add_completion_form(job["id"], dict(form_date="2026-12-01",technician_name="Field A",
@@ -65,7 +65,8 @@ def test_rollup_report_uses_pin_and_form_month(ctx):
     assert denied.value.status_code==403
     with pytest.raises(HTTPException):
         data.rollup_data(None,request,None)
-    request.session["pds_office_report_user"]=request.state.auth_user["id"]
+    from report_pin_fixture import unlock_reports
+    unlock_reports(request, monkeypatch)
     response=Response()
     assert len(reports.rollup_month(request,response,"2026-12")["jobs"])==1
     assert response.headers["Cache-Control"]=="no-store"

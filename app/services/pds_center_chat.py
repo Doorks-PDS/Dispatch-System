@@ -182,6 +182,29 @@ def job_review(request,row,work,state,confirmed):
     return row,result,True
 
 
+def _selection_path(request,actor,thread):
+    key=hashlib.sha256((str(actor.get("id",""))+"\0"+thread).encode()).hexdigest()
+    return Path(request.app.state.data_dir)/"moses_pds"/"inbox_chat"/(key+".json")
+
+
+def pause_selection(request,payload):
+    """An intervening settings, staff or research question can bypass the inbox router."""
+    actor=getattr(request.state,"auth_user",None)
+    thread=getattr(payload.task_context,"thread","")
+    if not thread or not isinstance(actor,dict) or not actor.get("id") or not getattr(request.app.state,"data_dir",None):
+        return
+    path=_selection_path(request,actor,thread)
+    if not path.is_file():
+        return
+    with file_transaction(path):
+        if path.exists():
+            paused=json.loads(path.read_text())
+            if not paused.get("paused"):
+                paused.pop("pending_job",None)
+                paused["paused"]=True
+                atomic_write_text(path,json.dumps(paused))
+
+
 def handle(request,payload):
     text=" ".join(payload.message.replace("’","'").split())
     from app.services import statement_review
@@ -191,7 +214,10 @@ def handle(request,payload):
     question=re.sub(r"^(?:hey )?moses[, ]+","",text.casefold().strip(" .!?"))
     pickup=re.fullmatch(r"(?:what(?:'s| is)|anything|which orders are) (?:ready|available) for (?:pick[ -]?up|will[ -]?call)",question)
     filed=re.fullmatch(r"what (?:(?:was|got) (?:automatically filed|filed automatically)|did (?:you|moses) (?:automatically )?file)",question)
-    order_query=re.fullmatch(r"(?:where(?:'s| is)|what about|check|status of|any updates? (?:on|for)) po[ #-]*(\d+)",question)
+    from app.services import office_purchase_chat as purchasing
+    order_query=purchasing.query(text, 'pds')
+    order_followup=purchasing.FOLLOW.fullmatch(question)
+    cancel_selection=purchasing.CANCEL.fullmatch(question)
     attention=re.fullmatch(r"what (?:still )?needs (?:my|our) attention(?: today| this morning)?",question)
     review_pile = attention or re.fullmatch(r"(?:hey moses[, ]+)?(?:what(?:'s| is) (?:still )?(?:in (?:my |our |the )?review pile|waiting (?:for|on) (?:me|us))|(?:show|open|check)(?: me)? (?:my |our |the )?review pile)[?.! ]*", text, re.I)
     overview = (CENTER.search(text) and re.search(
@@ -208,7 +234,7 @@ def handle(request,payload):
     no_contact=text.lower().strip(".! ") in {"no on-site contact","no site contact"}
     from app.services import reply_windows
     timing_question = not re.search(r"\b(?:sdc|atlas)\b", text, re.I) and reply_windows.CHAT.fullmatch(text)
-    follow=bool(timing_question or resume or choice or edit or action or preview or confirm or no_contact or BRIEF.fullmatch(text) or REPLY_PREVIEW.fullmatch(text) or DETAIL.fullmatch(text) or RELATED.fullmatch(text) or NEXT_STEP.fullmatch(text) or VISIT_COST.fullmatch(text))
+    follow=bool(order_followup or cancel_selection or timing_question or resume or choice or edit or action or preview or confirm or no_contact or BRIEF.fullmatch(text) or REPLY_PREVIEW.fullmatch(text) or DETAIL.fullmatch(text) or RELATED.fullmatch(text) or NEXT_STEP.fullmatch(text) or VISIT_COST.fullmatch(text))
     thread=getattr(payload.task_context,"thread","")
     turn=getattr(payload.task_context,"turn","")
     actor=getattr(request.state,"auth_user",None) or {}
@@ -216,8 +242,8 @@ def handle(request,payload):
         if inbox_question(text):
             raise HTTPException(403,"A signed-in PDS office administrator is required.")
         return None
-    key=hashlib.sha256((str(actor.get("id",""))+"\0"+thread).encode()).hexdigest()
-    path=Path(request.app.state.data_dir)/"moses_pds"/"inbox_chat"/(key+".json")
+    path=_selection_path(request,actor,thread)
+    request.state.inbox_checked=True
     explicit=not re.search(r"\b(?:sdc|atlas)\b",text,re.I) and (
         pickup or filed or order_query or overview or review_pile or reviewed_mail or inbox_question(text) or LOOKUP.fullmatch(text.strip(" .?!")) or
         re.search(r"\bmoses cent(?:er|re)\b",text,re.I) and re.search(r"summary|overview|status|going on|across",text,re.I))
@@ -227,13 +253,7 @@ def handle(request,payload):
         explicit=True
     if getattr(payload.task_context,"attachment_id",None) or getattr(payload.job_context,"job_id","") or not (explicit or follow and prior):
         if prior:
-            with file_transaction(path):
-                if path.exists():
-                    paused=json.loads(path.read_text())
-                    paused.pop("pending_job",None)
-                    if not paused.get("paused"):
-                        paused["paused"]=True
-                        atomic_write_text(path,json.dumps(paused))
+            pause_selection(request,payload)
         return None
     center.admin(request)
     # Bare references are only meaningful within a real, account-scoped conversation.
@@ -245,7 +265,9 @@ def handle(request,payload):
             if replay["text"]!=text:
                 raise HTTPException(409,"This message ID was already used")
             return replay["response"]
-        if state.get("paused") and follow and not resume:
+        if state.get("paused") and follow and not resume and not cancel_selection:
+            if order_followup or choice or action=="reply" or REPLY_PREVIEW.fullmatch(text):
+                return dict(workspace="pds",read_only=True,answer="Choose a message in Moses Center first. No reply was prepared.")
             return None
         state.pop("paused",None)
         if turn and state.get("turn")==turn:
@@ -253,6 +275,13 @@ def handle(request,payload):
                 raise HTTPException(409,"This message ID was already used")
             return state["response"]
         options=state.get("options",[])
+        if cancel_selection:
+            if not options:
+                return None
+            state.update(options=[],selected=None,paused=True)
+            state.pop('pending_job',None)
+            atomic_write_text(path,json.dumps(state))
+            return {"workspace":"pds","read_only":True,"answer":"Cleared the inbox selection. No messages changed."}
         if follow and not options:
             return {"workspace":"pds","answer":"Which inquiry? Ask me to search Moses Center for its subject, customer or PO.","read_only":True}
         with center.database(request) as db:
@@ -261,7 +290,7 @@ def handle(request,payload):
                 index=state.get("selected")
                 if choice:
                     index=office_conversation.selection(choice[1],index,len(options))
-                if index is None and len(options)==1:
+                if index is None and not choice and len(options)==1:
                     index=0
                 if index is None or not 0 <= index < len(options):
                     return {"workspace":"pds","read_only":True,"answer":"Choose an inquiry from the results first. For example, say “open the first inquiry”."}
@@ -274,7 +303,12 @@ def handle(request,payload):
         if follow:
             if not row or row["state"]=="Trash" or row.get("inbox_folder")=="Trash":
                 return {"workspace":"pds","read_only":True,"answer":"That inquiry is no longer available. Search Moses Center again."}
+            if (REPLY_PREVIEW.fullmatch(text) or choice and choice[2]) and row["version"]!=ref["version"]:
+                return dict(workspace="pds",read_only=True,navigation=[link(row)],
+                            answer="The message changed. Check the updated ticket before preparing a reply.")
             result=detail(row)
+            if order_followup:
+                result['answer']=row['subject']+'\n'+purchasing.followup(purchasing.bill_links(request,[row])[0])
             if BRIEF.fullmatch(text):
                 result['answer']=inquiry_brief(row)
             if REPLY_PREVIEW.fullmatch(text) or choice and choice[2]:
@@ -387,11 +421,12 @@ def handle(request,payload):
                     title=f"{len(items)} open orders with a verified pickup notice."
                 elif filed:
                     items=[r for r in eligible if r['state'] in ('Approved','Resolved') and (r.get('auto_notice') or r.get('auto_shipment') or (r.get('auto_filing') and not r['auto_filing'].get('approved_by')))]
-                    title=f"I filed {len(items)} messages automatically."
+                    title=f"I filed {len(items)} message{'s' if len(items)!=1 else ''} automatically."
                 else:
-                    items=[r for r in eligible if order_query[1] in notices.PO.findall(r['subject']+' '+r.get('body','')) or notices.reference(r.get('po_number'))==order_query[1]]
-                    title=f"PO-{order_query[1]} · {len(items)} messages, {sum(r['state']=='Review' for r in items)} awaiting review."
+                    title,items=purchasing.lookup(request,'pds',eligible,order_query)
                 def description(r):
+                    if order_query or r.get('auto_shipment'):
+                        return purchasing.describe(r)
                     status='Needs review' if r['state']=='Review' else 'Linked' if r.get('auto_notice') else 'Filed' if r.get('auto_filing') else r['state']
                     eta=r.get('shipment_eta')
                     return ' · '.join(filter(None,[r.get('po_number'),r['kind'],r.get('tracking'),'Expected '+eta if eta else '',status]))

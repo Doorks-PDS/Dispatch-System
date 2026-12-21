@@ -8,15 +8,16 @@ from typing import Annotated, Optional
 
 import httpx
 from fastapi import APIRouter, File, Form, Header, HTTPException, Request, UploadFile
+from starlette.concurrency import run_in_threadpool
 
-from app.services import dispatch_files
+from app.services import dispatch_files, pds_dispatch_directory
 from app.services.pds_dispatch_scope import concise_scope, labeled_customer_order
 from app.services.pds_intake_date import explicit_visit_date
 
 router = APIRouter(prefix="/dispatch-ai", tags=["dispatch-ai"])
 ALLOWED = {".pdf": "application/pdf", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp"}
 MAX_BYTES = 12 * 1024 * 1024
-FIELDS = ("customer", "address", "caller_name", "contact", "phone", "email", "po_number", "estimate_number", "invoice_number", "job_number", "job_notes", "office_notes", "date")
+FIELDS = ("customer", "address", "caller_name", "contact", "phone", "cell_phone", "email", "po_number", "estimate_number", "invoice_number", "job_number", "job_notes", "office_notes", "date")
 
 @router.post("/extract")
 async def extract(request: Request, file: Optional[UploadFile] = File(default=None), email_text: str = Form(default=""), x_api_key: Optional[str] = Header(default=None),
@@ -30,6 +31,13 @@ async def extract(request: Request, file: Optional[UploadFile] = File(default=No
     if thread_question and request.session.get("active_platform") != "pds":
         raise HTTPException(403, "Select PDS to read this email.")
     pds = request.scope.get("session", {}).get("active_platform", "pds") == "pds"
+    async def intake(fields,warnings=None):
+        result={"ok":True,"fields":fields,"explicit_visit_date":visit_date,
+                "review_required":["customer","address"],"warnings":warnings or [],
+                "message":"No job was created. Verify the extracted details before saving."}
+        if pds and request.scope.get("session",{}).get("active_platform")=="pds":
+            return await run_in_threadpool(pds_dispatch_directory.attach,request,result,pds)
+        return result
     visit_date = explicit_visit_date(schedule_instruction) if pds and schedule_instruction else ""
     suffix = None
     if file:
@@ -52,14 +60,13 @@ async def extract(request: Request, file: Optional[UploadFile] = File(default=No
                 if pds:
                     fields["date"] = visit_date
                     fields["job_notes"]=concise_scope(fields.get("job_notes",""))
-                return {"ok":True,"fields":fields,"explicit_visit_date":visit_date,"review_required":["customer","address"],"warnings":[]}
+                return await intake(fields)
     if len(email_text) > 30000:
         raise HTTPException(400, "This thread exceeds 30,000 characters. Paste the current request and its relevant replies.")
     if pds and file is None and email_text and not thread_question:
-        order=labeled_customer_order(email_text)
+        order=labeled_customer_order(email_text) or pds_dispatch_directory.labeled_request(email_text)
         if order:
-            return {"ok":True,"fields":{**order,"date":visit_date},"explicit_visit_date":visit_date,
-                    "review_required":["customer","address"],"warnings":[]}
+            return await intake({**order,"date":visit_date})
     content = [{"type": "input_text", "text": (
         "Extract job details from the supplied customer work order, estimate, email, or staff-dictated intake notes. "
         "Return ONLY a JSON object with these string keys: " + ", ".join(FIELDS) + ". " +
@@ -73,6 +80,8 @@ async def extract(request: Request, file: Optional[UploadFile] = File(default=No
         "Distinguish the billing customer from the tenant, property manager and service location. "
         "caller_name is the named person who called or requested service. contact is the named on-site contact. "
         "Extract customer only when the party requesting/paying for service is explicit. "
+        "Keep the customer's original business name, DBA or branch. A person signing for a company is a contact, not the company. "
+        "Use the site contact's phone, cell_phone and email only, never the forwarding employee's details. "
         "Extract address only when clearly labeled as job site/service location, never from email signatures, billing or mailing addresses. "
         "If multiple candidate customers or addresses appear, leave the corresponding field empty. "
         "Identify the current actionable request in an email thread. Apply explicit later corrections. "
@@ -133,7 +142,7 @@ async def extract(request: Request, file: Optional[UploadFile] = File(default=No
     else:warnings.append('Customer not confidently identified; select manually.')
     if fields['address']:warnings.append('Confirm this is the service address, not a billing or signature address.')
     else:warnings.append('Service address not confidently identified; select manually.')
-    return {"ok": True, "fields": fields, "explicit_visit_date": visit_date, "review_required": ["customer", "address"], "warnings": warnings, "message": "No job was created. Verify the extracted details before saving."}
+    return await intake(fields,warnings)
 
 
 

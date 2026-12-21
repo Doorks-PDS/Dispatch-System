@@ -22,7 +22,7 @@ from app.services.pds_document_activity import _linked_job
 from app.services.pds_quote_followup import has_scope
 from app.services.pds_roles import OFFICE_ROLES
 from app.services.pds_lead_customer import account_candidate
-from app.services.pds_invoice_description import COMPLETION_MARKER, invoice_description
+from app.services.pds_invoice_description import invoice_description
 from app.services.pds_field_visits import service_day
 from app.services.pds_proposal_review import field_tool, paired_threshold_scope
 from app.services.pds_sick_leave import office_today
@@ -195,7 +195,7 @@ def record_upload(request, kind, number, version, uploaded, method="upload"):
     return {"uploaded": uploaded and method=="upload", "method": method if uploaded else ""}
 
 
-def rows(request, saved=False):
+def rows(request, saved=False, *, focus=None):
     guard(request)
     jobs, work, links, sent, deposits = snapshot(request)
     uploads = read_packet(upload_log(request))
@@ -219,7 +219,7 @@ def rows(request, saved=False):
         return bool(overrides.get(cid,{}).get(kind,customer_delivery.defaults(record.get("customer"))[kind]))
 
     supplier_needs = {}
-    if request.state.auth_role in {"office","office_admin"}:
+    if request.state.auth_role in {"office","office_admin"} and (not focus or focus[1]=="estimate"):
         supplier_needs = {r["id"]:r["needs"] for r in pricing_flags.queue(request)["items"]}
 
     pending = {(ident,kind) for ident,kinds in work.items() for kind in kinds}
@@ -235,7 +235,8 @@ def rows(request, saved=False):
         for ident,kind in links:
             work.setdefault(ident,set()).add(kind)
         folder = Path(request.app.state.data_dir)/"moses_pds"/"billing_board"
-        for path in folder.glob("*.json"):
+        paths = [packet_path(request,*focus)] if focus else folder.glob("*.json")
+        for path in paths:
             packet = read_packet(path)
             ident = packet.get("editor",{}).get("job_id")
             if ident not in jobs or packet.get("number"):
@@ -245,12 +246,16 @@ def rows(request, saved=False):
                     work.setdefault(ident,set()).add(kind)
 
     for ident,kinds in work.items():
+        if focus and focus[0]!=ident:
+            continue
         job = jobs[ident]
         cid = account_candidate(job,customers)
         if cid not in accounts:
             accounts[cid] = qb_link(request,{**job,"customer_id":cid})
         billing_id = cid if job.get("customer_id") or accounts[cid] else ""
         for kind in kinds:
+            if focus and focus[1]!=kind:
+                continue
             archive_only=(ident,kind) not in pending
             key = source_key(job,kind)
             path = packet_path(request,ident,kind)
@@ -357,7 +362,7 @@ def rows(request, saved=False):
                     supplier_holds=supplier_holds,issues=list(dict.fromkeys(issues)),qb=bool(accounts[cid]),upload=bool(upload),multi=bool(multi),
                     email_ready=bool((doc or packet) and not issues and accounts[cid] and not upload and not uploaded and not deferred and not archive_only),
                     previous_scope=prior_scope,estimate_choices=[e["number"] for e in links[ident,"estimate"]] if kind=="invoice" else []))
-    if saved:
+    if saved and not (focus and focus[0]):
         # Standalone native documents have no calendar queue. Open them in the normal document editor.
         represented={(row["kind"],row["number"]) for row in result if row["number"]}
         linked_numbers={(kind,d["number"]) for (_,kind),docs in links.items() for d in docs}
@@ -423,7 +428,7 @@ def other_drafts(request):
 
 
 def locate(request, kind, job_id, number, revision, *, saved=False):
-    row=next((r for r in rows(request,saved=saved) if (r["job_id"],r["kind"],r["number"])==(job_id,kind,number)),None)
+    row=next((r for r in rows(request,saved=saved,focus=(job_id,kind)) if (r["job_id"],r["kind"],r["number"])==(job_id,kind,number)),None)
     if not row or row.get("revision")!=revision:
         raise HTTPException(409,"The draft, job or QuickBooks link changed. Refresh the board.")
     return row
@@ -433,7 +438,7 @@ def line(code, description, qty, rate, kind, taxable=False, **fields):
     return dict(code=code,description=description,qty=qty,rate=rate,kind=kind,taxable=taxable,**fields)
 
 
-def build(request, job, kind):
+def build(request, job, kind, *, field_checks=None):
     guard(request)
     forms=form_sources(job,kind)
     pricing=request.app.state.pricing_store.load()
@@ -441,15 +446,22 @@ def build(request, job, kind):
     wording=documents.auto_description({**data,"job_id":job["id"]},request,None)
     work=wording.get("description","")
     issues, items=list(wording.get("office_review") or []), []
+    if field_checks is not None:
+        field_checks.extend(issues)
     from app.services import pds_consumables as supplies
     allowance=supplies.for_forms(forms,kind=="invoice")
     followups=[]
     if kind=="invoice":
         facts=brief.prepare(request,job)
         issues.extend(facts["warnings"])
-        for v in facts["labor"]:
+        trip_dates = re.findall(r"(?m)^Trip [0-9]+ · (\d{4}-\d{2}-\d{2})", work)
+        label_trips = len(trip_dates)>1 and trip_dates == [v["date"] for v in facts["labor"]]
+        for index, v in enumerate(facts["labor"], 1):
             code="CREW" if v["crew"] else "LABOR"
-            items.append(line(code,("Crew" if v["crew"] else "Single tech")+" labor · "+v["date"],v["hours"],
+            label = ("Crew" if v["crew"] else "Single tech")+" labor · "
+            if label_trips:
+                label += f"Trip {index} · "
+            items.append(line(code,label+v["date"],v["hours"],
                               pricing.get("crew_labor" if v["crew"] else "labor"),"labor"))
         trips=1 if facts["labor"] else 0
         if trips:
@@ -509,17 +521,15 @@ def build(request, job, kind):
         for entry in pricing_flags.for_jobs(request,[job])["items"]:
             if entry["id"]==job["id"]:
                 issues.extend("Supplier pricing · "+n["assembly"]+" · "+n["status"].replace("_"," ") for n in entry["needs"] if n["status"] not in ("quote_received","ready_for_estimate"))
-        hours_reported = [str(f["time_required"]).strip() for f in forms if f.get("time_required")]
-        labor = re.fullmatch(r"(\d+(?:\.\d+)?)\s*(hours?|hrs?|h|minutes?|mins?)\s*[,·/-]?\s*(single(?: tech(?:nician)?)?|(?:one|1) tech(?:nician)?|crew|(?:two|2) (?:tech(?:nician)?s|men|guys))", hours_reported[0], re.I) if len(hours_reported)==1 else None
-        hours=float(labor[1])/(60 if labor[2].lower().startswith("min") else 1) if labor else 0
-        if 0<hours<=24:
-            crew = labor[3].lower().startswith(("crew","two","2"))
+        from app.services.pds_field_narrative import proposed_labor
+        plan, stated = proposed_labor(forms)
+        if plan:
+            hours, crew = plan['hours'], plan['crew']
             items.extend([line("CREW" if crew else "LABOR","Crew labor" if crew else "Single tech labor",
                                hours,pricing.get("crew_labor" if crew else "labor"),"labor"),
                           line("TRIP","Trip Charge",1,pricing.get("trip"),"trip"),
                           line("FUEL","Fuel Surcharge",1,pricing.get("fuel"),"fuel")])
         else:
-            stated=" / ".join(dict.fromkeys(hours_reported))
             issues.append("Confirm proposed labor and pricing"+(" · "+stated[:400] if stated else "."))
     if allowance and not any(supplies.CODE.fullmatch(str(i.get('code','')).strip()) for i in items):
         if not allowance['large']:
@@ -621,7 +631,8 @@ def prepare(request,kind,job_id,revision,estimate_number="", *, personal=False):
         if estimate_number and current["editor"].get("source_estimate_number")!=estimate_number:
             raise HTTPException(409,"An invoice draft already exists. Open it to review its source.")
         return {**current,"version":signature(current)}
-    editor,issues=build(request,{**job,"customer_id":row["billing_id"]},kind)
+    field_checks=[]
+    editor,issues=build(request,{**job,"customer_id":row["billing_id"]},kind,field_checks=field_checks)
     with file_transaction(path):
         other=current_packet(job,kind,path)
         if other:
@@ -646,12 +657,13 @@ def prepare(request,kind,job_id,revision,estimate_number="", *, personal=False):
                         editor[field]=estimate[field]
                 if str(estimate.get("terms") or "").strip() and not remaining["deposit_number"]:
                     editor["terms"]=estimate["terms"]
-                if remaining["deposit_number"]:
-                    editor["work"]="Invoice Includes - Remaining work for estimate "+estimate_number+" (materials deposit "+remaining["deposit_number"]+")"
-                elif not editor.get("work"):
-                    editor["work"]="Invoice Includes - Work completed under estimate "+estimate_number+"\n\n"+COMPLETION_MARKER
-                # The confirmed estimate supplies the quantities and prices for this draft.
-                issues=blockers(editor)
+                if remaining["deposit_number"] and editor.get("work"):
+                    heading, _, narrative = editor["work"].partition("\n\n")
+                    detail = f"Remaining work for estimate {estimate_number} (materials deposit {remaining['deposit_number']})"
+                    editor["work"]="\n\n".join(filter(None,(heading,detail,narrative)))
+                # A source estimate provides pricing, not evidence of a completed visit.
+                # Never drop reported contradictions when substituting its agreed lines.
+                issues=list(dict.fromkeys([*blockers(editor), *field_checks]))
         if source_key(queue.job_index(request)[job_id],kind)!=row["source"]:
             raise HTTPException(409,"Job changed while preparing the draft.")
         packet=dict(editor=editor,issues=issues,source=row["source"],save_key=uuid.uuid4().hex,created_by=actor(request),created_by_id=request.state.auth_user.get("id",""))
@@ -774,6 +786,9 @@ def send(request,kind,job_id,number,proposal_id,fingerprint):
     if (proposal.get("state")!="pending" or proposal.get("resend_of") or proposal.get("fingerprint")!=fingerprint or
             (snap.get("job_id"),snap.get("kind"),snap.get("number"))!=(job_id,kind,number)):
         raise HTTPException(409,"This email review changed or was already processed.")
+    preview=mail.preview(request,kind,number)
+    if any(preview.get(key)!=snap.get(key) for key in ("to_recipients","cc_recipients")):
+        raise HTTPException(409,"The saved recipients changed. Review this email again.")
     return mail.decide(request,proposal_id,True)
 
 

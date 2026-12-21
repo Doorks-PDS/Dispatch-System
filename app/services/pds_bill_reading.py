@@ -5,7 +5,7 @@ from datetime import datetime
 TOKEN = r'(?=[A-Z\d./-]*\d)[A-Z\d]+(?:[./-][A-Z\d]+)*'
 SEP = r'[ \t]*(?:(?:number|num\.?|no\.?|ref(?:erence)?|#)[ \t]*)?[:#]?[ \t]*(?:\n[ \t]*)?'
 REFS = {
-    'po_number': r'(?:purchase order|P\.?O\.?)(?![a-z])',
+    'po_number': r'(?:purchase order|P[./]?O\.?)(?![a-z])',
     'vendor_order_number': r'(?:(?:sales|supplier|vendor|confirmation|our)\s+order|order(?!\s+(?:date|total|confirmation\b(?!\s*(?:#|no\.|number)))))',
     'bill_number': r'(?:invoice|bill)(?!\s+(?:date|total|amount|due|PO-))',
 }

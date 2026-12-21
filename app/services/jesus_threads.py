@@ -107,6 +107,7 @@ def respond(request,payload,run):
         last = data["turns"][-1] if data["turns"] else {}
         request.state.sdc_quote = data.get("sdc_quote",{})
         request.state.atlas_finance_active = bool(last.get("atlas_finance_active"))
+        request.state.sdc_navigation = last.get("sdc_navigation",[])
         request.state.atlas_mail_context = data.get("atlas_mail_context",{})
         request.state.atlas_mail_links = last.get("atlas_mail_links", [])
         request.state.atlas_browser_links = last.get("atlas_browser_links", [])
@@ -141,6 +142,8 @@ def respond(request,payload,run):
             data["atlas_mail_context"] = result["atlas_mail_context"]
         elif data.get("atlas_mail_context"):
             data["atlas_mail_context"]["paused"] = True
+        if result.get("sdc_navigation"):
+            data["turns"][-1]["sdc_navigation"]=result.pop("sdc_navigation")
         if result.get("navigation"):
             data["turns"][-1]["navigation"] = result["navigation"]
         if result.get("atlas_mail_links"):

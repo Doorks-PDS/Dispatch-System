@@ -2,6 +2,8 @@
 import csv
 import io
 import re
+from report_pin_fixture import sample_pin
+REPORT_PIN = sample_pin()
 
 from browser_moses_office_662 import FIXTURE_SERVER, run_fixture, sync_playwright
 from playwright.sync_api import expect
@@ -42,7 +44,7 @@ def check(base, chrome, screenshots):
         page.set_default_timeout(8500);page.goto(base+"/ui")
         def nav(selector):page.locator(selector).evaluate("b=>b.click()")
         def unlock():
-            page.get_by_label("Office PIN").fill("2005")
+            page.get_by_label("Office PIN").fill(REPORT_PIN)
             page.get_by_role("button",name="Unlock",exact=True).click()
         def close():page.locator(".overlay .drawer-close:visible").last.click()
         nav("#navDataCenter");page.locator("[data-tab=payroll]").click();unlock()
@@ -219,4 +221,4 @@ def check(base, chrome, screenshots):
         browser.close()
 
 
-if __name__=="__main__":run_fixture(SERVER,check)
+if __name__=="__main__":run_fixture("import os\nos.environ['PDS_OFFICE_REPORT_PIN']="+repr(REPORT_PIN)+"\n"+SERVER,check)

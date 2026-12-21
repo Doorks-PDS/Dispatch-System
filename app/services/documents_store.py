@@ -67,20 +67,20 @@ def normalize_document_reference(value: Any) -> str:
     return text
 
 
-def _reference_lines(text: str, max_width: float) -> List[str]:
+def _reference_lines(text: str, max_width: float, font_name="Helvetica", font_size=9) -> List[str]:
     """Wrap reference text without clipping long, unbroken customer numbers."""
     lines: List[str] = []
     line = ""
     for word in text.split():
         trial = f"{line} {word}".strip()
-        if stringWidth(trial, "Helvetica", 9) <= max_width:
+        if stringWidth(trial, font_name, font_size) <= max_width:
             line = trial
             continue
         if line:
             lines.append(line)
             line = ""
         for char in word:
-            if line and stringWidth(line + char, "Helvetica", 9) > max_width:
+            if line and stringWidth(line + char, font_name, font_size) > max_width:
                 lines.append(line)
                 line = ""
             line += char
@@ -114,19 +114,7 @@ def _wrap_text(text: str, font_name: str, font_size: int, max_width: float) -> L
         return [""]
     out: List[str] = []
     for raw_line in text.splitlines() or [""]:
-        words = raw_line.split()
-        if not words:
-            out.append("")
-            continue
-        current = words[0]
-        for word in words[1:]:
-            trial = f"{current} {word}"
-            if stringWidth(trial, font_name, font_size) <= max_width:
-                current = trial
-            else:
-                out.append(current)
-                current = word
-        out.append(current)
+        out.extend(_reference_lines(raw_line, max_width, font_name, font_size) or [""])
     return out or [""]
 
 
@@ -388,6 +376,9 @@ class DocumentsStore:
         info_rows = []
         for label, value in info:
             lines = _reference_lines(str(value or ""), right_box_w - 86) or [""]
+            # Long custom terms print in full below the totals. Keep the summary box on the first page.
+            if label == "Terms" and len(lines) > 3:
+                lines = ["See terms below"]
             info_rows.extend((label if index == 0 else "", line) for index, line in enumerate(lines))
         box_h = max(86, 33 + 12 * len(customer_lines), 34 + 11 * len(info_rows))
         self._write_box(c, left, top_box_y, left_box_w, box_h, "Customer")
@@ -415,7 +406,9 @@ class DocumentsStore:
             work_lines = [""]
         line_h = 12
         for idx, line in enumerate(work_lines):
-            if y < 84:
+            # Keep a trip heading with at least its first line of field work.
+            trip = re.match(r"^(?:Trip [0-9]+|Field report) · |^Undated field report$", line)
+            if y < 84 + (line_h if trip else 0):
                 c.showPage()
                 y = page_h - 50
                 c.setFillColor(colors.HexColor("#111827"))
@@ -426,7 +419,7 @@ class DocumentsStore:
                 c.setFont("Helvetica", 10)
             # Wrapping trims leading spaces. Indent the completion footer in the PDF itself.
             indent = 18 if doc_type == "invoice" and line == "***** JOB COMPLETE *****" else 0
-            c.drawString(left + indent, y, line[:180])
+            c.drawString(left + indent, y, line)
             y -= line_h
 
         y -= 12
@@ -463,29 +456,38 @@ class DocumentsStore:
                 c.drawString(x, draw_y - 12, label)
             return draw_y - row_h - 4
 
-        y = draw_items_header(y)
-
-        c.setFont("Helvetica", 9)
-        for item in normalized_items:
+        # Keep short rows intact. Long descriptions continue onto additional
+        # pages without repeating the quantity, unit price or extended price.
+        fresh_y = page_h - 60
+        capacity = int((fresh_y - row_h - 4 - 150 - 6) // 11)
+        for index, item in enumerate(normalized_items):
             desc_lines = _wrap_text(item["description"], "Helvetica", 9, 250)
-            needed_h = max(1, len(desc_lines)) * 11 + 6
-            if y - needed_h < 150:
-                c.showPage()
-                y = page_h - 60
-                y = draw_items_header(y)
-                c.setFont("Helvetica", 9)
+            for start in range(0, len(desc_lines), capacity):
+                chunk = desc_lines[start:start + capacity]
+                needed_h = len(chunk) * 11 + 6
+                first = index == 0 and start == 0
+                page_break = y - (row_h + 4 if first else 0) - needed_h < 150
+                if page_break:
+                    c.showPage()
+                    y = fresh_y
+                if first or page_break:
+                    y = draw_items_header(y)
+                    c.setFont("Helvetica", 9)
+                c.setStrokeColor(colors.HexColor("#e5e7eb"))
+                c.line(left, y - needed_h, right, y - needed_h)
+                code = "(continued)" if start else _printed_item_code(item["code"], description_x - item_x - 8)
+                c.drawString(item_x, y - 12, code)
+                for offset, line in enumerate(chunk):
+                    c.drawString(description_x, y - 12 - offset * 11, line)
+                if not start:
+                    c.drawRightString(416, y - 12, f"{item['qty']:g}")
+                    c.drawRightString(492, y - 12, f"${item['rate']:,.2f}")
+                    c.drawRightString(right - 6, y - 12, f"${item['total']:,.2f}")
+                y -= needed_h
 
-            c.setStrokeColor(colors.HexColor("#e5e7eb"))
-            c.line(left, y - needed_h, right, y - needed_h)
-            c.drawString(item_x, y - 12, _printed_item_code(item["code"], description_x - item_x - 8))
-            line_y = y - 12
-            for line in desc_lines[:6]:
-                c.drawString(description_x, line_y, line[:72])
-                line_y -= 11
-            c.drawRightString(416, y - 12, f"{item['qty']:g}")
-            c.drawRightString(492, y - 12, f"${item['rate']:,.2f}")
-            c.drawRightString(right - 6, y - 12, f"${item['total']:,.2f}")
-            y -= needed_h
+        if not normalized_items:
+            y = draw_items_header(y)
+            c.setFont("Helvetica", 9)
 
         tax_rate = _safe_float(payload.get("tax_rate"))
         subtotal, taxable, tax, total = document_amounts(normalized_items, tax_rate)
@@ -526,8 +528,12 @@ class DocumentsStore:
             c.setFont("Helvetica", 9)
             term_lines = _wrap_text(terms_text, "Helvetica", 9, content_w - 48)
             line_y = terms_y
-            for line in term_lines[:3]:
-                c.drawString(left + 42, line_y, line[:140])
+            for line in term_lines:
+                if line_y < 48:
+                    c.showPage()
+                    c.setFont("Helvetica", 9)
+                    line_y = page_h - 60
+                c.drawString(left + 42, line_y, line)
                 line_y -= 11
         c.showPage()
         c.save()

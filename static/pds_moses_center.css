@@ -182,8 +182,8 @@ dialog[aria-label="Tablet session"] form .btn { margin: .5rem .5rem .5rem 0; }
 .moses-visit-cost p,.moses-supply-review .hint{margin:.35rem 0 0}
 .moses-limit-review{border-color:#c36d1f;background:#fff6e9}
 .moses-supply-review{background:#f5f6fa;border-color:#d2d5e1}
-.moses-expense-line{display:grid;grid-template-columns:minmax(8rem,1fr) minmax(5rem,8rem) auto;align-items:end;gap:.5rem;margin:.4rem 0}
-.moses-expense-line label{min-width:0}
+.moses-expense-line{display:grid;grid-template-columns:minmax(0,1fr) 7rem;align-items:end;gap:.5rem;margin:.4rem 0}
+.moses-expense-line label,.moses-expense-line select{min-width:0;max-width:100%}.moses-expense-line{padding:.55rem 0;border-bottom:1px solid #dde4e8}
 .moses-ticket-tags strong.moses-limit-review{padding:.22rem .55rem;border-radius:.5rem;background:#fff1d3;color:#70410d}
 @media(max-width:520px){.moses-expense-line{grid-template-columns:minmax(0,1fr) 6rem}.moses-expense-line button{justify-self:start}}
 
@@ -324,3 +324,34 @@ body[data-platform=pds] .overlay[data-workspace-drawer]>.drawer>.drawer-bd{paddi
 .moses-match-actions .btn:focus-visible{outline:3px solid #196992;outline-offset:2px}
 .moses-po-matches:has(.moses-match){max-height:min(55vh,30rem)}
 .moses-po-matches .moses-match{margin:.3rem 0}
+
+/* Show the original notice and the actual order together in Office and Calendar. */
+.moses-order-source,.moses-order-picker,.moses-order-list,.moses-link-receipt{
+  display:grid;grid-template-columns:minmax(0,1fr);gap:.45rem;min-width:0;overflow-wrap:anywhere;
+}
+.moses-order-source,.moses-link-receipt{
+  background:#f4f8f7;color:#243d38;border:1px solid #cdded8;border-left:4px solid #427966;
+  border-radius:.75rem;padding:.75rem .9rem;margin:0 0 .75rem;line-height:1.35;
+}
+.moses-order-source>strong,.moses-link-receipt>strong{font-size:1.06rem}
+.moses-order-source>b{color:#754412;font-size:.9rem}
+.moses-intake .moses-order-source details{border:none;padding:0;margin:0}
+.moses-order-source summary,.moses-order-source a{color:#065e98;font-size:.91rem}
+.moses-order-source a{display:block;margin-top:.35rem}
+.moses-order-picker{grid-column:1/-1;margin-bottom:.8rem}
+.moses-order-picker .input{width:100%;box-sizing:border-box;min-width:0;font-size:16px}
+.moses-order-picker select[hidden]{display:none}
+.moses-order-reason{color:#683b12;font-weight:650;line-height:1.4}
+.moses-order-reason small{display:block;font-weight:450}
+.moses-order-picker>small{color:#49605d;font-weight:600}
+.moses-order-list{max-height:40vh;overflow-y:auto;overscroll-behavior:contain;padding:.15rem}
+.moses-order-choice{cursor:pointer;display:grid;grid-template-columns:minmax(0,1fr);gap:.24rem;width:100%;padding:.72rem;
+  border:1px solid #c5d5d2;border-radius:.75rem;background:white;text-align:left;font:inherit;line-height:1.32;
+  color:#243d38;white-space:normal;overflow-wrap:anywhere;min-height:auto}
+.moses-order-choice strong{font-size:1rem}
+.moses-order-choice b{color:#09669e;font-size:.89rem}
+.moses-order-choice small,.moses-order-choice span,.moses-order-source span{font-size:.92rem}
+.moses-order-choice:hover,.moses-order-choice:focus-visible{border-color:#09669e;background:#f2f9ff}
+.moses-order-choice[aria-pressed=true],.moses-link-receipt{background:#effbf2;border-color:#459466;color:#145631}
+.moses-order-choice:disabled{cursor:default;background:#f6f7f7;color:#6c7272}
+.moses-order-choice:disabled b{color:#94421e}

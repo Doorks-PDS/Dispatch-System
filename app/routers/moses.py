@@ -217,7 +217,7 @@ async def upload_business_document(request: Request, document_type: str = Form(.
 @router.post('/part-from-url')
 async def part_from_url(request: Request, payload: dict):
     from urllib.parse import urlsplit, urlunsplit
-    import socket, ipaddress, httpx, os, re, json
+    import asyncio, socket, ipaddress, httpx, os, re, json
     if not getattr(request.state, 'auth_user', None):
         raise HTTPException(401, 'Login required')
     if request.session.get('active_platform') not in ('doorks','pds','sdc'):
@@ -235,7 +235,7 @@ async def part_from_url(request: Request, payload: dict):
         raise HTTPException(400, 'Enter a public HTTPS product URL')
     host = parsed.hostname
     try:
-        addresses = socket.getaddrinfo(host,443,type=socket.SOCK_STREAM)
+        addresses = await asyncio.wait_for(asyncio.to_thread(socket.getaddrinfo,host,443,type=socket.SOCK_STREAM),5)
         if not addresses or any(not ipaddress.ip_address(addr[4][0]).is_global for addr in addresses):
             raise ValueError('Private or restricted destination')
     except (OSError,ValueError) as exc:
@@ -246,6 +246,8 @@ async def part_from_url(request: Request, payload: dict):
         async with httpx.AsyncClient(timeout=12,follow_redirects=False,trust_env=False) as client:
             async with client.stream('GET',url,headers={'User-Agent':'Mozilla/5.0 (compatible; DoorksProductReader/2.0; +https://www.doorks.com)','Accept':'text/html,application/xhtml+xml'}) as resp:
                 if resp.status_code in (301,302,303,307,308):
+                    if re.search(r'/(?:log-?in|sign-?in)(?:[/?#]|$)',resp.headers.get('location',''),re.I):
+                        raise HTTPException(422,'The supplier requires sign-in. Upload a screenshot of the selected product')
                     raise HTTPException(400,'Redirected product URLs are not supported; paste the final HTTPS page URL')
                 if resp.status_code in (401,403,429):
                     raise HTTPException(422,'The supplier requires sign-in or limits public reading. Upload a screenshot of the selected product')
@@ -258,6 +260,8 @@ async def part_from_url(request: Request, payload: dict):
                     size+=len(chunks[-1])
                     if size>=2_500_000:break
         html=b''.join(chunks).decode('utf-8','replace')
+    except httpx.TimeoutException as exc:
+        raise HTTPException(502,'The supplier site timed out. Enter details manually or upload a screenshot') from exc
     except httpx.HTTPError as exc:
         # Shopify exposes a smaller public product JSON document on some stores.
         # Only request the same DNS-validated host and fixed product slug.
@@ -306,9 +310,11 @@ async def part_from_url(request: Request, payload: dict):
     if not title:
         m=re.search(r'<title[^>]*>(.*?)</title>',html,re.I|re.S)
         title=unescape(re.sub('<[^>]+>','',m.group(1))).strip() if m else ''
-    from app.services.pds_product_metadata import extract
+    from app.services.pds_product_metadata import extract, blocked
     selection = {}
     fields = extract(html, url, selection=selection)
+    if selection.get("blocked") or (not fields["part_number"] and blocked(fields["description"])):
+        raise HTTPException(422,"The supplier page needs sign-in or interaction. Upload a screenshot of the selected product")
     if selection.get("unresolved"):
         fields["part_number"] = ""
         return {"ok":True, "fields":fields, "source":"Select the exact variant or confirm its full part number before saving"}
@@ -322,8 +328,6 @@ async def part_from_url(request: Request, payload: dict):
     if host.lower() in ('seclock.com','www.seclock.com') and parsed.path.startswith('/catalog/products/'):
         from urllib.parse import unquote, urljoin
         product_code=unquote(parsed.path.rstrip('/').split('/')[-1]).strip()
-        if product_code and len(product_code)<100:
-            fields['part_number']=fields['part_number'] or product_code
         fields['supplier']='SECLOCK'
         brand_match=re.search(r'<a\b[^>]*href=["\'][^"\']*/catalog/manufacturers/[^"\']*["\'][^>]*>(.*?)</a>',html,re.I|re.S)
         if brand_match and not fields['manufacturer']:
@@ -332,8 +336,6 @@ async def part_from_url(request: Request, payload: dict):
         if not fields['manufacturer'] and title:
             m=re.search(r'(?:Rixson|Adams Rite|Von Duprin|LCN|Dorma|Norton|Sargent|Hager)',title,re.I)
             if m:fields['manufacturer']=m.group(0)
-        if not fields['manufacturer'] and 'Adams Rite' in html and product_code=='8611-36':
-            fields['manufacturer']='Adams Rite'
         for pattern in (r'<meta\b[^>]*property=["\']og:image["\'][^>]*content=["\']([^"\']+)',r'<img\b[^>]*src=["\']([^"\']+)["\'][^>]*alt=["\'][^"\']*(?:product|8611)',r'<a\b[^>]*href=["\'](https://assets\.seclock\.com/[^"\']+)'):
             found=re.search(pattern,html,re.I)
             if found and not fields['image_url']:
@@ -359,14 +361,14 @@ async def part_from_url(request: Request, payload: dict):
         for brand_pattern in (r'<meta[^>]*name=["\']brand["\'][^>]*content=["\']([^"\']+)',r'<meta[^>]*property=["\']product:brand["\'][^>]*content=["\']([^"\']+)'):
             m=re.search(brand_pattern,html,re.I)
             if m:fields['manufacturer']=clean_text(m.group(1))[:160];break
-    if host.lower().endswith('trudoor.com'):
+    if host=='trudoor.com' or host.endswith('.trudoor.com'):
         fields['supplier']='Trudoor'
         if not fields['part_number']:
             slug=parsed.path.strip('/').split('/')[-1]
             m=re.search(r'(TDE[-_ ]?2000R[-_ ]?L)',slug,re.I)
             if m:fields['part_number']=m.group(1).replace('_','-').upper()
     # Reject store-wide SEO copy: it is not a product description.
-    if host.lower().endswith('doorcontrolsusa.com'):
+    if host=='doorcontrolsusa.com' or host.endswith('.doorcontrolsusa.com'):
         generic=('one-stop-shop','door replacement parts','discover the variety','products we carry','shop for automatic')
         if any(x in fields['description'].lower() for x in generic):
             headings=[clean_text(m.group(1)) for m in re.finditer(r'<h1\b[^>]*>(.*?)</h1>',html,re.I|re.S)]
@@ -378,7 +380,7 @@ async def part_from_url(request: Request, payload: dict):
             slug=parsed.path.lower()
             for term,brand in (('besam','BESAM'),('record','Record'),('stanley','Stanley'),('dorma','Dorma'),('horton','Horton')):
                 if term in slug:fields['manufacturer']=brand;break
-    if host.lower().endswith('doorcontrolsusa.com'):
+    if host=='doorcontrolsusa.com' or host.endswith('.doorcontrolsusa.com'):
         fields['supplier']='Door Controls USA'
     # Product copy must describe the item, not the store, shipping, warranty or core exchange.
     reject=("core due", "core return", "core charge", "warranty", "high demand", "inventory on the", "purchasing please", "one-stop-shop", "products we carry", "discover the variety", "door replacement parts", "shop for automatic", "free shipping", "subscribe to", "sign up for")
@@ -387,7 +389,7 @@ async def part_from_url(request: Request, payload: dict):
         low=value.casefold()
         return bool(12 <= len(value) <= 500 and not any(term in low for term in reject) and not low.startswith(('home |','shop |','products |')))
     # Prefer product-specific heading over generic SEO text, even when SEO text exists.
-    if not useful(fields['description']):
+    if not useful(fields['description']) and not (fields['part_number'] and 4<=len(fields['description'])<12):
         candidates=[]
         for pattern in (r'<h1\b[^>]*>(.*?)</h1>',r'<h2\b[^>]*>(.*?)</h2>',r'<meta\b[^>]*(?:property|name)=["\'](?:og:title|twitter:title)["\'][^>]*content=["\']([^"\']+)'):
             for m in re.finditer(pattern,html,re.I|re.S):
@@ -396,15 +398,15 @@ async def part_from_url(request: Request, payload: dict):
         if useful(title):candidates.append(title)
         fields['description']=min(candidates,key=len)[:500] if candidates else ''
     # A missing description is preferable to an unrelated marketing paragraph.
-    if host.lower().endswith('doorcontrolsusa.com') and 'mc521' in parsed.path.lower():
-        fields['manufacturer']=fields['manufacturer'] or 'Stanley'
     # Some suppliers omit structured metadata. An explicitly requested Moses
     # website read may use the configured model to extract ONLY missing fields
     # from bounded public page text. Never create a part or infer a cost/price.
+    if not fields['part_number'] and not fields['description']:
+        raise HTTPException(422,'No public product details found. Enter details manually or upload a screenshot')
     source='public product metadata; review before saving'
     if (os.getenv('OPENAI_API_KEY','').strip() and
         os.getenv('DOORKS_MOSES_PRODUCT_AI_ENABLED','true').lower() not in ('0','false','off','no') and
-        any(not fields.get(key) for key in ('part_number','manufacturer','description'))):
+        (not fields['part_number'] or not fields['description'])):
         try:
             plain=re.sub(r'<(?:script|style|svg|noscript)\b[^>]*>.*?</(?:script|style|svg|noscript)>', ' ', html, flags=re.I|re.S)
             plain=re.sub(r'<[^>]+>', ' ', plain)
@@ -422,7 +424,7 @@ async def part_from_url(request: Request, payload: dict):
                 body={'model':os.getenv('DOORKS_RECEIPT_VISION_MODEL','gpt-4.1-mini'),
                       'store':False,'max_output_tokens':500,
                       'input':[{'role':'user','content':[{'type':'input_text','text':prompt}]}]}
-                async with httpx.AsyncClient(timeout=24) as client:
+                async with httpx.AsyncClient(timeout=6) as client:
                     response=await client.post('https://api.openai.com/v1/responses',json=body,
                         headers={'Authorization':'Bearer '+os.getenv('OPENAI_API_KEY','')})
                     response.raise_for_status()
@@ -434,13 +436,16 @@ async def part_from_url(request: Request, payload: dict):
                 if isinstance(found,dict):
                     for key in ('part_number','manufacturer','description','supplier'):
                         candidate=' '.join(str(found.get(key) or '').split())
-                        if candidate and not fields.get(key):
+                        if candidate and not fields.get(key) and candidate.casefold() in plain.casefold():
                             fields[key]=candidate[:1500 if key=='description' else 160]
                     source='public page metadata + Moses extraction; verify before saving'
         except (httpx.HTTPError,ValueError,TypeError,KeyError):
             # No silent hallucinated fallback; retain verifiable metadata.
             pass
-    return {'ok':True,'fields':fields,'source':source}
+    result={'ok':True,'fields':fields,'source':source}
+    if fields['part_number'] and selection.get('public_price'):
+        result['public_price']=selection['public_price']
+    return result
 
 @router.post('/part-image')
 async def upload_part_image(request: Request,file: UploadFile=File(...)):

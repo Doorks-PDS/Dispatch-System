@@ -119,7 +119,7 @@ def test_missing_wage_and_workweek_review_cross_report_boundary():
     assert csvrow["Gross pay"]=="" and csvrow["Days missing wage"]=="1"
 
 
-def test_report_reads_do_not_rewrite_legacy_records(tmp_path):
+def test_report_reads_do_not_rewrite_legacy_records(tmp_path,monkeypatch):
     import json
     from types import SimpleNamespace
     from fastapi import Response
@@ -140,8 +140,11 @@ def test_report_reads_do_not_rewrite_legacy_records(tmp_path):
     state=SimpleNamespace(shared_settings_store=settings,calendar_store=calendar,timecards_store=cards,timeoff_store=leave,
                           employees_store=SimpleNamespace(list=lambda:[]),
                           users_store=SimpleNamespace(list_users=lambda:[dict(id="t", name="Taylor", role="tech")]))
-    req=SimpleNamespace(app=SimpleNamespace(state=state),session={"active_platform":"pds","pds_office_report_user":"u"},
+    req=SimpleNamespace(app=SimpleNamespace(state=state),session={"active_platform":"pds"},
                         state=SimpleNamespace(auth_role="office",auth_user={"id":"u"}))
+    from report_pin_fixture import unlock_reports
+    state.data_dir=tmp_path
+    unlock_reports(req, monkeypatch)
     rollup_month(req,Response(),"2026-12")
     report=pay.report(req,date(2026,12,1),date(2026,12,15))
     pay.export(report)

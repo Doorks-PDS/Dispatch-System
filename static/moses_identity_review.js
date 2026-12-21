@@ -187,71 +187,180 @@
     holder.append(apply);host.append(holder);
     return {customerCount:suggested.length};
   }
-  function fillDispatch({host,fields,customers,contacts,addresses,customerInput,addressInput,statusBox}) {
-    host.querySelector('[data-moses-identity-review]')?.remove();
-    const records=Array.isArray(customers)?customers:[];
-    const caller=words(fields.contact);
-    const owners=new Set((contacts||[]).filter(c=>caller && words(c.name)===caller)
-      .map(c=>c.customer_id||'name:'+words(c.company_name)));
-    const accounts=records.filter(c=>owners.has(c.id)||owners.has('name:'+words(customerName(c))));
-    const raw=str(fields.customer);
-    const suggested=companyCandidates(raw,records);
-    const exact=suggested.filter(c=>c.score===3);
-    const strong=exact.length?exact:suggested.filter(c=>c.score===2);
-    let selected=customerInput.value.trim();
-    if(!selected){
-      if(strong.length===1)selected=strong[0].value;
-      else if(!raw && accounts.length===1)selected=customerName(accounts[0]);
-      else if(raw && !suggested.length)selected=raw;
-    }
-    const set=(input,value)=>{
-      if(!value||input.value===value)return;
-      input.value=value;
-      for(const type of ['input','change'])input.dispatchEvent(new Event(type,{bubbles:true}));
-    };
-    function ask(question,initial,search,apply){
-      const box=el('section');box.dataset.mosesIdentityReview='true';
-      const label=el('label',question),input=el('input'),choices=el('div');
-      input.type='search';input.className='input';input.value=initial;label.append(input);
-      function choose(value){
-        if(!str(value))return;
-        box.remove();apply(str(value));
+  // Resolve the account before firing any contact listeners. A name alone must
+  // never pull in another company's phone, address or contact list.
+  const active=row=>row && !row.deleted_at && !row.deleted && !row.archived_at && row.active!==false &&
+    !['inactive','disabled','archived','deleted'].includes(words(row.status));
+  function belongs(row,account,name) {
+    if(!active(row))return false;
+    if(row.customer_id)return !!account && str(row.customer_id)===str(account.id);
+    return !!name && !!account && words(row.company_name||row.customer)===words(name);
+  }
+  const watched=new WeakSet();
+  function watchIdentity(card){
+    if(watched.has(card))return;
+    watched.add(card);
+    card.addEventListener('input',event=>{
+      const input=event.target;
+      const customer=input.id==='nj_customer',contact=input.id==='nj_contact';
+      // Clear only unchanged values copied by this reader. Preserve office corrections.
+      if((customer||contact)&&input.dataset.mosesChoice&&input.dataset.mosesChoice!==input.value){
+        const keys=['phone','cell_phone','email'];
+        if(customer)keys.push('address','contact','caller');
+        for(const name of keys){
+          const field=card.querySelector('#nj_'+name);
+          if(field?.dataset.mosesValue && field.value===field.dataset.mosesValue)field.value='';
+          if(field){delete field.dataset.mosesValue;delete field.dataset.mosesChoice;}
+        }
+        card.querySelector('[data-moses-identity-review]')?.remove();
+        const status=card.querySelector('#nj_ai_status');
+        if(status)status.textContent=customer?'Customer changed. Check the contact and site.':'Contact changed. Check the phone and email.';
       }
+      delete input.dataset.mosesValue;delete input.dataset.mosesChoice;
+    },true);
+  }
+  function fillDispatch({host,fields,directory,customers,contacts,addresses,customerInput,addressInput,statusBox}){
+    host.querySelector('[data-moses-identity-review]')?.remove();
+    const card=host.closest('.pds-office-intake');
+    if(!card)return;
+    watchIdentity(card);
+    const records=(customers||[]).filter(active),people=(contacts||[]).filter(active);
+    const get=key=>card.querySelector('#nj_'+key);
+    const site=get('contact'),phone=get('phone'),cell=get('cell_phone'),email=get('email');
+    const raw=str(fields.customer),rawSite=str(fields.address),caller=str(fields.caller_name);
+    const person=str(fields.contact)||caller;
+    const shownName=str(directory?.extracted_customer)||raw;
+    const original=[shownName,person,rawSite].filter(Boolean);
+    const box=el('section');box.dataset.mosesIdentityReview='true';
+    const accountArea=el('div'),siteArea=el('div'),personArea=el('div');
+    if(original.length)box.append(el('small','From source · '+original.join(' · ')));
+    box.append(accountArea,siteArea,personArea);host.append(box);
+    const report=text=>{statusBox.textContent=text+' Review before saving.';};
+    function set(input,value){
+      if(!input||!str(value)||str(input.value))return;
+      input.value=str(value);
+      for(const type of ['input','change'])input.dispatchEvent(new Event(type,{bubbles:true}));
+      input.dataset.mosesValue=input.value;
+    }
+    function choice(parent,title,hint,run){
+      const b=el('button');b.type='button';b.className='btn';
+      b.append(el('strong',title));
+      if(hint)b.append(el('small',hint));
+      b.onclick=run;parent.append(b);
+      return b;
+    }
+    function showChoices(parent,label,items,initial,apply,free){
+      parent.replaceChildren(el('strong',label));
+      const results=el('div'),search=el('input');
+      search.type='search';search.placeholder='Filter by name or address';search.className='input';
+      search.setAttribute('aria-label',label);
       function draw(){
-        choices.replaceChildren();
-        for(const value of [...new Set(search(str(input.value)))].slice(0,8)){
-          const b=el('button',value);b.type='button';b.className='btn';
-          b.onclick=()=>choose(value);choices.append(b);
+        const query=words(search.value);
+        const found=items.filter(v=>!query||words(v.name+' '+v.hint).includes(query));
+        results.replaceChildren();
+        for(const row of found.slice(0,8))choice(results,row.name,row.hint,()=>apply(row));
+        if(!found.length)results.append(el('small','No saved matches.'));
+        if(free&&str(search.value||initial)){
+          const value=str(search.value||initial);
+          choice(results,'Use '+value,'As entered',()=>apply({name:value}));
         }
       }
-      input.oninput=draw;
-      input.onkeydown=e=>{if(e.key==='Enter' && !e.isComposing){e.preventDefault();choose(input.value);}};
-      const use=el('button','Use entered value');use.type='button';use.className='btn';use.onclick=()=>choose(input.value);
-      box.append(label,choices,use);host.append(box);draw();
+      search.oninput=draw;
+      if(items.length>8||free)parent.append(search);
+      parent.append(results);draw();
     }
-    function address(company){
-      const rawSite=str(fields.address),existing=addressInput.value.trim();
-      if(existing && existing!==rawSite)return;
-      const sites=(addresses||[]).filter(row=>company && words(addressOwner(row))===words(company));
-      const matched=rawSite?addressCandidates(rawSite,sites,company).map(r=>r.value):sites.map(addressValue).filter(Boolean);
-      const unique=[...new Set(matched)];
-      if(unique.length>1){
-        ask('Which service address?',rawSite,q=>unique.filter(s=>words(s).includes(words(q))),v=>set(addressInput,v));
-      }else if(!existing || unique.length===1){
-        set(addressInput,unique[0]||rawSite);
+    function resolve(account,name){
+      // Ignore a stale choice if the office edited the ticket while reviewing.
+      if(!box.isConnected)return;
+      const typed=str(customerInput.value);
+      if(typed&&words(typed)!==words(name)){
+        accountArea.replaceChildren(el('strong','Kept '+typed));
+        report('Customer differs from the source. Check the site and contact.');
+        return;
+      }
+      set(customerInput,name);customerInput.dataset.mosesChoice=customerInput.value;
+      const current=()=>box.isConnected && words(customerInput.value)===words(name);
+      const same=records.filter(r=>words(customerName(r))===words(name));
+      if(same.length>1){
+        accountArea.replaceChildren(el('strong','Duplicate saved name · check the customer in the directory.'));
+        report('No contact was selected.');return;
+      }
+      const owner=account||same[0];
+      accountArea.replaceChildren(el('strong',(owner?'Customer · ':'New customer · ')+name));
+      const options=people.filter(p=>belongs(p,owner,name));
+      const sites=(addresses||[]).filter(r=>belongs(r,owner,name));
+      const matches=rawSite?addressCandidates(rawSite,sites,name).map(m=>m.value):sites.map(addressValue).filter(Boolean);
+      const unique=[...new Set(matches)];
+      if(!str(addressInput.value)){
+        if(unique.length>1)showChoices(siteArea,'Which service address?',unique.map(name=>({name,hint:''})),rawSite,
+          opt=>{if(current()&&!str(addressInput.value)){set(addressInput,opt.name);siteArea.replaceChildren();}},!!rawSite);
+        else set(addressInput,rawSite||unique[0]);
+      }
+      function selectContact(row,fromSource=false){
+        if(!current())return;
+        if(str(site.value)&&words(site.value)!==words(row.name)){
+          personArea.replaceChildren(el('strong','Kept your on-site contact.'));return;
+        }
+        // Copy only the chosen person's channels. Values the office typed win.
+        const pick=key=>fromSource&&str(fields[key])||row[key];
+        set(phone,pick('phone')||row.phone_number);set(cell,pick('cell_phone'));set(email,pick('email'));
+        set(site,row.name);site.dataset.mosesChoice=site.value;
+        personArea.replaceChildren(el('strong',(row.id?'Contact · ':'New contact · ')+row.name));
+        if(caller&&words(caller)!==words(site.value)&&get('different_caller')&&!str(get('caller').value)){
+          const toggle=get('different_caller');toggle.checked=true;toggle.dispatchEvent(new Event('change'));set(get('caller'),caller);
+        }
+        report('Customer and contact ready.');
+      }
+      const typedPerson=str(site.value);
+      if(typedPerson&&words(typedPerson)!==words(person)){
+        personArea.append(el('strong','Kept your on-site contact.'));report('Check the contact details.');return;
+      }
+      const byName=options.filter(r=>person&&words(r.name)===words(person));
+      const verified=directory?.contact_id?options.find(p=>p.id===directory.contact_id):null;
+      const other=people.some(p=>person&&words(p.name)===words(person)&&!belongs(p,owner,name));
+      const exact=verified||(!directory&&byName.length===1?byName[0]:null);
+      if(exact){selectContact(exact,true);return;}
+      if(person&&!byName.length&&(!owner||!other)){
+        selectContact({name:person},true);return;
+      }
+      if(options.length){
+        showChoices(personArea,'Choose a contact at '+name,options.map(p=>({...p,hint:[p.email,p.phone_number,p.cell_phone].filter(Boolean).join(' · ')})),
+          '',p=>selectContact(p),false);
+        report('Choose an on-site contact or enter a new one below.');
+      }else{
+        if(!person){set(phone,fields.phone);set(cell,fields.cell_phone);set(email,fields.email);}
+        report(other?'Check the on-site contact.':'Check the ticket details.');
       }
     }
-    statusBox.textContent='Review the customer, service address and work before saving.';
-    if(selected){
-      set(customerInput,selected);address(selected);return;
+    const suggested=companyCandidates(raw,records);
+    const strong=suggested.filter(s=>s.score>=2);
+    const owners=records.filter(account=>person&&people.some(c=>words(c.name)===words(person)&&belongs(c,account,customerName(account))));
+    const typed=str(customerInput.value);
+    const matching=records.find(c=>directory?.customer_id&&c.id===directory.customer_id);
+    if(directory?.status==='matched'||directory?.status==='new'){
+      resolve(matching,raw);return;
     }
-    if(fields.address && !addressInput.value.trim())set(addressInput,str(fields.address));
-    ask(accounts.length>1?'Which company is this caller with?':'Which customer is this for?',raw,
-      query=>query?companyCandidates(query,records).map(c=>c.value):accounts.map(customerName),
-      name=>{set(customerInput,name);address(name);});
-
+    if(typed){
+      const one=(directory?.choices||[]).find(c=>words(customerName(c))===words(typed));
+      resolve(one,one||!raw?typed:raw);return;
+    }
+    if(!directory){
+      if(strong.length===1){resolve(null,strong[0].value);return;}
+      if(!raw&&owners.length===1){resolve(owners[0],customerName(owners[0]));return;}
+      if(raw&&!suggested.length){resolve(null,raw);return;}
+    }
+    const found=directory?.choices?.length?directory.choices:suggested.length?
+      suggested.map(c=>({id:c.id,company_name:c.value,address:c.context,reason:c.reason})):owners;
+    const options=found.map(row=>({name:customerName(row),account:row,hint:[addressValue(row),row.reason].filter(Boolean).join(' · ')}));
+    if(!options.length&&!raw){
+      set(addressInput,rawSite);
+      if(person&&!owners.length)site.value=person;
+      report('Enter a customer below.');return;
+    }
+    showChoices(accountArea,'Which customer is this for?',options,shownName,o=>resolve(o.account,o.name),true);
+    report('Choose the customer to see its contacts.');
   }
 
-  root.MosesIdentityReview={fillDispatch,mount,companyCandidates,addressCandidates,words,companyKey,addressParts};
+  root.MosesIdentityReview={handlesContacts:true,belongs,fillDispatch,mount,companyCandidates,addressCandidates,words,companyKey,addressParts};
   if(typeof module==='object' && module.exports)module.exports=root.MosesIdentityReview;
 })(typeof window!=='undefined'?window:globalThis);

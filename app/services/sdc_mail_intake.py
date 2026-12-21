@@ -1,4 +1,4 @@
-"""Workspace-isolated Atlas mail review. Inbound delivery only creates review tickets."""
+"""Workspace-isolated Atlas mail intake, evidence links and office review."""
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from email.utils import parseaddr
@@ -61,6 +61,7 @@ def expense_category(text, category):
 
 
 def draft(subject, body, sender, extracted):
+    subject,body,extracted=map(sdc_purchase_mail.layout,(subject,body,extracted))
     forward, original, _ = pds_inquiry_reading.forward(subject, body, sender)
     effective = forward.get('original_sender') or ('' if forward else sender)
     notice = sdc_paid_receipts.card_payment_notice(subject, body, sender)
@@ -163,12 +164,10 @@ def ingest(req, source, item, files, warnings, *, automatic=False):
             if example(item.subject,item.body,item.sender):
                 fields.update(reply_example=True,auto_reason='Reply example only. No accounting entry was created.')
             elif kind=='Inquiry' and fields.get('purchase_notice'):
-                if automatic is True and not (hold or warnings or issues or sdc_purchase_mail.needs_review(text)):
-                    link=sdc_purchase_mail.current(req,fields)
-                    if link:
-                        fields['purchase_link']=link
-                if not fields.get('purchase_link'):
-                    fields['auto_reason']='Check this update and verify the supplier and PO. Nothing was received or posted.'
+                hints=sdc_purchase_mail.references(sdc_purchase_mail.layout(cover)) if original else set()
+                different=bool(hints and hints!={sdc_purchase_mail.number_key(fields.get('po_number'))})
+                sdc_purchase_mail.route(req,db,fields,item.sender if automatic=='direct' else effective,automatic,
+                                        hold or different or warnings or issues or sdc_purchase_mail.needs_review(text))
             elif automatic and kind in KINDS[:2] and (hold or sdc_purchase_mail.needs_review(text)):
                 fields['auto_reason']='Check the email for questions, corrections or filing instructions before posting.'
             elif automatic and kind!='Payment notice' and not fields.get('mail_signal') and not fields.get('customer_request'):
@@ -238,13 +237,26 @@ def listing(req):
     retry_statement_workbooks(req)
     with database(req) as db:
         sdc_paid_receipts.refresh_pending(req,db)
+        index=sdc_purchase_mail.refresh(req,db)
         rows = [dict(r) for r in db.execute("""SELECT id,version,subject,kind,state,received,original_sender,
+            json_extract(fields,'$.purchase_stage') AS purchase_stage,json_extract(fields,'$.tracking_number') AS tracking_number,
+            json_extract(fields,'$.vendor_order_number') AS vendor_order_number,json_extract(fields,'$.purchase_link') AS link_json,
             COALESCE((SELECT folder FROM inbox_folders WHERE ticket=tickets.id),'') AS inbox_folder,
             json_extract(fields,'$.auto_filing.collection') AS filed_in,json_extract(fields,'$.po_number') AS po_number,json_extract(fields,'$.reference') AS reference,json_extract(fields,'$.vendor') AS vendor,json_extract(fields,'$.amount') AS amount,
             json_extract(fields,'$.payment_method') AS payment_method,json_extract(fields,'$.auto_reason') AS auto_reason,
             json_extract(fields,'$.date') AS date,json_extract(fields,'$.purchase_notice') AS purchase_notice,
             (SELECT json_extract(r.data,'$.status') FROM replies r WHERE r.ticket=tickets.id) AS reply_status
             FROM tickets ORDER BY received DESC""")]
+    for row in rows:
+        raw=row.pop('link_json')
+        if not raw or row['inbox_folder']=='Trash':
+            continue
+        if index.match(row)==json.loads(raw):
+            row['purchase_link']=json.loads(raw)
+            if row['purchase_notice'] and row['state']=='Review':
+                row['state']='Linked PO'
+        else:
+            row['auto_reason']='The linked PO changed. Check the order.'
     pending = [r for r in rows if r['kind']=='Expense receipt' and r['state']=='Review'
                and not r['filed_in'] and r['inbox_folder'] in ('','Inbox')]
     if pending:
@@ -343,12 +355,17 @@ def review(req, ident, payload):
             if kind in KINDS[:2]:
                 raise HTTPException(422,'File the reviewed accounting document or save the draft.')
             state = 'Reviewed'
+        if kind==row['kind']=='Inquiry':
+            for key in ('auto_intake','direct_delivery','office_forward','reply_example','mail_signal'):
+                if key in row['fields']:
+                    fields[key]=row['fields'][key]
         if kind=='Inquiry' and row['fields'].get('purchase_notice'):
-            for key in ('purchase_notice','purchase_link','auto_reason'):
+            for key in ('purchase_notice','purchase_link','purchase_stage','purchase_conflict','tracking_number','vendor_order_number','linked_by','auto_reason'):
                 if key in row['fields']:
                     fields[key]=row['fields'][key]
             for key in ('vendor','po_number'):
-                fields[key]=fields[key] or row['fields'].get(key,'')
+                if row['fields'].get('purchase_link') or not fields[key]:
+                    fields[key]=row['fields'].get(key,'')
         if state != 'Review':
             db.execute("DELETE FROM inbox_folders WHERE ticket=? AND folder='Inbox'",(ident,))
         db.execute('UPDATE tickets SET kind=?,fields=?,state=?,record_id=?,reviewed_by=?,version=version+1 WHERE id=?',
@@ -407,13 +424,31 @@ def chat(req, payload):
         period = (financial or period_revision)[1]
         return {**finance_reply(req,period),'atlas_finance_active':True}
     memory = dict(getattr(req.state,'atlas_mail_context',{}) or {})
-    options = memory.get('options',[]) or getattr(req.state,'atlas_mail_links',[])
+    options = memory.get('options',getattr(req.state,'atlas_mail_links',[]))
+    from app.services import office_purchase_chat as purchasing
+    if options and purchasing.CANCEL.fullmatch(text):
+        return dict(workspace='sdc',read_only=True,matches=[],navigation=[],atlas_mail_context={'cancelled':True},
+                    answer='Cleared the inbox selection. No messages changed.')
+    order_query=purchasing.query(text, 'sdc')
+    order_followup=purchasing.FOLLOW.fullmatch(text)
+    if order_query:
+        sdc_spending.guard(req)
+        title,items=purchasing.lookup(req,'sdc',listing(req)['items'],order_query)
+        links=[dict(target='atlas_ticket',label=mail_label(r['subject']),case_id=r['id']) for r in items[:5]]
+        details=[f"{n}. {purchasing.describe(row)} · {mail_label(row['subject'])}" for n,row in enumerate(items[:5],1)]
+        return dict(workspace='sdc',read_only=True,matches=[],answer='\n'.join([title]+details),atlas_mail_links=links,
+                    atlas_mail_context=dict(options=links,selected=0 if len(links)==1 else None,versions={r['id']:r['version'] for r in items[:5]}),
+                    navigation=[*links,dict(target='atlas_inbox',label='Open Atlas Center',kind='')])
     index = memory.get('selected',0 if len(options)==1 else None)
     pick, draft_reply, source, tracking = (r.fullmatch(text) for r in (office_conversation.PICK,REPLY,SOURCE,TRACK))
     resume = RESUME.fullmatch(text)
     from app.services import reply_windows
     timing_question = reply_windows.CHAT.fullmatch(text)
-    if (timing_question or pick or draft_reply or source or tracking or resume) and options and (not memory.get('paused') or resume or pick):
+    if ((memory.get('cancelled') or 'options' in memory and not options or memory.get('paused') and not resume)
+            and (order_followup or pick or draft_reply or source or tracking or resume)):
+        return dict(workspace='sdc',read_only=True,matches=[],navigation=[dict(target='atlas_inbox',label='Open Atlas Center')],
+                    answer='Choose a ticket in Atlas Center first. No reply was prepared.')
+    if (order_followup or timing_question or pick or draft_reply or source or tracking or resume) and options and (not memory.get('paused') or resume):
         sdc_spending.guard(req)
         if pick:
             index = office_conversation.selection(pick[1],index,len(options))
@@ -425,10 +460,19 @@ def chat(req, payload):
         with database(req) as db:
             sdc_paid_receipts.refresh_payment_notices(db)
             row=ticket(db,selected['case_id'])
+        old_version=memory.get('versions',{}).get(row['id'])
+        if row.get('inbox_folder')=='Trash' or row['state']=='Trash':
+            return dict(workspace='sdc',read_only=True,matches=[],navigation=[],atlas_mail_context={},
+                        answer='This ticket is in Trash. Check Atlas Center before continuing.')
+        if (draft_reply or tracking) and old_version is not None and old_version!=row['version']:
+            return dict(workspace='sdc',read_only=True,matches=[],navigation=[selected],atlas_mail_context={},
+                        answer='The message changed. Check the updated ticket before preparing a reply.')
         prefs=dict(memory.get('omit_tracking',{}))
         if tracking:
             prefs[row['id']] = tracking[1] in ('leave out','omit','remove')
-        memory=dict(options=options,selected=index,omit_tracking=prefs)
+        versions=dict(memory.get('versions',{}))
+        versions[row['id']]=row['version']
+        memory=dict(options=options,selected=index,omit_tracking=prefs,versions=versions)
         link=dict(selected)
         fields=row['fields']
         title = mail_label(row['subject'])
@@ -438,6 +482,14 @@ def chat(req, payload):
             bits.extend(value for value in (fields.get('vendor'), fields.get('date'),
                         '$'+fields['amount'] if fields.get('amount') else '') if value)
             bits.append('Check this payment against your card account. No reply or new expense is needed.')
+        elif fields.get('mail_signal')=='promotion':
+            bits.append('Possible promotion. Check the source before taking action.')
+        elif order_followup or fields.get('purchase_notice') and not (source or tracking or draft_reply):
+            info={**row, **fields}
+            if fields.get('purchase_link') and sdc_purchase_mail.current(req,fields)!=fields['purchase_link']:
+                info.pop('purchase_link',None)
+                info['auto_reason']='The linked PO changed. Check the order.'
+            bits.append(purchasing.followup(info))
         elif timing_question:
             bits.append(reply_windows.summarize(row, 'sdc'))
         elif draft_reply or source or tracking:
@@ -518,5 +570,5 @@ def chat(req, payload):
     if target=='Filed by Atlas':answer=f"{len(items)} automatically filed {label}."
     if links:
         answer+='\n'+'\n'.join(str(i)+'. '+r['label'] for i,r in enumerate(links,1))
-    return dict(workspace='sdc',read_only=True,matches=[],answer=answer,atlas_mail_links=links,atlas_mail_context=dict(options=links,selected=0 if len(links)==1 else None),
+    return dict(workspace='sdc',read_only=True,matches=[],answer=answer,atlas_mail_links=links,atlas_mail_context=dict(options=links,selected=0 if len(links)==1 else None,versions={r['id']:r['version'] for r in items[:5]}),
                 navigation=[*links,dict(target='atlas_inbox',label='Open Atlas Center',kind=target)])

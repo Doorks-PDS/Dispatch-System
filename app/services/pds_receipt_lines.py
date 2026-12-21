@@ -37,8 +37,26 @@ def lines(value, total=None):
     return result
 
 
+def personal(item, category=None):
+    """Whole personal receipts take precedence over any prefilled line categories."""
+    def private(value):
+        label = ''.join(ch for ch in str(value or '').casefold() if ch.isalnum())
+        return label in ('personal','nonbusiness','personalnonbusiness')
+    return (item.get('expense_scope') == 'personal' or private(item.get('category'))
+            or private(category))
+
+
+def distinct(a, b):
+    """Two different printed card endings or receipt numbers distinguish equal charges."""
+    for field in ('card_last4', 'receipt_number'):
+        left, right = (str(row.get(field) or '').strip().casefold() for row in (a,b))
+        if left and right and left != right:
+            return True
+    return False
+
+
 def matchable(charge, receipt):
-    if (charge.get("exclude_from_expenses") or charge.get("direction_unknown") or
+    if (personal(receipt) or personal(charge) or charge.get("exclude_from_expenses") or charge.get("direction_unknown") or
             str(charge.get("currency") or "USD").upper() != "USD" or receipt.get("deleted_at") or
             receipt.get("document_type", "Receipt") != "Receipt" or
             charge.get("category") in {"Card Payment / Transfer", "Refund / Credit", "Personal / Nonbusiness"}):
@@ -47,8 +65,7 @@ def matchable(charge, receipt):
         amount = cents(charge.get("amount"))
         delta = (date.fromisoformat(charge["date"]) - date.fromisoformat(receipt["date"])).days
         return (amount > 0 and amount == cents(receipt.get("amount")) and abs(delta) <= 5 and
-                not (charge.get("card_last4") and receipt.get("card_last4") and
-                     charge["card_last4"] != receipt["card_last4"]))
+                not distinct(charge, receipt))
     except (HTTPException, KeyError, TypeError, ValueError):
         return False
 

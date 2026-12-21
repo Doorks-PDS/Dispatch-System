@@ -111,12 +111,14 @@ def test_personal_timecard_turns_and_lunch(office):
 def test_report_pin_scopes_and_period(report_data,monkeypatch):
     req=report_data.request
     req.session["accounting_pin_user"]=req.state.auth_user["id"]
-    monkeypatch.delenv("PDS_OFFICE_REPORT_PIN",raising=False)
+    from report_pin_fixture import sample_pin
+    pin = sample_pin()
+    monkeypatch.setenv("PDS_OFFICE_REPORT_PIN", pin)
     for route in (reports.sales_tax,reports.sales_tax_csv):
         with pytest.raises(HTTPException) as exc:route(req,month="2026-12")
         assert exc.value.status_code==403
-    with pytest.raises(HTTPException):reports.unlock(reports.PinInput(pin="0000"),req)
-    reports.unlock(reports.PinInput(pin="2005"),req)
+    with pytest.raises(HTTPException):reports.unlock(reports.PinInput(pin=pin[:-1]),req)
+    reports.unlock(reports.PinInput(pin=pin),req)
     assert reports.sales_tax(req,month="2026-12")["payments_visible"]
     req.session.pop("accounting_pin_user")
     assert not reports.sales_tax(req,month="2026-12")["payments_visible"]
@@ -124,7 +126,7 @@ def test_report_pin_scopes_and_period(report_data,monkeypatch):
     reports.lock(req)
     with pytest.raises(HTTPException):reports.sales_tax_csv(req,month="2026-12")
     req.session["active_platform"]="sdc"
-    with pytest.raises(HTTPException):reports.unlock(reports.PinInput(pin="2005"),req)
+    with pytest.raises(HTTPException):reports.unlock(reports.PinInput(pin=pin),req)
 
 
 def test_employee_sent_and_approved_intersection_and_clarification(report_data,monkeypatch):

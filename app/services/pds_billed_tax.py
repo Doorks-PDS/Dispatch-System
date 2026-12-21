@@ -14,7 +14,7 @@ def rows(request, register=None):
     result = []
     for ticket in tracker.status(request, record)["invoices"]:
         number = ticket["number"]
-        if not (ticket.get("local_receivable") or ticket.get("qb_number")):
+        if ticket.get("awaiting_issue") or not (ticket.get("local_receivable") or ticket.get("qb_number")):
             continue
         header = headers.get(number, {})
         local = amounts.get(number, {})

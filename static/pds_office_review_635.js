@@ -20,10 +20,32 @@
     const url = '/accounting/statements/'+encodeURIComponent(id)+'/charges/'+index;
     return (await request(url,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({expected,changes})})).charge;
   }
+  const personal='Personal / Nonbusiness';
+  const personalCategory=value=>['personal','nonbusiness','personalnonbusiness'].includes(
+    String(value||'').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,''));
+  const personalReceipt=receipt=>receipt.expense_scope==='personal'||personalCategory(receipt.category);
+  function expenseChoices(options=[]){
+    return [...new Set([...options,'Other',personal].filter(Boolean))];
+  }
+  function receiptSplit(receipt){
+    const total=Math.round(Number(receipt.amount||0)*100);
+    const excluded=personalReceipt(receipt)?total:(receipt.expense_lines||[]).reduce((sum,line)=>
+      sum+(personalCategory(line.category)?Math.round(Number(line.amount||0)*100):0),0);
+    return {business:total-excluded,personal:excluded};
+  }
+  function splitLabel(receipt){
+    const values=receiptSplit(receipt),money=cents=>'$'+(cents/100).toFixed(2);
+    if(personalReceipt(receipt))return money(values.personal)+' personal · Entire receipt excluded from business expenses';
+    return values.personal?money(values.business)+' business · '+money(values.personal)+' personal':'';
+  }
   function receiptEditor(form, original={}) {
     const category = form.elements.category, box = el('section',null,'pds-receipt-charges');
     const header=el('header'), summary=el('strong','Receipt charges'), rows=el('div'), balance=el('p','','hint');
     balance.setAttribute('aria-live','polite');
+    const breakdown=el('p','','hint');
+    breakdown.setAttribute('aria-live','polite');
+    for(const name of expenseChoices())if(![...category.options].some(o=>o.value===name))category.add(new Option(name,name));
+    if(original.category)category.value=original.category;
     const hidden = el('input'); hidden.type='hidden'; hidden.name='expense_lines';
     const submit=form.querySelector('[type="submit"]') || form.querySelector('button:not([type])');
     if(submit) (submit.closest('div')?.parentNode===form ? submit.closest('div') : submit).before(box); else form.append(box);
@@ -33,6 +55,9 @@
       const lines = [...rows.children].map(row=>({description:row.children[0].value,amount:row.children[1].value,category:row.children[2].value}));
       const remaining = Math.round(Number(form.elements.amount?.value||0)*100)-lines.reduce((sum,l)=>sum+Math.round(Number(l.amount||0)*100),0);
       hidden.value=JSON.stringify(lines);
+      const split=splitLabel({category:category.value,amount:form.elements.amount?.value,expense_lines:lines});
+      breakdown.textContent=split||(lines.length?'Mark individual personal items below. The main Personal category excludes the entire receipt.':'');
+      breakdown.hidden=!breakdown.textContent;
       summary.textContent='Receipt charges'+(lines.length?' ('+lines.length+')':'');
       if (!lines.length) balance.textContent='';
       else if (remaining < 0) balance.textContent='Charges exceed the receipt total by $'+(-remaining/100).toFixed(2)+'.';
@@ -52,7 +77,7 @@
     }
     function display(items){rows.replaceChildren();for(const item of items||[])add(item);sync();}
     const addButton=button('Add charge',()=>{edited=true;add();sync();rows.lastChild.firstChild.focus();});
-    header.append(summary,addButton);box.append(header,rows,balance,hidden);
+    header.append(summary,addButton);box.append(header,breakdown,rows,balance,hidden);
     box.oninput=()=>{edited=true;sync();};
     form.elements.amount?.addEventListener('input',sync);
     const type=form.elements.document_type||form.elements.display_type;
@@ -346,10 +371,10 @@
   function receiptCategoryGroups(receipts){
     const groups=new Map();
     for(const receipt of receipts){
-      const main=receipt.category||'Other', amounts=new Map();
+      const main=personalReceipt(receipt)?personal:receipt.category||'Other', amounts=new Map();
       let remaining=Math.round(Number(receipt.amount||0)*100);
-      for(const line of receipt.expense_lines||[]){
-        const category=line.category||main, amount=Math.round(Number(line.amount)*100);
+      for(const line of main===personal?[]:receipt.expense_lines||[]){
+        const category=personalCategory(line.category)?personal:line.category||main, amount=Math.round(Number(line.amount)*100);
         amounts.set(category,(amounts.get(category)||0)+amount);
         remaining-=amount;
       }
@@ -365,7 +390,13 @@
   function allocations(receipts){
     return receiptCategoryGroups(receipts).map(group=>[group.name,group.cents]);
   }
-  const api={charge,receiptCategoryGroups,allocations,receiptEditor,estimateChecks,reviewEstimate,confirmValue,dispatchRanks,teamPanel};
+  function businessGroups(receipts){
+    return receiptCategoryGroups(receipts).filter(group=>!personalCategory(group.name));
+  }
+  function businessAllocations(receipts){
+    return businessGroups(receipts).map(group=>[group.name,group.cents]);
+  }
+  const api={charge,expenseChoices,personalCategory,receiptSplit,splitLabel,businessGroups,businessAllocations,receiptCategoryGroups,allocations,receiptEditor,estimateChecks,reviewEstimate,confirmValue,dispatchRanks,teamPanel};
   if(typeof window!=='undefined')window.PDSReview635=api;
   if(typeof module!=='undefined')module.exports=api;
 })();

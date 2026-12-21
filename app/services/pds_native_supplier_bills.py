@@ -114,28 +114,83 @@ def snapshot(request,record):
         return {"scope":scope,"synced":active[1],"items":sorted(items,key=lambda r:r["bill_date"],reverse=True)}
 
 
+def _purchase_links(request,record):
+    """Project only verified local aliases for this company's currently visible Desktop POs."""
+    from collections import Counter, defaultdict
+    from app.routers import pds_purchase_orders as orders
+    from app.services import pds_native_purchase_orders, pds_desktop_references, pds_quickbooks_numbering
+    from app.services.pds_desktop_numbers import source_hash
+    from app.services.pds_supplier_notices import billable_order
+
+    by_id, aliases = {}, {}
+    if not record:
+        return by_id, aliases
+    remote={row['txn']:row for row in pds_native_purchase_orders.snapshot(request,record)}
+    if not remote:
+        return by_id, aliases
+    for txn,row in remote.items():
+        by_id[row['id']]=txn
+        aliases[txn]=[dict(po_id=row['id'],po_number=row['po_number'])]
+    scope=directory.company_scope(record)
+    references={key:ref for key,ref in pds_quickbooks_numbering._references(request).items()
+                if key.startswith('supplier_po:') and ref.get('quickbooks_company_id')==scope}
+    receipts=pds_desktop_references.receipts(request,record)
+    if not references and not receipts:
+        return by_id, aliases
+    local=orders._read(orders._paths(request,create=False)[0],[])
+    counts=Counter(o.get('po_number') for o in local)
+    ids=Counter(o.get('id') for o in local)
+    matches=defaultdict(list)
+    for order in local:
+        number=order.get('po_number')
+        if (not number or counts[number]!=1 or not billable_order(order)
+                or ids[order['id']]!=1 or order['id'] in by_id):
+            continue
+        key='supplier_po:'+number
+        ref=references.get(key,{})
+        receipt=receipts.get(key,{})
+        txn=ref.get('quickbooks_record_id') or receipt.get('txn')
+        if txn not in remote or (receipt and receipt.get('txn')!=txn):
+            continue
+        printed=ref.get('quickbooks_number') or receipt.get('reference')
+        fingerprint=ref.get('source_hash') or (receipt.get('check') or {}).get('source_hash')
+        if printed==remote[txn]['po_number'] and fingerprint==source_hash('supplier_po',order):
+            matches[txn].append(dict(po_id=order['id'],po_number=number))
+    for txn,rows in matches.items():
+        if len(rows)==1:
+            aliases[txn].append(rows[0])
+            by_id[rows[0]['po_id']]=txn
+    return by_id, aliases
+
+
 def combined(request, record, local_rows, *, remote=None):
     """A read-only, one-bill-per-invoice view. An ambiguous pair is never two payables."""
     from collections import defaultdict
-    from app.services import pds_native_purchase_orders, pds_desktop_references, pds_quickbooks_numbering
     from app.services.sdc_paid_receipts import merchant_key
-    remote = snapshot(request, record) if remote is None else remote
+    if not record or remote is None or remote.get('scope')!=directory.company_scope(record):
+        remote = snapshot(request, record)
     scope = remote.get('scope')
     grouped = defaultdict(lambda: ([], []))
     local_index = {r['id']: r for r in local_rows}
     by_local = {r['local_id']: r for r in remote['items'] if r.get('local_id')}
     known = {}
-    po_txns = {}
+    has_orders = any(b.get('po_id') for b in local_rows) or any(b.get('orders') for b in remote['items'])
+    po_txns, aliases = _purchase_links(request,record) if has_orders else ({},{})
     if scope and record and location(request).is_file():
         with closing(sqlite3.connect(location(request))) as db:
             if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='bill_links'").fetchone():
                 known = dict(db.execute("SELECT local,txn FROM bill_links WHERE scope=?", (scope,)))
-        for order in pds_native_purchase_orders.snapshot(request, record):
-            po_txns[order['id']] = order['txn']
-        if any(r.get('po_number') for r in local_rows):
-            po_txns.update({key:r['txn'] for key,r in pds_desktop_references.receipts(request,record).items()})
-            po_txns.update({k:r.get('quickbooks_record_id') for k,r in pds_quickbooks_numbering._references(request).items()
-                            if r.get('quickbooks_company_id')==scope})
+
+    def evidence(item,txn):
+        # Never overwrite a posted local number. Preserve both IDs so a receipt
+        # registered before the alias existed cannot become a second purchase.
+        links=aliases.get(txn)
+        if links:
+            if not item.get('po_number') and not item.get('po_id'):
+                item.update(links[0])
+            item['po_aliases']=links
+        return item
+
     for side, rows in enumerate((local_rows, remote['items'])):
         for row in rows:
             supplier = merchant_key(row.get('supplier'))
@@ -162,28 +217,32 @@ def combined(request, record, local_rows, *, remote=None):
             hold('The linked QuickBooks bill is missing or changed.')
             continue
         if not desktop:
-            items.append(dict(first,source='doorks'))
+            items.append(evidence(dict(first,source='doorks'),po_txns.get(first.get('po_id'))))
             continue
         bill = desktop[0]
         if bill.get('local_id') and (not local or local_index.get(bill['local_id'])!=first):
             hold('The linked Doorks bill is missing or changed.')
             continue
+        orders=set(bill.get('orders') or [])
+        order_txn=next(iter(orders)) if len(orders)==1 else None
         if not local:
-            items.append(dict(bill,source='quickbooks',desktop_bill=bill))
+            items.append(evidence(dict(bill,source='quickbooks',desktop_bill=bill),order_txn))
             continue
         exact = same_bill(first,bill) and (bill.get('local_id') or
                     first.get('bill_date') and first['bill_date']==bill.get('bill_date'))
-        txn = po_txns.get(first.get('po_id')) or po_txns.get('supplier_po:'+str(first.get('po_number') or ''))
-        if not exact or (txn and bill.get('orders') and set(bill['orders'])!={txn}):
+        txn = po_txns.get(first.get('po_id'))
+        has_po = first.get('po_id') or first.get('po_number')
+        if (not exact or (has_po and orders and (not txn or txn!=order_txn))
+                or (str(first.get('po_id') or '').startswith('qbpo-') and not txn)):
             hold('Compare supplier, bill date, amount and PO in both systems.')
             continue
         if Decimal(str(first.get('paid_amount') or '0')) and (bill.get('balance') is None or
                 Decimal(str(first['balance']))!=Decimal(str(bill['balance']))):
             hold('The payment records disagree. Check the open balance.')
             continue
-        items.append(dict(first,source='both',desktop_bill=bill,balance=bill.get('balance'),
+        items.append(evidence(dict(first,source='both',desktop_bill=bill,balance=bill.get('balance'),
                           payment_status=bill['payment_status'],
                           paid_amount=str(Decimal(str(bill['amount']))-Decimal(str(bill['balance'])))
-                          if bill.get('balance') is not None else None))
+                          if bill.get('balance') is not None else None),txn or order_txn))
     items.sort(key=lambda r:r.get('bill_date') or '', reverse=True)
     return dict(items=items,review=review,synced=remote.get('synced'),scope=scope)

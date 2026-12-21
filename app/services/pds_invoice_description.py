@@ -7,7 +7,7 @@ failed repair. The original forms remain unchanged; this is an editable draft.
 from __future__ import annotations
 
 import re
-from app.services.pds_field_visits import narrative_visits, service_day
+from app.services.pds_field_visits import interval, narrative_visits, service_day
 from app.services.pds_scope_evidence import invoice_checks, quantity_key
 from typing import Any
 from app.services.pds_invoice_wording import field_language, opening_label, polished_copy
@@ -371,23 +371,71 @@ def invoice_source(data: dict, reviewed: dict | None = None) -> dict:
 
 COMPLETION_MARKER = '    ***** JOB COMPLETE *****'
 _FINISHED = {'complete/quote', 'complete / quote', 'complete', 'completed', 'done', 'to be invoiced', 'invoiced'}
-_UNFINISHED = re.compile(r"\b(?:job (?:is |was )?(?:not complete|incomplete)|further work (?:is )?(?:needed|required)|(?:must|need to|will) return to (?:finish|complete)|still (?:inoperative|not working|does not close))\b", re.I)
+_UNFINISHED = re.compile(
+    r"\b(?:(?:job|work|repair) (?:is |was )?(?:not (?:yet )?completed?|incomplete|unfinished)|"
+    r"(?:^|[.!?]\s+)(?:not (?:yet )?completed?|incomplete)|"
+    r"(?:could not|couldn't|unable to) (?:complete|finish|repair|fix|replace|install)\b|"
+    r"(?<!no )further work (?:is )?(?:needed|required)|"
+    r"(?<!no )(?<!not )(?<!don't )(?:must|needs? to|will|have to) (?:return|come back)|"
+    r"(?<!no )return (?:trip|visit) (?:is )?(?:needed|required)|"
+    r"(?:waiting (?:on|for)|awaiting) (?:the |new |replacement |customer )?(?:parts|approval)|"
+    r"(?:will not|won't) return until|still needs? (?:repairs?|work)|"
+    r"still (?:seized|jammed|stuck|broken|inoperative|not (?:working|operating|latching|closing|locking))|"
+    r"(?:does not|doesn't|will not|won't|cannot|can't) (?P<symptom>close|open|lock|latch|work|operate))\b",
+    re.I | re.M)
 
 
-def _job_complete(data: dict) -> bool:
+def _last_reports(forms):
+    """Supersede an earlier report only with a clearly later visit to the same opening."""
+    from app.services.pds_invoice_wording import shared_opening_labels
+    def key(form):
+        identifier = _first(form, ('door_id','doorId','opening_id'))
+        return "id/" + identifier if identifier else "place/" + _opening(form, {}, ([], []))
+    labels = shared_opening_labels(forms, [key(form) for form in forms])
+    by_opening = {}
+    for form in forms:
+        by_opening.setdefault(labels[id(form)].casefold(), []).append(form)
+    for group in by_opening.values():
+        day = max(service_day(form) for form in group)
+        latest = [f for f in group if service_day(f) in ('', day)]
+        for form in latest:
+            slot = interval(form)
+            visit = form.get('visit_id') or form.get('schedule_visit_id')
+            if (slot and service_day(form) and any(
+                    service_day(other) == day and (later := interval(other)) and slot[1] <= later[0]
+                    and (not visit or (other.get('visit_id') or other.get('schedule_visit_id')) != visit)
+                    for other in latest)):
+                continue
+            yield form
+
+
+def _unfinished(report):
+    for issue in _UNFINISHED.finditer(report):
+        symptom = issue["symptom"]
+        # A diagnosis can precede a verified fix in the same visit. A separate
+        # technician's observation cannot clear this report.
+        if symptom and re.search(
+                rf"\b(?:verified|confirmed) (?:that )?(?:the )?(?:door|operator|gate) (?:now )?{symptom}(?:s|es)\b",
+                report[issue.end():], re.I):
+            continue
+        return True
+    return False
+
+
+def _job_complete(data: dict, office_review=None) -> bool:
     forms = [form for form in _forms(data) if _text(form.get('form_kind')).lower() != 'recommendation']
     status = _text(data.get('status')).casefold()
     if status and status not in _FINISHED:
         return False
-    # Check the latest selected service day. Earlier visits may have documented
-    # an outstanding repair that was subsequently completed.
-    last_day = max((service_day(form) for form in forms), default='')
-    latest = [form for form in forms if service_day(form) in ('', last_day)]
-    notes = '\n'.join(_first(form, _NOTE_KEYS) for form in latest)
-    if _UNFINISHED.search(notes):
-        return False
+    latest = list(_last_reports(forms))
+    reports = [field_note_text(form).replace('’', "'") for form in latest]
+    if not reports:
+        reports = [_first(data, ('notes', 'work')).replace('’', "'")]
+    notes = '\n'.join(reports)
     states = {_text(form.get('status_update') or form.get('statusUpdate') or form.get('status')).casefold() for form in latest} - {''}
-    if states and not states.issubset(_FINISHED):
+    if any(_unfinished(report) for report in reports) or (states and not states.issubset(_FINISHED)):
+        if office_review is not None and (status in _FINISHED or states & _FINISHED):
+            office_review.append('Confirm completion. A field report indicates unfinished work or another visit.')
         return False
     return bool(status in _FINISHED or states or re.search(
         r'(?:^|[.!?\n])\s*(?:job|work) (?:is |was )?complete(?:d)?[.!]?\s*(?:$|\n)', notes, re.I))
@@ -513,6 +561,8 @@ def invoice_description(data: dict, wording_call=None, reviewed: dict | None = N
     """Render an evidence-based draft, optionally polishing substantial field narratives."""
     source=invoice_source(data, reviewed)
     groups = narrative_visits([form for form in _forms(data) if _text(form.get("form_kind")).casefold() != "recommendation"])
+    if office_review is not None:
+        _job_complete(data, office_review)
     if len(groups) > 1:
         draft = invoice_fallback(data,source)
         if not draft:
@@ -521,12 +571,18 @@ def invoice_description(data: dict, wording_call=None, reviewed: dict | None = N
         used_ai = False
         trip_count = 0
         all_openings = {r["opening"] for r in source["openings"] if r["completed_work"]}
+        missing_visit = False
+        full, first = _names(data)
         for day, visit, forms in groups:
-            selected = {**data, "completion_forms":forms}
+            selected = {**data, "completion_forms":forms, "techs":[*full,*first]}
             evidence = invoice_source(selected, reviewed)
             wording, used = _visit_description(selected, evidence, wording_call, office_review)
             used_ai = used_ai or used
             body = wording.partition("\n\n")[2].removesuffix("\n\n" + COMPLETION_MARKER)
+            if not body:
+                missing_visit = True
+                if office_review is not None:
+                    office_review.append(f"{day or 'Undated visit'} · Check the field report. No completed work was identified.")
             if body:
                 if day and visit is not None:
                     trip_count += 1
@@ -538,7 +594,7 @@ def invoice_description(data: dict, wording_call=None, reviewed: dict | None = N
                     if len(openings) == 1 and openings[0]:
                         trip += " · " + openings[0]
                 visits.append(trip + "\n" + body)
-        footer = "\n\n" + COMPLETION_MARKER if draft.endswith(COMPLETION_MARKER) else ""
+        footer = "\n\n" + COMPLETION_MARKER if not missing_visit and draft.endswith(COMPLETION_MARKER) else ""
         return draft.partition("\n\n")[0] + "\n\n" + "\n\n".join(visits) + footer, used_ai
     return _visit_description(data, source, wording_call, office_review)
 

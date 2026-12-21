@@ -67,6 +67,9 @@ def auto_bill(req,platform,ident,fields,verified_order=None):
     if platform == 'sdc':
         data['category'] = fields.get('category') or 'Uncategorized'
     with write_guard(req,platform),ledger.LOCK:
+        if platform=='sdc':
+            from app.services.sdc_purchase_mail import verify_finance
+            verify_finance(req,fields)
         rows=ledger.load(ledger.path(req,platform,'bills'))
         existing=[r for r in rows if str(r.get('bill_number') or '').strip().casefold()==ref.casefold() and
                   sdc_paid_receipts.merchant_key(r.get('supplier'))==sdc_paid_receipts.merchant_key(vendor)]
@@ -75,7 +78,7 @@ def auto_bill(req,platform,ident,fields,verified_order=None):
                     str(r.get('po_number') or '').strip().casefold() != data['po_number'].strip().casefold()
                     for r in existing):
                 raise HTTPException(409,'Compare the PO on the existing bill.')
-            if platform=='pds' and data['due_date'] and any(r.get('due_date') and r['due_date']!=data['due_date'] for r in existing):
+            if data['due_date'] and any(r.get('due_date') and r['due_date']!=data['due_date'] for r in existing):
                 raise HTTPException(409,'Check the changed due date on the existing supplier bill.')
             if verified_order and any(r.get('po_id')!=verified_order for r in existing):
                 raise HTTPException(409,'Compare the PO on the existing bill.')
@@ -101,11 +104,9 @@ def auto_bill(req,platform,ident,fields,verified_order=None):
                 # Resolve the printed alias again under the ledger write guard. A changed
                 # order, stale mapping or different Desktop company cannot reuse a match.
                 req.state.shipment_index=None
-                match=inbox.find(req,pos,dict(po_number=number,kind='Supplier bill',subject='PO # '+number))
-                if match:
-                    matches=[match.order] if match.status=='linked' else []
-                else:
-                    matches=[o for o in pos if notices.reference(o.get('po_number'))==notices.reference(number)]
+                from app.services import pds_po_evidence
+                match=pds_po_evidence.resolve(req,pos,dict(po_number=number,kind='Supplier bill',subject='PO # '+number))
+                matches=[match.order] if match.status=='linked' else []
                 if (len(matches)!=1 or not notices.billable_order(matches[0])
                         or (verified_order and matches[0]['id']!=verified_order)):
                     raise HTTPException(409,'Review the order on the invoice.')
@@ -145,6 +146,8 @@ def auto_expense(req,platform,ident,f,original):
     if platform=='sdc':
         from app.routers import workspaces,document_vault
         with workspaces._lock,document_vault._lock:
+            from app.services.sdc_purchase_mail import verify_finance
+            verify_finance(req,f)
             current,legacy,_=sdc_spending.read_sources(req)
             entries=sdc_spending.canonical_rows(current,legacy,{})[0]
             peers=[r for r in entries if sdc_paid_receipts.merchant_key(r.get('vendor'))==sdc_paid_receipts.merchant_key(f['vendor'])]
@@ -152,6 +155,8 @@ def auto_expense(req,platform,ident,f,original):
             matches=sdc_paid_receipts.matches(req,f,entries)
             if same or matches:
                 if len(matches)==len(same)==1 and matches[0]['exact'] and same[0]['date']==f['date'] and not same[0].get('conflict'):
+                    if f.get('po_id') and same[0].get('po_id')!=f['po_id']:
+                        raise HTTPException(409,'Compare the purchase order on the earlier expense.')
                     brand,old,_=instrument(same[0].get('payment_method',''))
                     ending=f['card_ending']
                     if (not old or not ending or old.endswith(ending) or ending.endswith(old)) and (not brand or brand=='Card' or f['card_brand'] in ('','Card',brand)):
@@ -160,7 +165,7 @@ def auto_expense(req,platform,ident,f,original):
                 raise HTTPException(409,'Compare the possible existing expense.')
             data={k:f[k] for k in ('vendor','date','amount','category','reference','payment_method')}
             data.update(expense_scope='business',request_id='atlas-'+ident)
-            record=sdc_spending._write_expense(req,data,None,ident,dict(name='Atlas',id='atlas'))['item']
+            record=sdc_spending._write_expense(req,data,None,ident,dict(name='Atlas',id='atlas'),purchase_link=f.get('purchase_link'))['item']
             return record['id'],True
     from app.routers import receipts
     data=dict(vendor=f['vendor'],date=f['date'],amount=float(f['amount']),category=f['category'],
@@ -262,8 +267,11 @@ def _pds_purchase_evidence(kind, text, fields):
             raise HTTPException(422,f'The {name} differs across the source documents. Choose the correct one.')
 
     from app.services import pds_supplier_notices as notices
+    from app.services import pds_po_evidence as evidence
     order_numbers=set(notices.PO.findall(text))
-    if not order_numbers and re.search(r'\b(?:p\.?o\.?|purchase order)\b(?!\.?\s+box\b)',text,re.I):
+    if any(evidence.LIST.match(text, ref.end()) for ref in evidence.REFERENCE.finditer(text)):
+        raise HTTPException(422, 'This message names multiple orders. Compare the PO references.')
+    if not order_numbers and re.search(r'\b(?:p[./]?o\.?|purchase order)\b(?!\.?\s+box\b)',text,re.I):
         raise HTTPException(422,'Confirm the printed PO number before filing this purchase.')
     if (len(order_numbers)>1 or
             any(re.match(r'\s*(?:,|\+|&|or\b|and\b|through\b)\s*(?:PO-?)?#?\s*\d',text[m.end():],re.I)
@@ -327,6 +335,9 @@ def _receipt_compatible(saved, incoming):
 
 
 def financial_fields(kind,subject,body,sender,attachment,*,platform=None):
+    if platform in ('sdc','pds'):
+        from app.services.mail_filing_review import layout
+        subject,body,attachment=map(layout,(subject,body,attachment))
     forward,original,cover=pds_inquiry_reading.forward(subject,body,sender)
     clean=pds_inquiry_reading.email_request_text(original or body)
     text='\n'.join((subject,clean,attachment))
@@ -358,6 +369,11 @@ def financial_fields(kind,subject,body,sender,attachment,*,platform=None):
     if merchant:f['vendor']=merchant
     elif not f['vendor']:f['vendor']=parseaddr(forward.get('original_sender',''))[0]
     f['po_number']=bills.get('po_number','')
+    if platform=='sdc' and kind=='Supplier bill':
+        due_dates=re.findall(r'\bdue(?: date)?'+pds_bill_reading.SEP+pds_bill_reading.DATE,text,re.I)
+        if (any(not pds_bill_reading.date_value(date) for date in due_dates)
+                or f['due_date'] and f['date'] and f['due_date']<f['date']):
+            raise HTTPException(422,'Check the invoice and due dates before filing.')
     if platform=='pds':
         # A forwarding note can contradict a document but must never replace
         # its supplier, invoice number, card, date or payable amount.
@@ -377,6 +393,9 @@ def supplier_payment(req,platform,ident,f,*,direct=False):
                       sdc_paid_receipts.merchant_key(b.get('supplier'))==sdc_paid_receipts.merchant_key(f.get('vendor'))]
         bills=[b for b in vendor_bills if f.get('bill_reference') and str(b.get('bill_number') or '').casefold()==f['bill_reference'].casefold()]
         if not bills:
+            if platform=='sdc' and (f.get('bill_reference') or f.get('po_id') and any(
+                    b.get('status')!='Voided' and b.get('po_id')==f['po_id'] for b in vendor_bills)):
+                raise HTTPException(409,'Check which supplier bill this receipt pays.')
             if any(b.get('status')!='Voided' and statement_review.cents(b.get('amount'))==statement_review.cents(f.get('amount')) for b in vendor_bills):
                 raise HTTPException(409,'A bill from this supplier has the same amount. Confirm its invoice number.')
             return None
@@ -385,6 +404,17 @@ def supplier_payment(req,platform,ident,f,*,direct=False):
         if len(bills)!=1 or bills[0].get('status','Open')!='Open' or not f['paid'] or not f.get('date') or not f['reference'] or f['reference'].casefold()==f['bill_reference'].casefold():
             raise HTTPException(409,'Review the payment against the supplier bill.')
         bill=bills[0]
+        if platform=='sdc' and bill.get('po_id') and not f.get('po_number'):
+            from app.services.sdc_purchase_mail import current
+            link=current(req,dict(po_number=bill.get('po_number'),vendor=f['vendor']))
+            if not link or link['id']!=bill['po_id']:
+                raise HTTPException(409,'Check the purchase order linked to this supplier bill.')
+            f.update(po_id=link['id'],po_number=link['number'],purchase_link=link)
+        if platform=='sdc' and f.get('po_number'):
+            from app.services.sdc_purchase_mail import verify_finance
+            verify_finance(req,f)
+            if not f.get('po_id') or f['po_id']!=bill.get('po_id') or f['po_number']!=bill.get('po_number'):
+                raise HTTPException(409,'The receipt and bill reference different purchase orders.')
         payments=ledger.load(ledger.path(req,platform,'payments'))
         found=[p for p in payments if p.get('direction')=='sent' and str(p.get('reference_id','')).casefold()==bill['bill_number'].casefold() and
                str(p.get('party','')).casefold()==bill['supplier'].casefold()]
@@ -464,6 +494,13 @@ def finance_result(req,platform,ident,kind,subject,body,sender,files,warnings,*,
     if platform == 'sdc':
         from app.services.sdc_mail_intake import expense_category
         f['category'] = expense_category('\n'.join((subject, body, *readings)), f.get('category'))
+        from app.services.sdc_purchase_mail import prepare_finance
+        prepare_finance(req,f,subject,body,sender,readings)
+        verified_order=f.get('po_id')
+    def filing_fields(*keys):
+        if platform=='sdc' and f.get('purchase_link'):
+            keys+=('purchase_link','po_number')
+        return {k:f[k] for k in keys if f.get(k)}
     if kind=='Supplier bill':
         rid,created=auto_bill(req,platform,ident,f,verified_order);collection='bills'
     else:
@@ -475,16 +512,16 @@ def finance_result(req,platform,ident,kind,subject,body,sender,files,warnings,*,
                 pds_receipt_register.infer_order(req,f,printed)
                 if pds_supplier_notices.PO.search(printed) and not f.get('po_id'):
                     raise HTTPException(422,'Verify the printed PO, job and supplier before filing.')
-        if direct and not f.get("po_id") and (f.get("po_number") or f.get("bill_reference") or re.search(r"\b(?:invoice|bill)\s*(?:#|no\.|number)",subject+" "+body,re.I)):
+        if direct and (platform=="sdc" or not f.get("po_id")) and (f.get("po_number") or f.get("bill_reference") or re.search(r"\b(?:invoice|bill)\s*(?:#|no\.|number)",subject+" "+body,re.I)):
             raise HTTPException(422,"Review this receipt against the supplier bill.")
         payment=supplier_payment(req,platform,ident,f,direct=direct)
         if payment:
-            return dict(record=payment[0],created=payment[1],collection='payments',fields={k:f[k] for k in ('vendor','date','amount','reference','payment_method')})
+            return dict(record=payment[0],created=payment[1],collection='payments',fields=filing_fields('vendor','date','amount','reference','payment_method'))
         if f.get('po_number') and not f.get('po_id'):
             raise HTTPException(422,'Confirm the PO and whether this receipt settles a supplier bill.')
         original=next(((n,b) for n,b in files if Path(n).suffix.lower() in ('.pdf','.png','.jpg','.jpeg')),('Receipt email.txt',body.encode()))
         rid,created=auto_expense(req,platform,ident,f,original);collection='expenses'
-    return dict(record=rid,created=created,collection=collection,fields={k:f[k] for k in ('vendor','date','reference','category','amount','payment_method') if f.get(k)})
+    return dict(record=rid,created=created,collection=collection,fields=filing_fields('vendor','date','reference','category','amount','payment_method'))
 
 
 def process(req,platform,source):
@@ -608,6 +645,7 @@ def retract(req,platform,ident,version,actor):
         fields.pop('auto_filing')
         fields['auto_reason']='Returned to review by '+actor
         if platform=='sdc':
+            fields.pop('purchase_link',None)
             db.execute("UPDATE tickets SET fields=?,state='Review',record_id='',version=version+1,reviewed_by=? WHERE id=?",(json.dumps(fields),actor,ident))
         else:
             row.pop('verified_order',None)

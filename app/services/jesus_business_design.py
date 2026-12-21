@@ -11,6 +11,44 @@ PLAN = re.compile(r"\b(?:design|plan|map out|scope|structure|sketch|build|start|
                   r"\b(?:business software|software (?:for|to run)|(?:app|platform|system) (?:for|to run)|"
                   r"business (?:plan|setup|workflow)|(?:software|product|project|business|build) brief|"
                   r"(?:business|company) from scratch)\b", re.I|re.S)
+CREATIVE = re.compile(
+    r"^(?:hey[, ]+)?(?:atlas[, ]+)?(?:(?:please|can you|could you|help me|let.s|i (?:want|need) (?:you )?to) )*"
+    r"(?:design|redesign|plan|draft|outline|sketch|map out|write|mock up|help (?:me )?design) "
+    r"(?:(?:me|a|an|the|our|my|new|sample|first|short|sdc|atlas|updated|better|simple|one.hour) )*"
+    r"(?:(?P<site>website|web site|home ?page|landing page|storefront page|product page)|"
+    r"(?P<lesson>(?:(?:learning|training|course) )?(?:course|lesson|module)))\b", re.I)
+
+TOPICS = {
+    "site": ("Website brief",
+             "Outline the above-the-fold copy, the page sections, a primary action and its destination. "
+             "Describe a mobile layout, keyboard navigation and a safe preview test. Keep unverified claims out of the copy."),
+    "lesson": ("Learning module brief",
+               "Write a learner outcome, a short sample lesson, a realistic practice activity, and a check with answer feedback. "
+               "Distinguish a proposed outline from an uploaded or published course."),
+}
+
+
+def creative_outline(topic, requirements):
+    original = requirements[0]
+    match = CREATIVE.match(original)
+    subject = re.sub(r"^(?:about|for|on|to teach) +", "", original[match.end():].strip(" ."), flags=re.I) if match else ""
+    if topic == 'site':
+        plan = ("**Page outline**\n" + (subject[:220] if subject else "Lead with the visitor’s goal") +
+                "\n1. Show the offer, a representative example and one clear next step on the first mobile screen."
+                "\n2. Pair an example with the scope and what the visitor needs to supply."
+                "\n3. Keep the request form brief. Show confirmation and preserve entries on a failed submission."
+                "\n\n**Preview check**\nTry the main action by touch and keyboard. Check where the request lands and retry once to check for duplicates.")
+    else:
+        plan = ("**Lesson outline**\n" + (subject[:220] if subject else "Choose one task the learner should be able to perform") +
+                "\n1. Show an example and name the decision the learner needs to make."
+                "\n2. Practice on a second example with one key detail missing. Ask what to check before acting."
+                "\n3. Compare the choices. Explain what the missing detail changes and allow another attempt."
+                "\n\n**Preview check**\nTest a wrong answer, a retry, and a return to an unfinished lesson.")
+    if len(requirements)>1:
+        plan += "\n\n**Apply these revisions in order**\n" + "\n".join(requirements[1:])
+    return plan
+
+
 REPLICATE=re.compile(r"\b(?:replicate|copy|clone|adapt|base|model|recreate)\b.{0,110}\b(?:doorks|atlas business software|pds (?:platform|system|software|workflow))\b",re.I|re.S)
 REFERENCE=("Field service template. Intake links a customer and site to one job. Dispatch assigns crew and visit. "
            "A recommendation creates quote work. Customer approval starts reviewed supplier ordering. Receiving tracks quantities before installation. "
@@ -58,6 +96,8 @@ def compose(brief):
     if brief.get("template"):
         inputs+="\n"+REFERENCE
     checks = [check for pattern, check in BUILD_CHECKS if re.search(pattern, inputs, re.I)][:2]
+    topic = brief.get("topic")
+    guidance = TOPICS[topic][1] if topic in TOPICS else ""
     key = os.getenv("OPENAI_API_KEY","").strip()
     if key:
         from app.routers.doorks_assistant import _request_model, _model_answer
@@ -72,12 +112,14 @@ def compose(brief):
                 "users and records, a relevant marketing or technical reference link between records if requested, "
                 "If the owner wants an operating assistant, specify which queue it reads, which drafts it prepares, which role acts, and what receipt proves completion. Include needed integrations, acceptance tests and one open decision. Preserve exclusions. Separate requested features "
                 "from suggested ones. Never imply that implementation, deployment or provider verification already happened."),
-                input=inputs+"\n\nRelevant workflow checks:\n"+"\n".join(checks)+"\n\nReference guidance for design only:\n"+json.dumps(working_notes,ensure_ascii=False),max_output_tokens=800),key)
+                input=(guidance+"\n\n" if guidance else "")+inputs+"\n\nRelevant workflow checks:\n"+"\n".join(checks)+"\n\nReference guidance for design only:\n"+json.dumps(working_notes,ensure_ascii=False),max_output_tokens=800),key)
             body = _model_answer(result).strip()
             if body:
                 return body[:6000]
         except (OSError, ValueError, TypeError, AttributeError):
             pass
+    if topic in TOPICS:
+        return creative_outline(topic,brief["requirements"])
     suggestion = next((line for pattern,line in SUGGESTIONS if re.search(pattern,brief["requirements"][0],re.I)),
                       "Pick one recurring transaction. Map who starts it, what gets recorded, who owns the next step and how the customer knows it is finished.")
     if len(brief["requirements"]) > 1 or re.search(r"\b(?:without|exclude|skip|no|except)\b",inputs,re.I):
@@ -93,7 +135,8 @@ def compose(brief):
 
 def document(brief):
     lines = "\n".join(f"{i}. {s}" for i,s in enumerate(brief["requirements"],1))
-    return "# Business software brief\n\n## Owner requirements in order\n"+lines+"\n\nLater corrections take precedence.\n\n"+brief["design"]
+    title = TOPICS[brief["topic"]][0] if brief.get("topic") in TOPICS else "Business software brief"
+    return "# "+title+"\n\n## Owner requirements in order\n"+lines+"\n\nLater corrections take precedence.\n\n"+brief["design"]
 
 
 def context(request):
@@ -105,7 +148,11 @@ def context(request):
 
 
 def handle(request, payload):
-    if not payload.saved_thread or re.search(r"\bform[.!? ]*$",payload.message,re.I):
+    if not payload.saved_thread:
+        return None
+    if re.search(r"\bform[.!? ]*$",payload.message,re.I) and not (
+            (getattr(request.state,"business_design",None) or {}).get("topic") in TOPICS
+            and EDIT.search(payload.message.strip())):
         return None
     text = payload.message.strip()
     norm = text.casefold().strip(" .!?")
@@ -149,8 +196,9 @@ def handle(request, payload):
             return result
     # Capture design requests; keep existing direct code-change commands and operational actions intact.
     replica=bool(REPLICATE.search(text))
-    new = bool(PLAN.search(text) or replica) and not re.match(r"^(?:how (?:do|can) i|what is|why)\b",text,re.I)
-    edit = bool(brief and (restated or EDIT.search(text))) and not re.match(r"^use project\b",text,re.I)
+    creative = CREATIVE.match(text)
+    new = bool(creative or PLAN.search(text) or replica) and not re.match(r"^(?:how (?:do|can) i|what is|why)\b",text,re.I)
+    edit = not creative and bool(brief and (restated or EDIT.search(text))) and not re.match(r"^use project\b",text,re.I)
     if not new and not edit and brief.get("awaiting_workflow"):
         # A process description answers the last design question. Ordinary chat and tool commands still route normally.
         edit = bool(re.search(r"\b(?:dispatcher|technician|tech|customer|client|staff|employee|manager|user|"
@@ -172,6 +220,10 @@ def handle(request, payload):
     if edit:
         reversals.append(replaced)
     updated = {"requirements":reqs,"choosing":False,"reversals":reversals[-12:]}
+    if creative:
+        updated["topic"] = "site" if creative["site"] else "lesson"
+    elif edit and brief.get("topic") in TOPICS:
+        updated["topic"] = brief["topic"]
     if replica or (edit and brief.get("template")):
         updated["template"]="Field service"
     updated["design"] = compose(updated)
@@ -180,5 +232,9 @@ def handle(request, payload):
     if restated:
         prefix = "I updated the requirement in your brief."
     next_question = "" if edit or os.getenv("OPENAI_API_KEY","").strip() else "\n\nWhich part should your first user be able to finish from start to finish?"
+    if updated.get("topic") in TOPICS:
+        if not edit:
+            prefix = TOPICS[updated["topic"]][0]+" saved in this chat."
+        next_question = ""
     updated["awaiting_workflow"] = bool(next_question)
     return prefix+"\n\n"+updated["design"]+("\n\nLatest requirement: "+text if edit else next_question)

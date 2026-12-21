@@ -191,7 +191,9 @@
               panel.append(line(shortDate(event.date)+' · '+event.kind,(event.hours>0?'+':'')+hours(event.hours)+' · '+hours(event.balance)+' available'+(Number(event.pto_shortfall)?' · '+hours(event.pto_shortfall)+' used above balance':'')));
             }
             if(key==='used')for(const r of person.prior_usage||[])panel.append(line(shortDate(r.date)+' · '+r.kind,hours(-r.hours)+' · outside dated bank'));
-            if(!list.length && !(key==='used'&&person.prior_usage?.length))panel.append(elem('p','No entries.','hint'));
+            const earlier=key==='accrued' ? person.prior_accrual||[] : [];
+            for(const r of [...earlier].reverse())panel.append(line(shortDate(r.date)+' · Accrual','+'+hours(r.hours)+' · included in closing balance'));
+            if(!list.length && !earlier.length && !(key==='used'&&person.prior_usage?.length))panel.append(elem('p','No entries.','hint'));
             return;
           }
           if(key==='rollup'){

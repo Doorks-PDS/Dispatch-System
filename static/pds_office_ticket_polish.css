@@ -31,3 +31,12 @@
 .pds-office-ticket .pds-ticket-reference-grid .field:has(>input){padding:0;border:0}
 .pds-office-ticket .pds-ticket-reference-grid small[role=status]:empty {display:none!important}
 .pds-office-ticket summary {cursor:pointer}
+
+.pds-office-intake [data-moses-identity-review]{display:grid;gap:6px;margin-top:10px;min-width:0;overflow-wrap:anywhere}
+.pds-office-intake [data-moses-identity-review] div{display:grid;gap:7px;min-width:0}
+.pds-office-intake [data-moses-identity-review] div:empty{display:none}
+.pds-office-intake [data-moses-identity-review] .btn{display:grid;gap:4px;white-space:normal;text-align:left;justify-content:start;height:auto;min-height:44px;padding:10px;color:#214234;background:#fafffc;border:1px solid #b6cbbe}
+.pds-office-intake [data-moses-identity-review] small{font-weight:500;color:#405b4f}
+.pds-office-intake [data-moses-identity-review] input{width:100%;min-width:0;font-size:16px}
+.pds-office-intake .pds-moses-intake[aria-busy=true]{outline:2px solid #d67619}
+.pds-office-intake #nj_ai_status{font-weight:650;color:#315744;overflow-wrap:anywhere}

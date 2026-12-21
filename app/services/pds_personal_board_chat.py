@@ -22,10 +22,54 @@ def answer(message, links=None, changed=False):
     return {"workspace":"pds","answer":message,"read_only":not changed,"matches":[],"navigation":links or [BOARD]}
 
 
+READINESS = re.compile(
+    r"(?:(?:what(?:'s| is)|which|show(?: me)?|list|check|are|how many) "
+    r"(?:(?:all|our|the|my|of|are|is|any|drafts?|invoices?|estimates?|and|or) ){0,11}"
+    r"(?:ready (?:to (?:email|send|go)|for (?:email|review))|drafts?|draft (?:invoices?|estimates?))"
+    r"(?: (?:in|on) (?:the |my )?draft board| today)?|"
+    r"(?:send|email) (?:all |my |the )*(?:ready )?(?:invoices?|estimates?)(?: and (?:invoices?|estimates?))?"
+    r"(?: (?:that are |that're )?ready(?: to (?:send|email))?)?)",re.I)
+
+
+def readiness(request,text):
+    """Report the same draft-board checks used at delivery. Never stage or send."""
+    words=text.lower().split()
+    personal="my" in words
+    kinds=[k for k in ("invoice","estimate") if k in words or k+"s" in words] or ["invoice","estimate"]
+    mixed=len(kinds)==2 or "ready" in words or words[0] in ("send","email")
+    board=moses_action_center.billing_tickets(request,saved=mixed,personal=personal)
+    rows=[r for r in board["rows"] if r["kind"] in kinds and not r.get("deferred")
+          and not (r.get("upload_receipt") or {}).get("uploaded") and not r.get("upload")
+          and (not mixed or r.get("delivery_lane")=="Ready to email" or not r["number"] and r["draft"])]
+    # The newer batch review permits customer email before a QuickBooks sync.
+    def eligible(row):
+        return row.get("can_stage") or row.get("verify_lines") or row.get("delivery_lane")=="Ready to email"
+    links=[]
+    lines=[]
+    if mixed:
+        links.append(dict(target="personal_draft_board" if personal else "billing_board",
+                          kind="mail",label="Review email batch"))
+    for kind in kinds:
+        group=[r for r in rows if r["kind"]==kind]
+        ready=sum(bool(eligible(r)) for r in group)
+        lines.append(f"{kind.title()}s · {ready} ready for email review · {len(group)-ready} to prepare or check")
+        links.append(dict(target="personal_draft_board" if personal else "billing_board",
+                          kind=kind,label=("My " if personal else "")+kind.title()+" drafts"))
+    for r in [r for r in rows if not eligible(r)][:3]:
+        reason=(r.get("issues") or r.get("supplier_holds") or [r["bucket"]])[0]
+        lines.append(f"#{r['job_number']} · {r['customer']} · {reason}")
+    if any(eligible(r) for r in rows):
+        lines.append("Select the drafts on the board and check each recipient before sending.")
+    lines.append("Nothing sent.")
+    return answer("\n".join(lines),links)
+
+
 def handle(request,payload):
     if not can_view_prices(request) or getattr(payload.job_context,"job_id","") or getattr(payload.task_context,"attachment_id",""):
         return None
     text = re.sub(r"^(?:(?:okay|ok|hey moses|moses|please|go ahead and|can you|could you)[ ,]+)+", "", payload.message.strip(), flags=re.I).strip(" .!?").replace("’","'")
+    if READINESS.fullmatch(text) and re.search(r"\b(?:drafts|invoices?|estimates?|ready (?:to (?:email|send)|for email))\b",text,re.I):
+        return readiness(request,text)
     listing = TODAY.fullmatch(text)
     command = PREPARE.fullmatch(text)
     if not listing and not command:

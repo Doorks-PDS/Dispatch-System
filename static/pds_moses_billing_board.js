@@ -46,7 +46,11 @@
   }
   async function api(path,body,method='POST'){
     const response=await fetch(path,{credentials:'same-origin',method,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-    const data=await response.json();if(!response.ok)throw Error(typeof data.detail==='string'?data.detail:'Check the ticket and try again.');
+    const data=await response.json();
+    if(!response.ok){
+      const error=Error(typeof data.detail==='string'?data.detail:'Check the ticket and try again.');
+      error.requestStatus=response.status;throw error;
+    }
     return data;
   }
   const url=(row,suffix='')=>base+'/'+row.kind+'/'+encodeURIComponent(row.job_id)+suffix;
@@ -69,37 +73,191 @@
     }
     return strip;
   }
+  // The board holds the selection. Each send uses one current server review and its own PDF.
+  function reviewEmails(section,targets,done){
+    const token=window.MosesOffice613?.scopeToken();
+    const dialog=el('dialog',null,'billing-board billing-email-review');
+    dialog.setAttribute('aria-label','Review selected emails');
+    const status=el('p'),hint=el('small','Numbered PDFs are saved. Only checked emails will be sent, each separately.');
+    status.setAttribute('role','status');
+    const list=el('div',null,'billing-emails-list'), footer=el('footer');
+    let checking=true,sending=false,finished=false,stop=false,index=0;
+    const entries=targets.map(({row,verified})=>{
+      const card=el('section'), title=el('strong',[row.customer,row.job_number && '#'+row.job_number].filter(Boolean).join(' · '));
+      const head=el('header'), state=el('small','Waiting for review');
+      head.append(title);card.append(head,el('small',[row.kind==='invoice'?'Invoice':'Estimate',row.address].filter(Boolean).join(' · ')),state);
+      list.append(card);
+      return {row,verified,card,head,state};
+    });
+    const selected=()=>entries.filter(e=>e.box?.checked);
+    function current(){
+      return section.isConnected && dialog.isConnected && document.body.dataset.platform==='pds'
+        && token===window.MosesOffice613?.scopeToken();
+    }
+    function close(){
+      stop=true;
+      if(checking || sending){
+        cancel.disabled=true;
+        cancel.textContent='Stopping…';
+        return;
+      }
+      const sameScope=current();
+      dialog.close();dialog.remove();done(sameScope);
+    }
+    function update(){
+      const count=selected().length;
+      const held=entries.filter(e=>!e.box).length;
+      status.textContent=count+' selected'+(held?' · '+held+(held===1?' needs attention':' need attention'):'');
+      send.disabled=!count || sending || checking || finished;
+      send.textContent='Send '+count+' email'+(count===1?'':'s');
+    }
+    function report(entry,text,state){
+      entry.state.textContent=text;entry.card.dataset.result=state;
+    }
+    function show(entry,preview){
+      entry.preview=preview;
+      entry.box=switchInput('Send '+preview.number+' to '+preview.to.join(', '),true);
+      entry.box.onchange=()=>{if(!checking)update();};
+      entry.head.prepend(entry.box);
+      const {card}=entry,summary=preview.totals;
+      const pdf=el('a',preview.filename,'moses-ticket-link');
+      pdf.href='/documents/download/'+encodeURIComponent(preview.filename)+'?inline=1';pdf.target='_blank';pdf.rel='noopener';
+      const cost=el('div',null,'billing-email-total');
+      cost.append(pdf,el('strong',price(summary.amount)),el('span',[summary.terms,'Tax '+summary.tax_rate+'%',preview.reference&&'QB #'+preview.reference].filter(Boolean).join(' · ')));
+      card.append(cost,el('div','To  '+preview.to.join(', '),'billing-email-to'));
+      if(preview.cc.length)card.append(el('small','CC  '+preview.cc.join(', ')));
+      const copy=el('details');
+      copy.append(el('summary',preview.subject),el('p',preview.text),el('strong','Document scope'),el('p',preview.scope));
+      card.append(copy);
+      if(preview.warning)card.append(el('small',preview.warning));
+      report(entry,'Ready','ready');
+    }
+    async function checkNext(){
+      while(index<entries.length && !stop && current()){
+        const entry=entries[index++],row=entry.row;
+        report(entry,'Preparing preview…','checking');
+        try{
+          const preview=await api(base+'/email/review',{
+            kind:row.kind,job_id:row.job_id,number:row.number,revision:row.revision||row.upload_version,
+            verified_lines:entry.verified
+          });
+          if(!current() || stop)return;
+          show(entry,preview);
+        }catch(e){report(entry,e.message||'Review this document individually.','held');}
+        const checked=entries.filter(x=>['ready','held'].includes(x.card.dataset.result)).length;
+        status.textContent='Checked '+checked+' of '+entries.length;
+      }
+    }
+    async function submit(){
+      if(checking||sending||finished||!current())return;
+      const approved=selected();
+      if(!approved.length)return;
+      sending=true;send.disabled=true;cancel.textContent='Stop remaining';
+      for(const e of entries)if(e.box){
+        e.box.disabled=true;
+        if(!e.box.checked)report(e,'Skipped','skipped');
+      }
+      let sent=0,uncertain=0;
+      for(const [position,e] of approved.entries()){
+        if(stop||!current()){report(e,'Stopped before submission','skipped');continue;}
+        const {kind,job_id,number,revision}=e.preview;
+        status.textContent='Sending '+(position+1)+' of '+approved.length;
+        report(e,'Sending…','sending');
+        try{
+          const result=await api(base+'/email/send',{kind,job_id,number,revision,approve:true});
+          if(result.sent){
+            sent++;
+            report(e,result.status_sync==='needs_review'?'Accepted · review job status':'Accepted by email provider','accepted');
+          }else if(result.state==='uncertain'){
+            uncertain++;report(e,'Check delivery history before retrying.','held');
+          }else report(e,result.message||'Review this document before retrying.','held');
+        }catch(error){
+          if(!error.requestStatus || error.requestStatus>=500){
+            uncertain++;report(e,'Delivery unconfirmed. Check history before retrying.','held');
+          }else report(e,error.message,'held');
+          if(error.requestStatus===401 || error.requestStatus===403)stop=true;
+        }
+      }
+      sending=false;finished=true;send.hidden=true;cancel.disabled=false;cancel.textContent='Done';
+      const held=entries.filter(e=>e.card.dataset.result==='held');
+      status.textContent=sent+' accepted'+(held.length?' · '+held.length+(held.length===1?' needs attention':' need attention'):'')+
+        (entries.length-sent-held.length?' · '+(entries.length-sent-held.length)+' skipped':'');
+      hint.textContent=uncertain?'Check delivery history for any unconfirmed emails.':'Each accepted email has a separate history entry.';
+      for(const e of held.reverse())list.prepend(e.card);
+      list.scrollTop=0;
+    }
+    const cancel=button('Back to drafts',close);
+    const send=button('Send checked',submit,'btn btn-orange');
+    send.disabled=true;
+    dialog.oncancel=e=>{e.preventDefault();if(!sending)close();};
+    const heading=el('div');
+    heading.append(el('h3','Review selected emails'),status,hint);
+    footer.append(cancel,send);dialog.append(heading,list,footer);
+    section.append(dialog);dialog.showModal();status.textContent='Checking '+entries.length+' documents…';
+    // Never send concurrently. Read at most two previews at once.
+    Promise.all([checkNext(),checkNext()]).then(()=>{
+      checking=false;
+      if(stop||!current()){close();return;}
+      update();
+    });
+  }
   function section(kind,board,reload,prepared=reload,draftsOnly=false,extras={}){
     const section=el('section',null,'moses-center-group billing-board');section.dataset.mosesTab=kind;
-    const rows=board.rows.filter(r=>r.kind===kind);
+    const mixed=kind==='mail';
+    const rows=board.rows.filter(r=>mixed?billable(r) && !r.upload && !r.upload_receipt?.uploaded &&
+      !r.deferred && (r.delivery_lane==='Ready to email'||!r.number&&r.draft):r.kind===kind);
     const head=el('div',null,'moses-center-toolbar');
-    head.append(el('strong',(kind==='estimate'?'Estimates':'Invoices')+' ('+(draftsOnly?draftCount(board,kind):rows.length)+')'));section.append(head);
+    head.append(el('strong',mixed?'Email batch ('+rows.length+')':(kind==='estimate'?'Estimates':'Invoices')+' ('+(draftsOnly?draftCount(board,kind):rows.length)+')'));section.append(head);
     const selectionKey=r=>[draftsOnly?'draft':'queue',r.bucket,key(r)].join(':');
     const choose=new Map(), msg=el('small',''), feedback=el('div',null,'billing-batch-feedback');
     msg.setAttribute('role','status');feedback.setAttribute('role','status');
     const prepare=button(extras.prepareLabel||'Prepare drafts',()=>run('prepare'),'btn btn-orange');
     const review=button('Save & review',()=>run('stage'));
+    review.title='Save numbered documents without emailing';
+    const confirmations=new Map();
+    const mailCandidate=r=>!r.upload && !r.deferred && (r.can_stage||r.verify_lines||r.delivery_lane==='Ready to email'||
+      r.number&&!r.job_id&&r.bucket==='Saved document'&&r.upload_version&&!r.upload_receipt?.uploaded);
+    const emails=button('Review emails',()=>{
+      if(busy)return;
+      const targets=selection().filter(mailCandidate).map(row=>({row,verified:Boolean(confirmations.get(selectionKey(row))?.checked)}));
+      if(!targets.length)return;
+      busy=true;section.dataset.busy='true';controls();
+      reviewEmails(section,targets,async sameScope=>{
+        busy=false;delete section.dataset.busy;controls();
+        if(sameScope)await reload();
+      });
+    },'btn btn-orange');
+    emails.title='Save numbered PDFs and review the selected emails before sending.';
     const all=switchInput('Select all',false), allLabel=el('label',null,'billing-select-all');
     allLabel.append(all,el('span','Select all'));
     if(board.can_prepare){
       head.append(allLabel);
       if(!draftsOnly)head.append(prepare);
-      head.append(review);
+      if(rows.some(mailCandidate))head.append(emails);
+      if(!mixed && rows.some(r=>r.can_stage))head.append(review);
     }
     all.onchange=()=>{
-      for(const [id,toggle] of choose){if(visible(toggle)){toggle.checked=all.checked;}}
+      for(const [id,toggle] of choose){if(!toggle.disabled&&visible(toggle)){toggle.checked=all.checked;}}
       controls();
     };
     section.append(msg,feedback);
     let busy=false;
     function visible(toggle){return !toggle.closest('details:not([open]),article[hidden]');}
-    function selection(){return rows.filter(r=>{const box=choose.get(selectionKey(r));return box?.checked && visible(box);});}
+    function selection(){return rows.filter(r=>{const box=choose.get(selectionKey(r));return box?.checked && !box.disabled && visible(box);});}
     function controls(){
-      const count=[...choose.values()].filter(visible).length;
+      for(const [id,toggle] of choose){
+        toggle.disabled=busy||!!(confirmations.has(id)&&!confirmations.get(id).checked);
+        if(confirmations.has(id))confirmations.get(id).disabled=busy;
+      }
+      const count=[...choose.values()].filter(t=>!t.disabled&&visible(t)).length;
+      const messages=selection().filter(mailCandidate).length;
+      emails.disabled=busy||!messages;
+      emails.textContent='Review emails'+(messages?' ('+messages+')':'');
+      if(!busy && !msg.dataset.notice)msg.textContent=messages?'Saves selected PDFs. Review recipients before sending.':mixed?'Select invoices and estimates to review together.':'';
       all.checked=count>0 && selection().length===count;
       all.indeterminate=selection().length>0 && selection().length<count;
       all.disabled=busy||!count;
-      for(const toggle of choose.values())toggle.disabled=busy;
+
       prepare.disabled=busy||!selection().some(r=>!r.number&&!r.draft&&!r.multi&&r.bucket==='To prepare');
       review.disabled=busy||!selection().some(r=>r.can_stage);
     }
@@ -131,15 +289,16 @@
     lanes.style.cssText='display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:12px';
     section.append(lanes);
     for(const bucket of ['Ready to email','Ready to upload','Draft ready','Needs review','To prepare','Needs field notes','Set aside','Saved document','Marked uploaded','Marked emailed','Emailed']){
-      const drafts=kind==='invoice' && bucket==='Draft ready';
-      if(kind==='invoice' && bucket==='Needs review')continue;
+      const drafts=bucket==='Draft ready';
+      if(bucket==='Needs review')continue;
       const group=rows.filter(r=>drafts?['Draft ready','Needs review'].includes(r.delivery_lane||r.bucket):(r.delivery_lane||r.bucket)===bucket);
       if(!group.length)continue;
       const folded=['Saved document','Marked uploaded','Marked emailed','Emailed'].includes(bucket);
       const bin=el(folded?'details':'section',null,'moses-work-bin');
-      const label=drafts?'Invoice drafts':bucket==='Saved document'?'Saved documents':bucket;
+      const label=drafts?(mixed?'Drafts':kind==='invoice'?'Invoice drafts':'Estimate drafts'):bucket==='Saved document'?'Saved documents':bucket;
       bin.append(el(folded?'summary':'h4',bucket.startsWith('Marked ')?label:label+' ('+group.length+')'));(bucket.startsWith('Ready to ')?lanes:section).append(bin);if(folded)bin.addEventListener('toggle',controls);
       for(const row of group){
+        const kind=row.kind;
         const card=el('article',null,'moses-center-card billing-board-ticket');
         card.dataset.mosesSearch=[row.customer,row.job_number,row.number,row.address,row.scope,...row.issues].join(' ').toLowerCase();
         const title=el('header'),identity=[row.customer,row.job_number&&'#'+row.job_number].filter(Boolean).join(' · ');
@@ -159,7 +318,7 @@
           }catch(error){msg.textContent=error.message;}
         }
         const open=()=>row.deferred?change('resume'):fire('pds-billing-board-open',{row});
-        if(board.can_prepare && !row.deferred && (row.can_stage || (!draftsOnly && !row.number && !row.draft && !row.multi && row.bucket==='To prepare'))){
+        if(board.can_prepare && !row.deferred && (mailCandidate(row) || row.can_stage || (!draftsOnly && !row.number && !row.draft && !row.multi && row.bucket==='To prepare'))){
           const toggle=switchInput('Include '+identity,false);
           toggle.onchange=controls;
           title.append(toggle);choose.set(selectionKey(row),toggle);
@@ -170,7 +329,7 @@
         }
         const site=el('div',null,'billing-ticket-site');
         site.append(button(identity,open,'moses-ticket-link'),el('span',row.address || 'Jobsite address missing'));
-        title.append(site,el('small',row.number ? (kind==='invoice'?'Invoice ':'Estimate ')+row.number : drafts?row.bucket:bucket));
+        title.append(site,el('small',row.number ? (kind==='invoice'?'Invoice ':'Estimate ')+row.number : drafts?(mixed?(kind==='invoice'?'Invoice':'Estimate')+' · ':'')+row.bucket:bucket));
         const qb=button(row.qb?'QB linked':'Link QuickBooks',()=>fire('pds-billing-board-qb',{row}));
         qb.dataset.linked=String(row.qb);qb.classList.add('billing-qb');
         qb.title=row.qb?'Linked QuickBooks customer':'Match QuickBooks customer';
@@ -234,7 +393,7 @@
         if(row.upload)card.append(el('small','Customer portal upload','billing-board-flag'));
         const actions=el('div',null,'moses-center-actions');
         actions.append(button(row.deferred?'Resume draft':row.number?'Edit '+row.number:'Open '+kind,open));
-        const draftEmail=kind==='invoice' && !row.number && !row.upload && (row.can_stage||row.verify_lines);
+        const draftEmail=!row.number && !row.upload && (row.can_stage||row.verify_lines);
         if(board.can_prepare && (row.number||row.can_stage||draftEmail)){
           const direct=el('div',null,'billing-invoice-compose'),notice=el('small');
           notice.setAttribute('role','status');
@@ -253,7 +412,7 @@
             if(!row.number && !compose && !confirm('Save this draft as a numbered '+kind+' before continuing?'))return;
             const user=window.MosesOffice613?.scopeToken();
             control.disabled=true;
-            if(compose){busy=true;controls();notice.textContent='Saving invoice…';}
+            if(compose){busy=true;controls();notice.textContent='Saving '+kind+'…';}
             try{
               const saved=row.number?row:await api(url(row,'/stage'),{revision:row.revision,number:'',...(verified?{verified_lines:true}:{})});
               if(!section.isConnected||document.body.dataset.platform!=='pds'||user!==window.MosesOffice613?.scopeToken())return;
@@ -270,8 +429,15 @@
           if(draftEmail){
             const compose=deliver('Save & review email','email');
             compose.classList.add('btn-orange');
-            notice.textContent='Creates a numbered invoice. You choose when to send.';
-            if(verified){compose.disabled=true;verified.onchange=()=>{compose.disabled=busy||!verified.checked;};}
+            notice.textContent='Creates a numbered '+kind+'. You choose when to send.';
+            if(verified){
+              const id=selectionKey(row);confirmations.set(id,verified);
+              compose.disabled=true;verified.onchange=()=>{
+                compose.disabled=busy||!verified.checked;
+                if(!verified.checked&&choose.has(id))choose.get(id).checked=false;
+                controls();
+              };
+            }
             direct.append(compose,notice);card.append(direct);
           }else if(kind!=='invoice'||!row.issues.length){
             actions.append(deliver(row.upload?'Upload':'Review email',row.upload?'upload':'email'));
@@ -316,7 +482,25 @@
         extras.decorate?.(row,actions);card.append(actions);bin.append(card);
       }
     }
-    if(!rows.length && !(board.other_drafts||[]).some(row=>row.kind===kind))section.append(el('small','No jobs in this queue.'));
+    if(mixed&&rows.length){
+      const search=el('input',null,'input billing-email-filter');
+      search.type='search';search.placeholder='Customer, site, job or document';
+      search.setAttribute('aria-label','Find batch documents');
+      const matches=el('small','');matches.setAttribute('role','status');
+      const cards=Array.from(section.querySelectorAll('article.billing-board-ticket'));
+      search.oninput=()=>{
+        const query=search.value.trim().toLowerCase();
+        for(const card of cards)card.hidden=!!query&&!card.dataset.mosesSearch.includes(query);
+        for(const bin of section.querySelectorAll('.moses-work-bin'))bin.hidden=!bin.querySelector('article:not([hidden])');
+        const found=cards.filter(card=>!card.hidden).length;
+        matches.textContent=query?(found?'Showing '+found+' of '+cards.length:'No matching documents'):'';
+        controls();
+      };
+      head.after(search,matches);
+    }
+    if(!rows.length && !(board.other_drafts||[]).some(row=>row.kind===kind)){
+      section.append(el('small',mixed?'No drafts or numbered emails waiting.':'No jobs in this queue.'));
+    }
     section.addEventListener('billing-filter',controls);
     controls();return section;
   }

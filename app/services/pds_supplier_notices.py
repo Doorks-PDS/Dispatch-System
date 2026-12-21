@@ -3,7 +3,7 @@ from email.utils import getaddresses, parseaddr
 import re
 
 ACK = {'Order confirmation','Will-call pickup'}
-PO = re.compile(r'\b(?:P\.?O\.?|PURCHASE ORDER)\s*(?:(?:NUMBER|NO\.?)\s*)?[:#]?\s*(?:PO-|-)?(\d+)\b(?![-/])',re.I)
+PO = re.compile(r'\b(?:P[./]?[ \t]*O\.?|PURCHASE ORDER)\s*(?:(?:NUMBER|NUM\.?|NO\.?|REF(?:ERENCE)?)\s*)?(?:[:#]\s*){0,2}(?:PO-|-)?(\d+)\b(?![-/])',re.I)
 HOLD = re.compile(r"\b(?:do not|don't|not ready|not available|not confirmed|not yet|hold(?![ -]open[ -](?:arm|closer|bracket|device|magnet|feature|unit|kit)s?\b)|wrong|cancel\w*|disput\w*|declin\w*|revis\w*|chang\w*|correction|back[ -]?order\w*|out of stock|substitut\w*|delay\w*|partial pickup|picked up|collected|please (?:confirm|reply|respond|advise|adjust|update|send|approve|verify|make)|needs? (?:approval|confirmation|a response|to be|you to)|awaiting|pending approval|not (?:yet )?available|not (?:yet )?ready|unable|missing|incorrect|instead|shortage|on order|unavailable|approval required|action required|need you|can you|could you|estimate request|price increase)\b",re.I)
 
 

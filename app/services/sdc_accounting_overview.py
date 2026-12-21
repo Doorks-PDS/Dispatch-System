@@ -520,7 +520,67 @@ def sales_breakdown(rows, key):
     return sorted(groups.values(), key=lambda row: row['name'].casefold())
 
 
-def expense_projection(spending_result, raw_current, raw_legacy, ledger, start, end, period):
+def atlas_card_links(expenses,ledger,links,documents):
+    """A supplier payment and its unique Amex statement charge are one cash movement."""
+    from app.services.statement_review import card
+    def identity(row,party):
+        method=norm(row.get('payment_method'))
+        last=card(method)
+        if not last or not method.startswith(('american express ','amex ')) or not party or not row.get('date'):
+            return
+        amount=money(row.get('amount'))
+        if amount and amount>ZERO:
+            return (norm(party),last,row['date'],amount)
+    paid=defaultdict(list)
+    charges=defaultdict(list)
+    for payment in ledger:
+        key=identity(payment['_raw'],payment['party'])
+        if key and payment['direction']=='sent':
+            paid[key].append(payment)
+    if not paid:
+        return
+    evidence=defaultdict(set)
+    for doc in documents:
+        if not isinstance(doc,dict) or doc.get('document_type')!='statement' or doc.get('library_scope','accounting')!='accounting':
+            continue
+        for index,line in enumerate((doc.get('extracted') or {}).get('transactions') or []):
+            if not isinstance(line,dict) or line.get('issuer')!='American Express':
+                continue
+            key=(norm(line.get('vendor')),card(line.get('card_last4')),line.get('date'),money(line.get('amount')))
+            if key in paid:
+                evidence[(doc['id'],str(line.get('line_id') or index+1))].add((key,norm(line.get('receipt_number'))))
+    for row in expenses:
+        if not any(link.get('document_type')=='statement' and link.get('document_line_id') for link in row['document_links']):
+            continue
+        key=identity(row,row.get('vendor'))
+        if key in paid:
+            charges[key].append(row)
+    claimed={ident for values in links.values() for ident in values}
+    for key,rows in charges.items():
+        for payment in paid[key]:
+            raw=payment['_raw']
+            if (raw.get('created_by_id')!='atlas' or not raw.get('mail_ticket') or not raw.get('payment_reference')
+                    or not payment['reference_id'] or payment['_conflict'] or payment['_transfer'] or payment['_entity']
+                    or links.get(payment['id']) or not payment['_selected']):
+                continue
+            if len(rows)!=1 or len(paid[key])!=1:
+                add_issue(payment,'ambiguous_reference','Multiple possible card payments or charges. Review the statement.')
+                continue
+            row=rows[0]
+            sources=[evidence[(link['document_id'],link['document_line_id'])] for link in row['document_links']
+                     if link.get('document_type')=='statement' and link.get('document_line_id')]
+            if not all(len(source)==1 and next(iter(source)) in ((key,''),(key,norm(raw['payment_reference']))) for source in sources):
+                add_issue(payment,'ambiguous_reference','Check the receipt number and card statement before matching.')
+                continue
+            if (row['id'] in claimed or not row['included_in_cash_flow'] or row.get('atlas_ticket_id')
+                    or not row['record_id'].startswith('amex-')
+                    or row.get('reference') and norm(row['reference'])!=norm(raw['payment_reference'])):
+                continue
+            links[payment['id']].add(row['id'])
+            payment['verification']='Atlas payment matched to one card statement charge'
+
+
+def expense_projection(spending_result, raw_current, raw_legacy, ledger, start, end, period, documents=()):
     expenses = [dict(row, issues=list(row['issues']), issue_codes=list(row['issue_codes'])) for row in spending_result['items']]
     raw_by_id, proven_ids = {}, defaultdict(set)
     for index, row in enumerate(raw_current):
@@ -573,6 +633,7 @@ def expense_projection(spending_result, raw_current, raw_legacy, ledger, start, 
         elif error:
             add_issue(expense, error, 'Explicit payment link cannot be resolved; cash-flow reconciliation needs review.')
             expense['included_in_cash_flow'] = False
+    atlas_card_links(expenses,ledger,links,documents)
     for payment in ledger:
         linked = links[payment['id']]
         if not linked:
@@ -584,7 +645,7 @@ def expense_projection(spending_result, raw_current, raw_legacy, ledger, start, 
             expense = by_id[expense_id]
             expense['included_in_cash_flow'] = False
             expense['linked_payment_ids'].append(payment['id'])
-            expense['exclusion_reason'] = 'Cash movement represented by an explicitly linked payment ledger row; retained in expense totals.'
+            expense['exclusion_reason'] = 'Cash movement represented by a linked payment ledger row. Retained in expense totals.'
     return [row for row in expenses if in_period(row['date'], start, end, undated=True)]
 
 
@@ -647,7 +708,7 @@ def overview(request, *, period='month', month='', year='', from_date='', to_dat
         # Reconcile expense/payment identities across all dates before selecting
         # the requested period; an expense and its payment can be in different months.
         spend = spending.overview(request, period='all')
-        current_expenses, legacy, _ = spending.read_sources(request)
+        current_expenses, legacy, expense_documents = spending.read_sources(request)
         if not isinstance(legacy.get('orders', []), list):
             raise HTTPException(409, 'Historical SDC orders have an invalid structure; no records were changed')
         base = root / 'business_workspaces/sdc'
@@ -667,7 +728,7 @@ def overview(request, *, period='month', month='', year='', from_date='', to_dat
     issues.extend(document_issues)
     ledger, ledger_issues = ledger_rows(raw_payments, order_ids, order_refs, documents)
     issues.extend(ledger_issues)
-    expenses = expense_projection(spend, current_expenses, legacy, ledger, start, end, period)
+    expenses = expense_projection(spend, current_expenses, legacy, ledger, start, end, period, expense_documents)
     payments = list(ledger)
     for source in [*orders, *documents]:
         summary = paid_summary(source)
@@ -736,6 +797,8 @@ def overview(request, *, period='month', month='', year='', from_date='', to_dat
         'business_expenses': money_text(by_use['business']),
         'personal_expenses': money_text(by_use['personal']),
         'unclassified_expenses': money_text(by_use['unclassified']),
+        'other_uncategorized_expenses': money_text(money_sum(
+            [row for row in included_expenses if norm(row['category']) in ('other','uncategorized')], 'amount')),
         'order_sales_less_business_expenses': money_text(net_sales - by_use['business']) if net_sales is not None else None,
         'cancelled_order_count': sum(row['cancelled'] for row in visible_orders),
         'recorded_receipts': money_text(receipts), 'recorded_customer_refunds': money_text(customer_refunds),
@@ -759,7 +822,7 @@ def overview(request, *, period='month', month='', year='', from_date='', to_dat
         'Linked payment-ledger records take precedence over paid summaries. Distinct invoice summaries may be combined only through explicit source IDs or unique reference numbers; customer names and equal amounts never establish a link.',
         'Undated paid summaries are shown separately across all history and excluded from dated receipts/cash flow, even in All time. Unknown amounts remain blank.',
         'Expense categories reuse the Spending projection. Explicit transfers/card repayments are excluded. Order tax, shipping, fees and cost-of-goods fields are not automatically added as expenses.',
-        'Recorded cash flow combines dated receipts, dated expenses and outgoing ledger payments. Explicit expense/payment IDs suppress the expense cash-flow copy. Unallocated ledger payments remain separately identified for reconciliation.',
+        'Recorded cash flow combines dated receipts, expenses and outgoing payments. Explicit expense links and unique Atlas supplier payments matching the Amex card ending, date, supplier and amount count once. Unallocated payments remain visible for reconciliation.',
         'Outstanding balances are current known balances on obligations selected by order/document date, not historical as-of balances. Missing paid amounts remain unknown.',
         'All-time expense totals can contain undated spending; cash-flow totals always require dates. These are record-based subtotals for review/export, not tax deductions, complete net profit or a bank reconciliation.',
     ]

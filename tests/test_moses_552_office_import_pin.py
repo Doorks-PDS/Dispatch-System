@@ -6,6 +6,7 @@ import pytest
 from fastapi import HTTPException
 
 from app.routers import pds_office_reports as reports
+from report_pin_fixture import sample_pin
 from app.routers import pds_purchase_orders as po
 from app.services.crm_store import CRMStore
 from app.services.address_store import AddressStore
@@ -21,14 +22,15 @@ def req(tmp_path, role='office_admin'):
     )
 
 def test_office_report_pin_is_server_checked_and_session_scoped(monkeypatch,tmp_path):
-    monkeypatch.setenv('PDS_OFFICE_REPORT_PIN','2005')
+    pin = sample_pin()
+    monkeypatch.setenv('PDS_OFFICE_REPORT_PIN', pin)
     request=req(tmp_path)
     assert reports.access(request)['unlocked'] is False
     with pytest.raises(HTTPException) as error:
-        reports.unlock(reports.PinInput(pin='0000'),request)
+        reports.unlock(reports.PinInput(pin=pin[:-1]),request)
     assert error.value.status_code==403
     assert reports.access(request)['unlocked'] is False
-    assert reports.unlock(reports.PinInput(pin='2005'),request)['unlocked']
+    assert reports.unlock(reports.PinInput(pin=pin),request)['unlocked']
     assert reports.access(request)['unlocked'] is True
     reports.lock(request)
     assert reports.access(request)['unlocked'] is False
@@ -38,12 +40,13 @@ def test_office_report_pin_is_server_checked_and_session_scoped(monkeypatch,tmp_
 
 
 def test_server_throttles_incorrect_pin_attempts(monkeypatch,tmp_path):
-    monkeypatch.setenv('PDS_OFFICE_REPORT_PIN','2005')
+    pin = sample_pin()
+    monkeypatch.setenv('PDS_OFFICE_REPORT_PIN', pin)
     request=req(tmp_path)
     for _ in range(5):
-        with pytest.raises(HTTPException):reports.unlock(reports.PinInput(pin='1111'),request)
+        with pytest.raises(HTTPException):reports.unlock(reports.PinInput(pin=pin[:-1]),request)
     with pytest.raises(HTTPException) as error:
-        reports.unlock(reports.PinInput(pin='2005'),request)
+        reports.unlock(reports.PinInput(pin=pin),request)
     assert error.value.status_code==429
 
 

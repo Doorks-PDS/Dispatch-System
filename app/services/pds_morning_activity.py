@@ -36,7 +36,7 @@ def completed(db,start,end):
         elif row.get('auto_shipment') and row.get('order_id') and row.get('po_number'):
             label='PO shipment update'
         elif row.get('auto_notice') and row.get('order_id') and row.get('po_number'):
-            label='Will-call notice' if row['kind']=='Will-call pickup' else 'Order confirmation'
+            label={'Will-call pickup':'Will-call notice','Shipment':'PO shipment update'}.get(row['kind'],'Order confirmation')
         elif filing and not filing.get('approved_by'):
             collection=filing.get('collection')
             if collection not in targets or not filing.get('record'):

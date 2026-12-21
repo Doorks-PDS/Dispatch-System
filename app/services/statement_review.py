@@ -370,9 +370,12 @@ def sdc_report(req, ident):
         receipts['doc:'+doc['id']]=dict(vendor=doc.get('vendor') or f.get('vendor'),date=doc.get('document_date') or f.get('document_date'),
             amount=f.get('amount'),receipt_number=doc.get('document_number'),card_last4=card(f.get('card_last4')),
             card_brand=f.get('card_brand'),split_tender=f.get('split_tender'),target='document' if doc.get('attachment') else 'document_entry',id=doc['id'],label=doc.get('original_filename') or 'Saved receipt')
+    receipt_expenses={}
     with mail.database(req) as db:
         mail.sdc_paid_receipts.refresh_pending(req,db)
-        for row in db.execute("SELECT id,subject,body,fields,state,record_id FROM tickets WHERE kind='Expense receipt' AND state!='Supporting copy'"):
+        for row in db.execute("""SELECT id,subject,body,fields,state,record_id FROM tickets
+            WHERE kind='Expense receipt' AND state!='Supporting copy'
+              AND NOT EXISTS(SELECT 1 FROM inbox_folders f WHERE f.ticket=tickets.id AND f.folder='Trash')"""):
 
             f=json.loads(row['fields'])
             key='atlas:'+row['id']
@@ -380,6 +383,7 @@ def sdc_report(req, ident):
                 if row['record_id'] and row['state'] in ('Linked expense','Filed') and row['record_id'] in (exp['id'],exp['record_id']):
                     doc_id=next((link['document_id'] for link in exp.get('document_links',[]) if 'doc:'+link['document_id'] in receipts),'')
                     key='doc:'+doc_id if doc_id else 'expense:'+exp['id']
+                    receipt_expenses[key]=exp
                     break
             receipts[key]=dict(vendor=f.get('vendor'),date=f.get('date'),amount=f.get('amount'),receipt_number=f.get('reference'),
                                card_brand=expense_receipt(f)['card_brand'], card_last4=card(f.get('payment_method')) or card(row['body']),
@@ -415,6 +419,9 @@ def sdc_report(req, ident):
     for key,tx in shown:
         opts=candidates[key];match=None
         status=excluded(tx)
+        if (status=='Credit or deposit' and tx.get('issuer')=='American Express'
+                and re.match(r'^(?:mobile|online|automatic) payment\s*-\s*thank you\b',str(tx.get('vendor','')),re.I)):
+            status='Payment or transfer'
         if not status:
             if key in saved:
                 exp=saved[key]
@@ -433,6 +440,8 @@ def sdc_report(req, ident):
                 status='Expense recorded · receipt missing' if known else 'Missing receipt'
                 if len(known)==1:match=dict(target='expense',id=known[0]['id'],label=known[0]['vendor'])
         exp=saved.get(key) or {}
+        if not exp and status=='Receipt matched' and len(opts)==1:
+            exp=receipt_expenses.get(opts[0],{})
         result.append(dict(cardholder=tx.get('cardholder',''),paid_by=exp.get('person_name',''),card_last4=card(tx.get('card_last4')),category=exp.get('category') or tx.get('category',''),
                            scope=exp.get('expense_scope',''),expense_id=exp.get('id',''),
                            receipt_ids=list(dict.fromkeys([l['document_id'] for l in exp.get('document_links',[]) if l.get('document_type')=='receipt']+
@@ -501,6 +510,40 @@ def breakdown_text(rows,group):
     return 'Statement spending by '+group+'\n'+'\n'.join(f'{name} · {fmt(value)}' for name,value in ordered)
 
 
+def pds_breakdown(request, charges, group):
+    """Use approved receipt splits for the matched charge, preserving the full card total."""
+    from app.routers import receipts
+    from app.services import pds_receipt_lines as lines, pds_receipt_register as register
+    from fastapi import HTTPException
+
+    records = {}
+    if any(c.get('matched_receipt_id') for c in charges):
+        records = {r['id']:r for r in receipts._load(receipts._paths(request)[1])
+                   if r.get('authorization_status')=='Authorized' and not r.get('deleted_at')}
+    for charge in charges:
+        if excluded(charge) in ('Payment or transfer','Review currency','Review debit or credit'):
+            continue
+        receipt = records.get(charge.get('matched_receipt_id'))
+        if group == 'person':
+            yield charge.get('employee') or (receipt or {}).get('employee'), charge.get('amount')
+            continue
+        if receipt and lines.matchable(charge,receipt):
+            try:
+                parts = list(register.allocations(receipt))
+                business = sum(v for _,category,v in parts if not lines.personal(receipt,category))
+                if 0 <= business <= lines.cents(charge['amount']):
+                    for _,category,amount in parts:
+                        scope = 'personal' if lines.personal(receipt,category) else 'business'
+                        yield (scope if group=='scope' else category), Decimal(amount)/100
+                    continue
+            except HTTPException:
+                pass
+            yield 'Check receipt split', charge.get('amount')
+            continue
+        scope = 'personal' if lines.personal(charge) else charge.get('expense_scope') or 'unclassified'
+        yield (scope if group=='scope' else charge.get('category')), charge.get('amount')
+
+
 def chat_report(req, workspace, group=''):
     if workspace=='sdc':
         from app.routers import document_vault as vault
@@ -533,9 +576,7 @@ def chat_report(req, workspace, group=''):
                         (cents(t.get('amount')) or 0)>0 for t in lines)
             answer=f"{st.get('issuer') or 'Latest statement'} · {len(lines)} transactions, {linked} filed receipts linked, {missing} purchases without a linked receipt."
             if group:
-                key={'person':'employee','category':'category','scope':'expense_scope'}[group]
-                answer=breakdown_text(((r.get(key) or ('unclassified' if group=='scope' else 'Unassigned'),r.get('amount'))
-                                       for r in lines if not r.get('exclude_from_expenses')),group)
+                answer=breakdown_text(pds_breakdown(req,lines,group),group)
         else:
             answer='Upload your first statement in Accounting to review its charges against receipts.'
     return dict(workspace='pds',read_only=True,matches=[],answer=answer,navigation=[target])

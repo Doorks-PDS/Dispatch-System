@@ -1,0 +1,374 @@
+diff --git a/static/app.js b/static/app.js
+index 808..809
+--- a/static/app.js
++++ b/static/app.js
+@@ -1074,0 +1075 @@
++          if(attachAtlasTool(reply,n))continue;
+@@ -1110 +1111 @@
+-          },personal_draft_board:()=>openPdsJobFlowWorkQueue({drafts:true,personal:true,kind:n.kind}),billing_board:()=>document.dispatchEvent(new CustomEvent('moses-billing-board',{detail:n.kind})),sdc_orders:()=>{if(workspace==="sdc")return renderBusinessCollection('sdc','orders');},sdc_sales_report:()=>{if(workspace==="sdc")openSdcSalesReport();},job_invoice:async()=>{const job=await apiGetJob(n.job_id);openEstimateInvoiceHelper(job,'invoice',null,{spokenInvoice:n.fields});},moses_case:()=>renderPdsReceptionist(n.lane,n.case_id),receptionist:()=>renderPdsReceptionist(),quickbooks_queue:()=>renderJobFlowView('__QB__'),quickbooks:()=>renderQuickBooksHub(),new_part:()=>renderPartsListView({id:'',...(n.part||{})}),history_estimate:()=>window.open('/documents/download/'+encodeURIComponent(n.filename)+'?inline=1','_blank','noopener'),door_records:()=>renderDoorLogsView(n.query||"",!!n.intake,n.source||"",fileChoice?.raw),receipt_upload:()=>renderReceiptsView(),accounts_receivable:()=>renderAccountingView('receivables'),statements:()=>renderAccountingView("statements"),job:()=>document.dispatchEvent(new CustomEvent('moses-open-pds-job',{detail:{job_id:n.job_id,fromChat:true,historyTicket:!!n.history_ticket,trigger:button,scope:requestScope}})),purchase_editor:()=>openMosesPurchaseEditor(n.editor),supplier_bills:()=>renderManualAccountingLedger('pds','bills'),time_card:()=>renderTimeCardView(),time_off:()=>renderTimeOffView(),all_jobs:()=>renderAllJobsView(n.query||"",n.record_id||""),calendar:()=>renderCalendarView(),payroll:()=>renderPayrollView(),customers:()=>renderCustomersView(),estimates:()=>renderEstimatePage(),invoices:()=>renderInvoicePage(),supplier_quotes:()=>renderJobFlowView("__SUPPLIER__"),sales_tax:()=>renderDataCenterView("tax",n.period||{}),employee_activity:()=>renderDataCenterView("estimator",n.period||{}),accounting:()=>navAccounting?.click()};try{Promise.resolve(actions[n.target]?.()).catch(e=>showDoorksToast(e.message))}catch(e){console.error('Navigation failed',e)}};history.append(button)}
++          },personal_draft_board:()=>openPdsJobFlowWorkQueue({drafts:true,personal:true,kind:n.kind}),billing_board:()=>n.kind==='mail'?openPdsJobFlowWorkQueue({drafts:true,kind:'mail'}):document.dispatchEvent(new CustomEvent('moses-billing-board',{detail:n.kind})),sdc_orders:()=>{if(workspace==="sdc")return renderBusinessCollection('sdc','orders');},sdc_sales_report:()=>{if(workspace==="sdc")openSdcSalesReport();},job_invoice:async()=>{const job=await apiGetJob(n.job_id);openEstimateInvoiceHelper(job,'invoice',null,{spokenInvoice:n.fields});},moses_case:()=>renderPdsReceptionist(n.lane,n.case_id),receptionist:()=>renderPdsReceptionist(),quickbooks_queue:()=>renderJobFlowView('__QB__'),quickbooks:()=>renderQuickBooksHub(),new_part:()=>renderPartsListView({id:'',...(n.part||{})}),history_estimate:()=>window.open('/documents/download/'+encodeURIComponent(n.filename)+'?inline=1','_blank','noopener'),door_records:()=>renderDoorLogsView(n.query||"",!!n.intake,n.source||"",fileChoice?.raw),receipt_upload:()=>renderReceiptsView(),accounts_receivable:()=>renderAccountingView('receivables'),statements:()=>renderAccountingView("statements"),job:()=>document.dispatchEvent(new CustomEvent('moses-open-pds-job',{detail:{job_id:n.job_id,fromChat:true,historyTicket:!!n.history_ticket,trigger:button,scope:requestScope}})),purchase_editor:()=>openMosesPurchaseEditor(n.editor),supplier_bills:()=>renderManualAccountingLedger('pds','bills'),time_card:()=>renderTimeCardView(),time_off:()=>renderTimeOffView(),all_jobs:()=>renderAllJobsView(n.query||"",n.record_id||""),calendar:()=>renderCalendarView(),payroll:()=>renderPayrollView(),customers:()=>renderCustomersView(),estimates:()=>renderEstimatePage(),invoices:()=>renderInvoicePage(),supplier_quotes:()=>renderJobFlowView("__SUPPLIER__"),sales_tax:()=>renderDataCenterView("tax",n.period||{}),employee_activity:()=>renderDataCenterView("estimator",n.period||{}),accounting:()=>navAccounting?.click()};try{Promise.resolve(actions[n.target]?.()).catch(e=>showDoorksToast(e.message))}catch(e){console.error('Navigation failed',e)}};history.append(button)}
+@@ -1415,0 +1417,41 @@
++    // Atlas receives opaque destinations only. Never follow a URL, project or command from chat.
++    function attachAtlasTool(reply,n,restore=false){
++      const tabs={
++        sdc_atlas_storefront:'/software',sdc_storefront:'/saddleback/doors',
++        sdc_learning:'/software/learning',sdc_my_learning:'/learning'
++      };
++      const dialogs={
++        sdc_project_files:()=>projectFiles.open(),
++        sdc_terminal:()=>terminal.open(),
++        sdc_ai_coding:()=>terminal.open(true)
++      };
++      const views={
++        sdc_software_inquiries:()=>renderAtlasSales('inquiries'),
++        sdc_products:()=>renderBusinessCollection('sdc','products'),
++        sdc_business_hub:()=>renderBusinessHub('sdc'),
++        sdc_learning_settings:()=>window.atlasInbox.learningSettings()
++      };
++      if(restore&&n.area==='business')views.settings_home=()=>renderDoorksBusinessSettings('sdc');
++      if(restore&&n.group==='Business Hub')views.platform_editor=()=>window.PDSOperations.editor('sdc',{group:'Business Hub'});
++      const target=n.target;
++      if(![tabs,dialogs,views].some(group=>Object.hasOwn(group,target)))return false;
++      const origin=thread,scope=window.MosesOffice613?.scopeToken();
++      const current=()=>activePlatform==='sdc'&&document.body.dataset.platform==='sdc'&&
++        currentUser?.role==='office_admin'&&origin===thread&&scope===window.MosesOffice613?.scopeToken();
++      if(!current())return true;
++      const b=document.createElement('button');b.type='button';b.className='btn';b.textContent=n.label;b.dataset.atlasDestination=target;
++      b.onclick=async()=>{
++        if(!current()||!b.isConnected||b.disabled)return;
++        b.disabled=true;
++        try{
++          if(Object.hasOwn(tabs,target)){window.open(tabs[target],'_blank','noopener,noreferrer');return;}
++          if(Object.hasOwn(dialogs,target)){await dialogs[target]();return;}
++          if(target!=='sdc_learning_settings'&&workspaceBody.querySelector('#wedEditor:not([hidden]),#upoEditor:not([hidden])')&&
++             !confirm('Leave the open editor? Unsaved changes will be lost.'))return;
++          panel.hidden=true;
++          await views[target]();
++        }catch(error){if(current()){panel.hidden=false;showDoorksToast(error.message||'Open this tool from SDC.');}}
++        finally{b.disabled=false;}
++      };
++      reply.append(b);return true;
++    }
+@@ -1444 +1486 @@
+-    }attachPublicReferences(reply,turn);attachConversationBins(reply,turn.conversation_bins);attachStudioImage(reply,turn.studio_image_url);attachStudioForm(reply,turn.studio_form,turn.id);if(turn===chat.turns.at(-1)){for(const n of turn.navigation||[])if(n.target==='sdc_door_draft')attachDoorDraft(reply,n);attachOwnerReview(reply,turn.assistant_review);attachClarification(reply,turn.clarification);}}
++    }for(const n of turn.navigation||[])attachAtlasTool(reply,n,!turn.editor_preview?.length);attachPublicReferences(reply,turn);attachConversationBins(reply,turn.conversation_bins);attachStudioImage(reply,turn.studio_image_url);attachStudioForm(reply,turn.studio_form,turn.id);if(turn===chat.turns.at(-1)){for(const n of turn.navigation||[])if(n.target==='sdc_door_draft')attachDoorDraft(reply,n);attachOwnerReview(reply,turn.assistant_review);attachClarification(reply,turn.clarification);}}
+@@ -4608,0 +4651,22 @@
++  function renderAtlasSales(view='overview'){
++    if(activePlatform!=='sdc'||currentUser?.role!=='office_admin')return;
++    // Same-origin embedded SDC workspace: keep the Doorks navigation, login and
++    // platform selector visible instead of navigating away to another page.
++    clearWorkspaceActions();
++    setWorkspace(view==='inquiries'?'SDC — Atlas Software Inquiries':'SDC — Atlas Software Sales');
++    workspaceBody.replaceChildren();
++    const shell=document.createElement('section');shell.style.cssText='width:100%;max-width:1550px;margin:auto;display:grid;gap:14px';
++    const bar=document.createElement('div');bar.className='card';bar.style.cssText='display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;padding:16px 20px';
++    const heading=document.createElement('div');const title=document.createElement('h2');title.textContent='Atlas · Software Sales';title.style.margin='0 0 4px';
++    const subtitle=document.createElement('p');subtitle.className='hint';subtitle.textContent='Manage inquiries, demos, proposals and onboarding without leaving SDC.';subtitle.style.margin='0';heading.append(title,subtitle);bar.append(heading);
++    const actions=document.createElement('div');actions.style.cssText='display:flex;gap:8px;flex-wrap:wrap';
++    const refresh=document.createElement('button');refresh.className='btn';refresh.textContent='Refresh inquiries';
++    const storefront=document.createElement('button');storefront.className='btn btn-orange';storefront.textContent='Open public Atlas storefront ↗';storefront.onclick=()=>window.open('/software','_blank','noopener');
++    actions.append(refresh,storefront);bar.append(actions);shell.append(bar);
++    const frame=document.createElement('iframe');frame.title='Atlas software sales and inquiry management';frame.src='/sdc/software-leads?embedded=1';frame.style.cssText='width:100%;height:1100px;min-height:70vh;border:1px solid #dce5dd;border-radius:18px;background:#f7faf7;display:block';frame.setAttribute('loading','eager');
++    refresh.onclick=()=>{frame.src='/sdc/software-leads?embedded=1&refresh='+Date.now()};
++    shell.append(frame);workspaceBody.append(shell);
++    window.__atlasOpenProposalEditor=(lead)=>{if(!frame.isConnected||activePlatform!=='sdc'||currentUser?.role!=='office_admin'||!lead||!lead.id)return;window.__atlasProposalDraft={company:String(lead.company||''),contact:String(lead.contact||''),email:String(lead.email||''),phone:String(lead.phone||''),website:String(lead.company_website||''),package:String(lead.package||''),notes:String(lead.notes||''),terms:String(lead.proposal_terms||''),amount:String(lead.proposal_amount||''),lead_id:String(lead.id)};renderWorkspaceEstimateInvoice('sdc',true,()=>renderAtlasSales('overview'),'Estimate');};
++
++    frame.addEventListener('load',()=>{try{const doc=frame.contentDocument;if(!doc)return;const resize=()=>{const height=Math.max(800,doc.documentElement.scrollHeight,doc.body?.scrollHeight||0);frame.style.height=Math.min(height+30,12000)+'px'};resize();if(typeof ResizeObserver!=='undefined'){const obs=new ResizeObserver(resize);obs.observe(doc.body)}else frame.style.height='1400px'}catch(e){/* Browser may block measurement; frame remains scrollable. */}});
++  }
+@@ -4625,21 +4688,0 @@
+-      function renderAtlasSales(view='overview'){
+-        // Same-origin embedded SDC workspace: keep the Doorks navigation, login and
+-        // platform selector visible instead of navigating away to another page.
+-        clearWorkspaceActions();
+-        setWorkspace(view==='inquiries'?'SDC — Atlas Software Inquiries':'SDC — Atlas Software Sales');
+-        workspaceBody.replaceChildren();
+-        const shell=document.createElement('section');shell.style.cssText='width:100%;max-width:1550px;margin:auto;display:grid;gap:14px';
+-        const bar=document.createElement('div');bar.className='card';bar.style.cssText='display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;padding:16px 20px';
+-        const heading=document.createElement('div');const title=document.createElement('h2');title.textContent='Atlas · Software Sales';title.style.margin='0 0 4px';
+-        const subtitle=document.createElement('p');subtitle.className='hint';subtitle.textContent='Manage inquiries, demos, proposals and onboarding without leaving SDC.';subtitle.style.margin='0';heading.append(title,subtitle);bar.append(heading);
+-        const actions=document.createElement('div');actions.style.cssText='display:flex;gap:8px;flex-wrap:wrap';
+-        const refresh=document.createElement('button');refresh.className='btn';refresh.textContent='Refresh inquiries';
+-        const storefront=document.createElement('button');storefront.className='btn btn-orange';storefront.textContent='Open public Atlas storefront ↗';storefront.onclick=()=>window.open('/software','_blank','noopener');
+-        actions.append(refresh,storefront);bar.append(actions);shell.append(bar);
+-        const frame=document.createElement('iframe');frame.title='Atlas software sales and inquiry management';frame.src='/sdc/software-leads?embedded=1';frame.style.cssText='width:100%;height:1100px;min-height:70vh;border:1px solid #dce5dd;border-radius:18px;background:#f7faf7;display:block';frame.setAttribute('loading','eager');
+-        refresh.onclick=()=>{frame.src='/sdc/software-leads?embedded=1&refresh='+Date.now()};
+-        shell.append(frame);workspaceBody.append(shell);
+-        window.__atlasOpenProposalEditor=(lead)=>{if(!lead||!lead.id)return;window.__atlasProposalDraft={company:String(lead.company||''),contact:String(lead.contact||''),email:String(lead.email||''),phone:String(lead.phone||''),website:String(lead.company_website||''),package:String(lead.package||''),notes:String(lead.notes||''),terms:String(lead.proposal_terms||''),amount:String(lead.proposal_amount||''),lead_id:String(lead.id)};renderWorkspaceEstimateInvoice('sdc',true,()=>renderAtlasSales('overview'),'Estimate');};
+-
+-        frame.addEventListener('load',()=>{try{const doc=frame.contentDocument;if(!doc)return;const resize=()=>{const height=Math.max(800,doc.documentElement.scrollHeight,doc.body?.scrollHeight||0);frame.style.height=Math.min(height+30,12000)+'px'};resize();if(typeof ResizeObserver!=='undefined'){const obs=new ResizeObserver(resize);obs.observe(doc.body)}else frame.style.height='1400px'}catch(e){/* Browser may block measurement; frame remains scrollable. */}});
+-      }
+@@ -10903,0 +10947,6 @@
++        const scopedContacts=(rows,company)=>{
++          if(!company)return rows;
++          const owners=customers.filter(r=>normalizeText(r.company_name)===normalizeText(company));
++          if(owners.length!==1)return [];
++          return rows.filter(c=>window.MosesIdentityReview.belongs(c,owners[0],company));
++        };
+@@ -10917,5 +10966 @@
+-          const filtered = Array.isArray(loaded) ? loaded.filter(c => {
+-            const cc = normalizeText(c.company_name || "");
+-            const selected = normalizeText(company);
+-            return selected ? (cc && cc === selected) : true;
+-          }) : [];
++          const filtered=scopedContacts(Array.isArray(loaded)?loaded:[],company);
+@@ -10929,0 +10975,2 @@
++          liveContacts.splice(0,liveContacts.length,...scopedContacts(contacts,newJobCustomerInput.value.trim()));
++          renderNewJobContacts();
+@@ -10977,0 +11025,5 @@
++        aiPanel.addEventListener('moses:drop-text',event=>{
++          if(intakeRead.disabled)return;
++          containsPastedText=true;pastedMessage=null;intakeFile.value='';
++          intakeText.value=event.detail;sourceRevision++;intakeRead.click();
++        });
+@@ -11017,0 +11070,5 @@
++          const saveDisabled=btnSave.disabled;btnSave.disabled=true;
++          aiPanel.open=true;aiPanel.setAttribute('aria-busy','true');
++          aiPanel.querySelector('[data-moses-identity-review]')?.remove();
++          aiPanel.querySelector('[data-moses-field-review]')?.remove();
++          statusBox.textContent='Moses is reading the request…';button.textContent='Reading…';
+@@ -11041 +11098,2 @@
+-            const mapping={contact:'#nj_contact',phone:'#nj_phone',cell_phone:'#nj_cell_phone',email:'#nj_email',estimate_number:'#nj_est',invoice_number:'#nj_inv',office_notes:'#nj_office_notes',...(activePlatform==='pds'?{}:{date:'#nj_date'})};
++            const scoped=activePlatform==='pds'&&window.MosesIdentityReview?.handlesContacts;
++            const mapping={...(scoped?{}:{contact:'#nj_contact',phone:'#nj_phone',cell_phone:'#nj_cell_phone',email:'#nj_email'}),estimate_number:'#nj_est',invoice_number:'#nj_inv',office_notes:'#nj_office_notes',...(activePlatform==='pds'?{}:{date:'#nj_date'})};
+@@ -11054 +11112 @@
+-            if(caller && different){
++            if(!scoped && caller && different){
+@@ -11066 +11124 @@
+-            aiPanel.querySelector('div')?.append(msg);
++            if(!scoped)aiPanel.querySelector('div')?.append(msg);
+@@ -11069 +11127 @@
+-            window.MosesIdentityReview.fillDispatch({host:aiPanel,fields,customers,contacts,addresses:knownAddresses,customerInput:newJobCustomerInput,addressInput,statusBox});
++            window.MosesIdentityReview.fillDispatch({host:aiPanel,fields,directory:result.directory,customers,contacts,addresses:knownAddresses,customerInput:newJobCustomerInput,addressInput,statusBox});
+@@ -11080 +11138,6 @@
+-          finally{button.disabled=false;intakeFile.disabled=false;}
++          finally{
++            if(aiPanel.isConnected){
++              button.disabled=false;intakeFile.disabled=false;btnSave.disabled=saveDisabled;
++              aiPanel.setAttribute('aria-busy','false');button.textContent='Read with AI';
++            }
++          }
+@@ -12651 +12714 @@
+-      if(kind!=='estimate'&&kind!=='invoice')kind='estimate';
++      if(kind!=='estimate'&&kind!=='invoice'&&kind!=='mail')kind='estimate';
+@@ -12698,0 +12762 @@
++      if(office && draftsOnly)types.push(['mail','Email batch']);
+@@ -12705 +12769 @@
+-      if(draftKind!=='purchase_order' && (office||personal)){
++      if(draftKind!=='mail' && draftKind!=='purchase_order' && (office||personal)){
+@@ -13764,21 +13828,7 @@
+-        wrap.querySelector('#part_url_read').onclick=async()=>{
+-          const url=wrap.querySelector('#part_product_url').value.trim(),status=website.querySelector('#part_url_status');
+-          if(!url){status.textContent='Enter an HTTPS product URL first';return;}
+-          status.textContent='Reading public product page…';partDraft.hidden=true;partDraft.replaceChildren();
+-          try{
+-            wrap.querySelector('#part_url_read').disabled=true;
+-            const result=await fetchJSON('/moses/part-from-url',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url})});
+-            const rows=[['manufacturer','#part_mfg','Manufacturer'],['part_number','#part_item','Part #'],['description','#part_desc','Description'],['supplier','#part_supplier','Supplier'],['image_url','#part_image_url','Photo URL']];
+-            let count=0;const header=document.createElement('strong');header.textContent='Moses Website Suggestions — Review';partDraft.append(header);
+-            for(const [key,id,label] of rows){const value=String(result.fields?.[key]||'').trim();if(!value)continue;count++;
+-              const row=document.createElement('label');row.style.cssText='display:flex;gap:8px;align-items:flex-start;font-size:13px;overflow-wrap:anywhere';
+-              const check=document.createElement('input');check.type='checkbox';check.checked=true;check.dataset.target=id;check.dataset.suggested=value;
+-              const caption=document.createElement('span');caption.textContent=label+': '+value;row.append(check,caption);partDraft.append(row);
+-            }
+-            if(count){const apply=document.createElement('button');apply.type='button';apply.className='btn';apply.textContent='Apply Checked Fields';apply.onclick=()=>{
+-              for(const checked of partDraft.querySelectorAll('[data-target]'))if(checked.checked){const target=wrap.querySelector(checked.dataset.target);if(target)target.value=checked.dataset.suggested;}
+-              showPhoto();status.textContent='Suggestions applied. Check all values before saving.';
+-            };partDraft.append(apply);partDraft.hidden=false;status.textContent='Review suggested fields. '+(result.source||'');}
+-            else{status.textContent='No usable catalog details found. Fill the form manually or upload a photo.';}
+-          }catch(err){status.textContent='Website intake could not read this supplier: '+(err.message||err)+'. Enter details manually.';}finally{wrap.querySelector('#part_url_read').disabled=false;}
+-        };
++        const productRow=urlInput.parentElement.parentElement;
++        if(!part.id)wrap.prepend(productRow);
++        productRow.style.marginBottom='12px';
++        partWebsiteReader({url:urlInput,read:wrap.querySelector('#part_url_read'),status:website.querySelector('#part_url_status'),
++          findings:partDraft,applyLabel:'Apply Checked Fields',afterApply:()=>{partEdited=true;showPhoto();},
++          fields:{manufacturer:wrap.querySelector('#part_mfg'),part_number:wrap.querySelector('#part_item'),
++            description:wrap.querySelector('#part_desc'),supplier:supplierInput,image_url:wrap.querySelector('#part_image_url')}});
+@@ -15846 +15896,4 @@
+-      const total = periodReceipts.filter(r=>(!r.document_type||r.document_type==='Receipt')&&r.authorization_status==="Authorized").reduce((sum, r) => sum + Number(r.amount || 0), 0);
++      const authorizedReceipts=periodReceipts.filter(r=>(!r.document_type||r.document_type==='Receipt')&&r.authorization_status==='Authorized');
++      const shares=authorizedReceipts.map(PDSReview635.receiptSplit);
++      const total=shares.reduce((sum,x)=>sum+x.business,0)/100;
++      const personalTotal=shares.reduce((sum,x)=>sum+x.personal,0)/100;
+@@ -15853 +15906 @@
+-        const cents=r=>Math.round(Number(r.amount || 0)*100);
++        const cents=r=>PDSReview635.receiptSplit(r).business;
+@@ -15859,0 +15913 @@
++        if(personalTotal)metric('Personal · excluded',money(personalTotal));
+@@ -15865,0 +15920 @@
++            if(!cents(r))continue;
+@@ -15884 +15939 @@
+-        for(const group of PDSReview635.receiptCategoryGroups(authorized)){
++        for(const group of PDSReview635.businessGroups(authorized)){
+@@ -15890 +15945 @@
+-        if(!authorized.length)make('p','No authorized expenditures in this period.',breakdown);
++        if(!breakdown.querySelector('button'))make('p','No authorized business expenses in this period.',breakdown);
+@@ -15903,2 +15958,2 @@
+-        const byCategory=PDSReview635.allocations(periodReceipts.filter(r=>(!r.document_type||r.document_type==='Receipt')&&r.authorization_status==='Authorized'));
+-        for(const [label,value] of [["Receipts in period",String(periodReceipts.length)],["Needs authorization",String(periodReceipts.filter(r=>r.document_type==='Receipt'&&r.authorization_status!=='Authorized').length)],["Expenses in period",money(total)],["Employees",String(new Set(periodReceipts.map(r=>r.employee).filter(Boolean)).size)],["Categories",String(byCategory.length)]]){const c=document.createElement("div");c.className="card";c.innerHTML=`<div class="hint">${escapeHtml(label)}</div><h2>${escapeHtml(value)}</h2>`;dashboard.appendChild(c);}
++        const byCategory=PDSReview635.businessAllocations(authorizedReceipts);
++        for(const [label,value] of [["Receipts in period",String(periodReceipts.length)],["Needs authorization",String(periodReceipts.filter(r=>r.document_type==='Receipt'&&r.authorization_status!=='Authorized').length)],["Business expenses",money(total)],["Personal · excluded",money(personalTotal)],["Employees",String(new Set(periodReceipts.map(r=>r.employee).filter(Boolean)).size)],["Categories",String(byCategory.length)]]){const c=document.createElement("div");c.className="card";c.innerHTML=`<div class="hint">${escapeHtml(label)}</div><h2>${escapeHtml(value)}</h2>`;dashboard.appendChild(c);}
+@@ -15913 +15967,0 @@
+-        PDSReview635.receiptEditor(uploadForm);
+@@ -15923 +15977,3 @@
+-        for(const c of categories||["Other"]){const o=document.createElement("option");o.value=c;o.textContent=c;receiptCategories.appendChild(o);}
++        for(const c of PDSReview635.expenseChoices(categories))receiptCategories.add(new Option(c,c));
++        receiptCategories.value='Other';
++        PDSReview635.receiptEditor(uploadForm);
+@@ -18719,0 +18776,121 @@
++  // The full catalog and document quick-add share a review. Neither saves on lookup.
++  function partWebsiteReader({url,read,status,findings,fields,applyLabel,afterApply}){
++    const labels={part_number:'Part #',manufacturer:'Manufacturer',description:'Description',supplier:'Supplier',image_url:'Photo URL'};
++    const hint='Paste or drop one public product link. Review suggestions before saving.';
++    const fieldChange=()=>new Event('input',{bubbles:true});
++    url.setAttribute('aria-label','Product website URL');
++    url.autocapitalize='off';url.spellcheck=false;url.enterKeyHint='go';
++    read.textContent='Ask Moses';read.title='Read the public product page';
++    status.setAttribute('role','status');status.style.overflowWrap='anywhere';status.textContent=hint;
++    findings.style.minWidth='0';findings.style.overflowWrap='anywhere';
++    findings.style.gridTemplateColumns='minmax(0,1fr)';
++    let request;
++    function clear(){
++      request?.abort();request=null;read.disabled=false;
++      findings.replaceChildren();findings.style.display='none';findings.hidden=true;
++    }
++    clear();
++    url.addEventListener('input',()=>{clear();status.textContent=url.value?'Choose Ask Moses or press Enter to read this link.':hint;});
++    function productLink(text){
++      const raw=text.trim();
++      if(!/^https:\/\/[^\s]+$/i.test(raw))return '';
++      try{
++        const parsed=new URL(raw);
++        if(!parsed.hostname||parsed.username||parsed.password||parsed.port)return '';
++        parsed.hash='';
++        return parsed.href.length<=1500?parsed.href:'';
++      }catch{return '';}
++    }
++    function acceptLink(event){
++      const data=event.clipboardData||event.dataTransfer;
++      if(!data)return;
++      const text=data.getData('text/uri-list')||data.getData('text/plain')||'';
++      const links=[...new Set((text.match(/https?:\/\/[^\s<>"']+/gi)||[]).map(s=>s.replace(/[.,;]+$/,'')))];
++      if(!links.length && event.type==='paste')return;
++      event.preventDefault();
++      const value=links.length===1 && productLink(links[0]);
++      if(!value){
++        clear();status.textContent='Use one HTTPS product link. Open the selected model and copy its address.';
++        return;
++      }
++      url.value=value;url.dispatchEvent(fieldChange());lookup();
++    }
++    url.addEventListener('paste',acceptLink);
++    url.parentElement.addEventListener('dragover',event=>event.preventDefault());
++    url.parentElement.addEventListener('drop',acceptLink);
++    url.addEventListener('keydown',event=>{
++      if(event.key==='Enter'&&!event.isComposing){event.preventDefault();lookup();}
++    });
++    read.onclick=lookup;
++    async function lookup(){
++      if(request)return;
++      clear();
++      const link=productLink(url.value);
++      if(!link){status.textContent='Enter a public HTTPS link to one product.';url.focus();return;}
++      const controller=new AbortController();request=controller;
++      read.disabled=true;status.textContent='Reading the product page… You can keep editing.';
++      const timer=setTimeout(()=>controller.abort(),30000);
++      const active=()=>request===controller&&url.isConnected&&productLink(url.value)===link;
++      try{
++        const result=await fetchJSON('/moses/part-from-url',{method:'POST',headers:{'Content-Type':'application/json'},
++          body:JSON.stringify({url:link}),signal:controller.signal,__doorksManagedSave:true});
++        if(!active())return;
++        const choices=[];
++        for(const [key,label] of Object.entries(labels)){
++          const value=String(result.fields?.[key]||'').trim(),target=fields[key];
++          if(!target||!value||value===target.value.trim())continue;
++          const row=document.createElement('label'),box=document.createElement('input'),text=document.createElement('span');
++          row.style.cssText='display:flex;gap:8px;align-items:flex-start;font-size:14px;min-width:0';
++          box.type='checkbox';box.checked=!target.value.trim()&&key!=='supplier';
++          const original=target.value;
++          text.style.minWidth='0';text.textContent=label+' · '+value+(original.trim()?' (replace existing)':key==='supplier'?' (check against your supplier list)':'');
++          row.append(box,text);findings.append(row);
++          choices.push({target,value,box,original});
++        }
++        const price=String(result.public_price||'');
++        if(/^\d{1,9}(\.\d{1,2})?$/.test(price)){
++          const note=document.createElement('strong');
++          note.textContent='Public price $'+price+' · Confirm your supplier rate separately.';
++          findings.append(note);
++        }
++        const missing=!result.fields?.part_number && !fields.part_number.value.trim();
++        const next=missing?' Confirm the full part number for the selected model.':'';
++        const source=String(result.source||'').trim();
++        if(source){const line=document.createElement('small');line.textContent=source;findings.append(line);}
++        if(!choices.length){
++          status.textContent='No new fields. Check the model or enter details manually.'+next;
++        }else{
++          const apply=document.createElement('button');
++          apply.type='button';apply.className='btn';apply.textContent=applyLabel;apply.style.whiteSpace='normal';
++          const update=()=>{apply.disabled=!choices.some(c=>c.box.checked);};
++          choices.forEach(c=>c.box.onchange=update);update();
++          apply.onclick=()=>{
++            if(productLink(url.value)!==link)return;
++            let skipped=false,applied=0;
++            for(const {target,value,box,original} of choices){
++              if(!box.checked)continue;
++              if(target.value!==original){skipped=true;continue;}
++              target.value=value;applied++;
++              if(target===fields.supplier)target.dispatchEvent(new Event('change',{bubbles:true}));
++              else target.dispatchEvent(fieldChange());
++            }
++            if(applied)afterApply?.();
++            clear();
++            status.textContent=(skipped?'Kept your newer edits. ':'')+applied+' applied. '+
++              (!fields.part_number.value.trim()?'Add the full part number. ':'')+'Check prices and save when ready.';
++          };
++          findings.append(apply);
++          status.textContent='Review suggestions. Existing values stay unless selected.'+next;
++        }
++        findings.hidden=false;findings.style.display='grid';
++      }catch(error){
++        if(!active())return;
++        const reason=controller.signal.aborted?'The page took too long.':String(error.message||'Page unavailable.').slice(0,180);
++        status.textContent=reason+' Try the final public product link, enter details here or share a screenshot in Moses chat.';
++      }finally{
++        clearTimeout(timer);
++        if(request===controller){request=null;read.disabled=false;}
++      }
++    }
++  }
++
+@@ -18758,2 +18935,2 @@
+-      const head=document.createElement('strong');head.textContent='Website / Photo Intake';
+-      const note=document.createElement('small');note.className='hint';note.textContent='Read public product metadata, inspect suggestions, then choose Apply. Website lookup never saves a record or changes pricing.';
++      const head=document.createElement('strong');head.textContent='Upload a part photo';
++
+@@ -18766,20 +18943,6 @@
+-      tools.append(buttons,findings);grid.after(tools);
+-      const resultKeys=[['part_number','Part #'],['description','Description'],['manufacturer','Manufacturer'],['supplier','Supplier'],['image_url','Photo URL']];
+-      read.onclick=async()=>{
+-        const url=form.elements.namedItem('product_url').value.trim();if(!url){message.textContent='Enter an HTTPS product URL first';return;}
+-        read.disabled=true;message.textContent='Moses is reading public product metadata…';findings.replaceChildren();
+-        try{
+-          const result=await fetchJSON('/moses/part-from-url',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url})});
+-          let count=0;
+-          for(const [key,label] of resultKeys){const value=String(result.fields?.[key]||'').trim();if(!value)continue;count++;
+-            const row=document.createElement('label');row.style.cssText='display:flex;gap:8px;align-items:start;font-size:13px';
+-            const check=document.createElement('input');check.type='checkbox';check.checked=true;check.dataset.applyField=key;
+-            const detail=document.createElement('span');detail.style.overflowWrap='anywhere';detail.textContent=label+': '+value;row.append(check,detail);findings.append(row);
+-          }
+-          if(!count){message.textContent='Page read, but no product-specific fields were found. Enter details manually.';return;}
+-          const apply=document.createElement('button');apply.type='button';apply.className='btn';apply.textContent='Apply Selected Suggestions';
+-          apply.onclick=()=>{for(const check of findings.querySelectorAll('[data-apply-field]')){if(!check.checked)continue;const key=check.dataset.applyField;const field=form.elements.namedItem(key);if(field&&result.fields?.[key])field.value=String(result.fields[key]);}message.textContent='Selected suggestions applied. Review details and press Save & Use.';};
+-          findings.append(apply);message.textContent='Suggestions ready for review. Source: '+(result.source||'public website');
+-        }catch(error){message.textContent='Website intake unavailable: '+(error.message||error)+'. You can still enter details manually.';}
+-        finally{read.disabled=false;}
+-      };
++      tools.append(head,buttons);grid.after(tools);
++      const status=document.createElement('small');status.className='hint';
++      const holder=document.createElement('div');holder.style.cssText='display:grid;gap:8px;min-width:0;grid-column:1 / -1';
++      const label=urlGroup.parentElement;grid.prepend(holder);holder.append(label,status,findings);
++      partWebsiteReader({url:urlInput,read,status,findings,applyLabel:'Apply Selected Suggestions',
++        fields:Object.fromEntries(['part_number','description','manufacturer','supplier','image_url'].map(k=>[k,form.elements.namedItem(k)]))});
+@@ -21552 +21715 @@
+-      const totals=new Map(PDSReview635.allocations(receipts.filter(r=>!r.deleted_at&&(!r.document_type||r.document_type==='Receipt')&&r.authorization_status==='Authorized'&&String(r.date||'').startsWith(month.value))));
++      const totals=new Map(PDSReview635.businessAllocations(receipts.filter(r=>!r.deleted_at&&(!r.document_type||r.document_type==='Receipt')&&r.authorization_status==='Authorized'&&String(r.date||'').startsWith(month.value))));

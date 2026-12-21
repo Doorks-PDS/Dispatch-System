@@ -136,6 +136,31 @@ def billing_tickets(request: Request, saved: bool = False, personal: bool = Fals
     return board
 
 
+class EmailReview(BoardStage):
+    model_config = {"extra": "forbid"}
+    kind: Literal["estimate", "invoice"]
+    job_id: str = Field(default="", max_length=100)
+
+
+class EmailApproval(BoardTicket):
+    model_config = {"extra": "forbid"}
+    kind: Literal["estimate", "invoice"]
+    job_id: str = Field(default="", max_length=100)
+    approve: bool = Field(strict=True)
+
+
+@router.post('/pds/billing-board/email/review')
+def review_outbox_item(payload: EmailReview,request: Request):
+    from app.services import pds_billing_outbox
+    return pds_billing_outbox.review(request, **payload.model_dump())
+
+
+@router.post('/pds/billing-board/email/send')
+def approve_outbox_item(payload: EmailApproval,request: Request):
+    from app.services import pds_billing_outbox
+    return pds_billing_outbox.approve(request, **payload.model_dump())
+
+
 class BoardUpload(BaseModel):
     version: str = Field(pattern=r"^[a-f0-9]{64}$")
     uploaded: bool

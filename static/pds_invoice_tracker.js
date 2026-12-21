@@ -200,9 +200,9 @@ window.pdsInvoiceTracker=async function(host,fetchJSON,receive,activity=false,fi
       const byDue=(a,b)=>(a.due||'9999').localeCompare(b.due||'9999') ||
         (a.invoice_date||'').localeCompare(b.invoice_date||'') || a.number.localeCompare(b.number);
       const linked=[...data.invoices.filter(r=>r.qb_number||r.local_receivable),...native].sort(byDue);
-      const open=linked.filter(r=>!r.closed);
+      const open=linked.filter(r=>!r.closed&&!r.awaiting_issue);
       function showDue(target,r){
-        if(r.closed)return;
+        if(r.closed||r.awaiting_issue)return;
         const days=r.due_in;
         const count=Math.abs(days);
         const unit=count===1?' day':' days';
@@ -270,6 +270,8 @@ window.pdsInvoiceTracker=async function(host,fetchJSON,receive,activity=false,fi
         const verified=open.filter(r=>r.balance!=null);
         tile('Outstanding balance',currency(total(verified,'balance')),verified);
         tile('Awaiting payment',open.length,open);
+        const waiting=linked.filter(r=>r.awaiting_issue);
+        if(waiting.length)tile('Not sent',waiting.length,waiting,'Saved amount','document_total');
         tile('Due within 2 days',open.filter(near).length,open.filter(near));
         tile('Past due',open.filter(late).length,open.filter(late));
         const unpaidUnknown=open.filter(r=>r.balance==null);
@@ -278,7 +280,7 @@ window.pdsInvoiceTracker=async function(host,fetchJSON,receive,activity=false,fi
           .map(p=>({number:r.number,customer:r.customer,amount:p.amount,date:p.date})));
         tile(periodLabel+' payments received',currency(total(payments,'amount')),payments,'Payment received','amount');
         const period=billedTax.filter(r=>window.__doorksAcctInPeriod(r.date));
-        const issued=linked.filter(r=>r.invoice_date>='2026-12-01' && window.__doorksAcctInPeriod(r.invoice_date));
+        const issued=linked.filter(r=>!r.awaiting_issue && r.invoice_date>='2026-12-01' && window.__doorksAcctInPeriod(r.invoice_date));
         const billed=issued.map(r=>({...r,billed:r.document_total??verifiedAmounts.get(r.number)?.total})).filter(r=>r.billed!=null);
         tile(periodLabel+' invoices issued',issued.length,issued);
         tile(periodLabel+' amount billed',currency(total(billed,'billed')),billed,'Invoice total','billed');
@@ -306,7 +308,7 @@ window.pdsInvoiceTracker=async function(host,fetchJSON,receive,activity=false,fi
         if(fixedMode==='invoice')showDue(card,r);
         termsPanel(card,actions,r);
         if(data.connected)actions.append(billingLink(r));
-        if(!r.closed && openMail && !r.terms_review){
+        if(!r.closed && !r.awaiting_issue && openMail && !r.terms_review){
           const resultNote=el('p','','hint');
           resultNote.setAttribute('role','status');resultNote.hidden=true;
           card.append(resultNote);
@@ -323,7 +325,7 @@ window.pdsInvoiceTracker=async function(host,fetchJSON,receive,activity=false,fi
           });
           actions.append(draft);
         }
-        if(!r.closed){
+        if(!r.closed && !r.awaiting_issue){
           const active=data.enabled && r.customer_enabled && !r.paused;
           const hold=active && r.automatic_hold;
           const state=el('span',hold?'Reminder on hold':active?'Reminders on':'Reminders off','pds-reminder-badge');
@@ -336,7 +338,7 @@ window.pdsInvoiceTracker=async function(host,fetchJSON,receive,activity=false,fi
           const countdown=r.days_left===0?'Reminder due today':'Next reminder in '+r.days_left+'d';
           card.append(el('small',reason || countdown+' · '+r.next_date));
         }
-        if(!activity){
+        if(!activity && !r.awaiting_issue){
           const controls=el('div','','pds-reminder-controls');
           window.pdsInvoiceReminderControls(controls,fetchJSON,r,reload);card.append(controls);
         }

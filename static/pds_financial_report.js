@@ -17,7 +17,7 @@
     tax:['Sales tax billed','invoices','Sales tax on those same invoices, by invoice date.'],
     taxable:['Taxable sales','invoices','The portion of invoiced sales marked taxable.'],
     nontaxable:['Nontaxable sales','invoices','The remainder of invoiced sales before tax.'],
-    expenses:['Authorized receipt expenses','receipts','Office-authorized receipts, by receipt date.'],
+    expenses:['Authorized receipt expenses','receipts','Business share of authorized receipts, by receipt date. Personal items are excluded.'],
     bills:['Supplier bills entered','bills','Supplier bills entered in the period, by bill date.'],
     incoming:['Payments received · manual register','payments','Incoming payments by payment date in the manual register.'],
     outgoing:['Payments sent · manual register','payments','Outgoing payments by payment date in the manual register.'],
@@ -68,8 +68,13 @@
       const ref = r.receipt_number || r.id;
       if (!dated(r.date, ref, r.vendor)) continue;
       if (r.authorization_status !== 'Authorized') review.push([ref, 'Receipt awaiting authorization', r.vendor, r.date]);
-      else if (r.expense_lines?.length && cents(r.amount)!==null) {
-        for (const [category, amount] of window.PDSReview635.allocations([r]))
+      else if (cents(r.amount)!==null) {
+        const reviewTools=window.PDSReview635 || (typeof module!=='undefined' && module.exports && require('./pds_office_review_635.js'));
+        if (!reviewTools?.businessAllocations) {
+          review.push([ref,'Reload to verify business and personal allocations',r.vendor,r.date]);
+          continue;
+        }
+        for (const [category, amount] of reviewTools.businessAllocations([r]))
           include('expenses', r.date, ref, r.vendor, amount/100, category);
       } else include('expenses', r.date, ref, r.vendor, r.amount, r.category || 'Other');
     }

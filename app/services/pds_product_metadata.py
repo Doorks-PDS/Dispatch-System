@@ -1,15 +1,32 @@
 """Extract catalog suggestions from a public product page already fetched by the reader."""
+from decimal import Decimal
 from html import unescape
 from html.parser import HTMLParser
 import json
 import re
-from urllib.parse import urljoin, urlsplit, urldefrag, parse_qs, unquote
+from urllib.parse import urljoin, urlsplit, parse_qs, unquote
 
 
 def clean(value):
     if not isinstance(value, (str, int, float)):
         return ""
     return " ".join(unescape(re.sub(r"<[^>]+>", " ", str(value))).split())
+
+
+def public_price(offer):
+    """One public unit offer only. Never substitute MSRP, ranges, cost or internal prices."""
+    if not isinstance(offer,dict) or clean(offer.get('priceCurrency')).upper()!='USD':
+        return ''
+    raw=clean(offer.get('price'))
+    if not re.fullmatch(r'[0-9]{1,8}(?:[.][0-9]{1,2})?',raw) or Decimal(raw)<=0:
+        return ''
+    return format(Decimal(raw),'.2f')
+
+
+def blocked(title):
+    return bool(re.search(r"(?i)\b(?:sign[ -]?in|log[ -]?in|access denied|access .*restricted|"
+                          r"just a moment|verify (?:you are|you're) human|enable javascript|"
+                          r"(?:page|product|item) not found|request blocked|captcha)\b",title))
 
 
 class ProductPage(HTMLParser):
@@ -20,24 +37,47 @@ class ProductPage(HTMLParser):
         self.documents = []
         self.store_products = []
         self.inertia_summary = {}
+        self.app_product = {}
         self.heading = ""
         self.title = ""
         self.label = ""
         self.capture = None
         self.chunks = []
 
+    def app_data(self, raw):
+        # Only parse known, inert JSON envelopes. Never execute marketplace scripts or
+        # search arbitrary nested objects such as recommendations or cart items.
+        try:
+            doc=json.loads(raw)
+        except (TypeError,ValueError,RecursionError):
+            return
+        props=doc.get("props") if isinstance(doc,dict) else None
+        if not isinstance(props,dict):
+            return
+        if doc.get("component")=="Catalog/Products/Show" and isinstance(props.get("summary"),dict):
+            self.inertia_summary=props["summary"]
+        page=props.get("pageProps")
+        if isinstance(page,dict) and isinstance(page.get("product"),dict):
+            self.app_product=page["product"]
+
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
+        if attrs.get("data-page"):
+            self.app_data(attrs["data-page"])
+        mime=(attrs.get("type") or "").partition(";")[0].strip().lower()
         key = (attrs.get("property") or attrs.get("name") or attrs.get("itemprop") or "").lower()
         if key and tag in {"meta", "link"}:
             self.meta.setdefault(key, attrs.get("content") or attrs.get("href") or "")
-        if tag == "script" and (attrs.get("type") or "").strip().lower() == "application/ld+json":
+        if tag == "script" and mime == "application/ld+json":
             target = "json"
-        elif tag == "script" and attrs.get("id") == "inertia-page" and attrs.get("type") == "application/json":
+        elif tag == "script" and attrs.get("id") in ("inertia-page","__NEXT_DATA__") and mime == "application/json":
             target = "inertia"
-        elif tag == "script" and (attrs.get("type") or "").strip().lower() == "application/json" and (
+        elif tag == "script" and mime == "application/json" and (
                 "product" in (attrs.get("id") or "").lower() or "data-product-json" in attrs):
             target = "store_product"
+        elif not self.capture and (key=="description" and tag!="meta" or
+                re.search(r"\bproduct(?:__|-)description\b",attrs.get("class") or "",re.I)):
+            target="product_copy"
         elif tag in {"h1", "title", "dt", "dd", "th", "td"}:
             target = tag
         elif key in {"sku", "mpn", "brand", "manufacturer"} and not self.capture:
@@ -59,14 +99,7 @@ class ProductPage(HTMLParser):
         value = clean(raw) if target not in ("json", "store_product", "inertia") else ""
         self.capture = None
         if target == "inertia":
-            try:
-                doc = json.loads(raw)
-            except (ValueError, RecursionError):
-                return
-            if isinstance(doc, dict) and doc.get("component") == "Catalog/Products/Show":
-                props = doc.get("props")
-                if isinstance(props, dict) and isinstance(props.get("summary"), dict):
-                    self.inertia_summary = props["summary"]
+            self.app_data(raw)
         elif target in ("json", "store_product"):
             try:
                 documents = self.documents if target == "json" else self.store_products
@@ -112,21 +145,44 @@ def extract(html, url, *, selection=None):
             if isinstance(node.get(key), (list, dict)):
                 stack.append(node[key])
 
+    page_url = urlsplit(url)
+    slug = unquote(page_url.path.rstrip("/").rsplit("/", 1)[-1])
+    query=parse_qs(page_url.query)
+    requested_sku=query.get("sku",[])
+    requested_variant=query.get("variant",[])
+    if selection is not None:
+        selection["blocked"]=blocked(page.heading or page.title) or blocked(page.title) and not page.heading
+
     def same_page(node):
         candidate = node.get("url") or node.get("@id")
+        if not candidate or not isinstance(candidate,str) or candidate.startswith("#"):
+            return None
         try:
-            return isinstance(candidate, str) and not candidate.startswith("#") and urldefrag(urljoin(url, candidate))[0].rstrip("/") == url.rstrip("/")
+            other=urlsplit(urljoin(url,candidate))
+            if (other.hostname,other.path.rstrip("/"))!=(page_url.hostname,page_url.path.rstrip("/")):
+                return False
+            params=parse_qs(other.query)
+            return all(params[key]==query[key] for key in ("sku","variant") if key in query and key in params)
         except ValueError:
             return False
 
-    matched = [p for p in products if same_page(p)]
-    if len(matched) != 1 and page.heading:
-        matched = [p for p in products if clean(p.get("name")).casefold() == page.heading.casefold()]
-    product = matched[0] if len(matched) == 1 else products[0] if len(products) == 1 else {}
-    # Product options can be rendered by JavaScript from a public Shopify product block.
-    # Match the current product and selected variant before using an embedded SKU.
-    page_url = urlsplit(url)
-    slug = page_url.path.rstrip("/").rsplit("/", 1)[-1]
+    possible=[p for p in products if same_page(p) is not False]
+    if requested_sku:
+        possible=[p for p in possible if requested_sku==[clean(p.get("sku"))]]
+    if requested_variant:
+        possible=[p for p in possible if requested_variant==[clean(p.get("productID"))] or
+                  (isinstance(p.get("url"),str) and parse_qs(urlsplit(p["url"]).query).get("variant")==requested_variant)]
+    matched=[p for p in possible if same_page(p)]
+    if len(matched)!=1 and page.heading:
+        matched=[p for p in possible if clean(p.get("name")).casefold()==page.heading.casefold()]
+    product=matched[0] if len(matched)==1 else possible[0] if len(possible)==1 else {}
+    app=page.app_product
+    if app and (app.get("slug") or app.get("handle"))==slug:
+        if isinstance(app.get("variants"),list) and app["variants"]:
+            page.store_products.append(dict(app,handle=slug))
+        elif not requested_variant and (not requested_sku or requested_sku==[clean(app.get("sku"))]):
+            product={**product,**app,"mpn":app.get("manufacturerPartNumber") or app.get("mpn"),
+                     "name":app.get("name") or app.get("title")}
     if (page_url.hostname in ("seclock.com", "www.seclock.com") and
             page_url.path.startswith("/catalog/products/") and page.inertia_summary and
             clean(page.inertia_summary.get("slug")).casefold() == unquote(slug).casefold()):
@@ -145,43 +201,75 @@ def extract(html, url, *, selection=None):
               and isinstance(s.get("variants"), list) and s["variants"]]
     if len(stores) == 1:
         store = stores[0]
-        variant_id = parse_qs(page_url.query).get("variant", [""])[0]
         choices = [v for v in store["variants"] if isinstance(v, dict) and
-                   (not variant_id or str(v.get("id")) == variant_id)]
+                   (not requested_variant or requested_variant==[str(v.get("id"))])
+                   and (not requested_sku or requested_sku==[str(v.get("sku"))])]
         variant = choices[0] if len(choices) == 1 else {}
         product = {**product, "name": store.get("title") or product.get("name"),
                    "brand": store.get("vendor") or product.get("brand"),
-                   "sku": variant.get("sku"), "mpn": variant.get("mpn")}
-        if len(store["variants"]) > 1 or variant_id:
+                   "sku": variant.get("sku"), "mpn": variant.get("mpn"),
+                   "description": store.get("description") or product.get("description"),
+                   "image": variant.get("featured_image") or store.get("featured_image") or store.get("images") or product.get("image"),
+                   "offers": None}
+        if len(store["variants"]) > 1 or requested_variant or requested_sku:
             meta = {k: v for k, v in meta.items() if k not in ("mpn", "sku", "product:retailer_item_id")}
             page.specs = {}
         if selection is not None and not (variant.get("sku") or variant.get("mpn")):
             selection["unresolved"] = True
-    elif selection is not None and len(products) > 1 and len(matched) != 1:
-        selection["unresolved"] = True
+    elif (products and not product) or len(stores)>1:
+        if selection is not None:
+            selection["unresolved"] = True
+        meta={k:v for k,v in meta.items() if k not in ("sku","mpn","product:retailer_item_id")}
+        page.specs={}
+    offers=product.get("offers")
+    if isinstance(offers,list):
+        offers=offers[0] if len(offers)==1 else None
+    if not isinstance(offers,dict):
+        offers={}
+    if offers.get("sku") and clean(offers["sku"])!=clean(product.get("sku")):
+        offers={}
+    seller=offers.get("seller")
+    if isinstance(seller,dict):
+        seller=seller.get("name")
+    if selection is not None and not selection.get("unresolved"):
+        price=public_price(offers)
+        if not price and not product.get("offers") and not stores and len(products)<=1:
+            price=public_price(dict(price=meta.get("product:price:amount") or meta.get("price"),
+                                    priceCurrency=meta.get("product:price:currency") or meta.get("pricecurrency")))
+        gated=re.search(r"\b(?:sign[ -]?in|log[ -]?in)\b[^<>]{0,60}\b(?:cost|price|pricing)\b",html,re.I)
+        if price and not gated:
+            selection["public_price"]=price
     brand = product.get("brand") or product.get("manufacturer")
     if isinstance(brand, list):
         brand = next(iter(brand), "")
     if isinstance(brand, dict):
         brand = brand.get("name") or nodes.get(str(brand.get("@id")), {}).get("name")
     picture = product.get("image") or meta.get("og:image:secure_url") or meta.get("og:image") or meta.get("twitter:image")
+    if selection is not None and selection.get("unresolved"):
+        picture=""
     if isinstance(picture, list):
         picture = next(iter(picture), "")
     if isinstance(picture, dict):
-        picture = picture.get("url") or picture.get("contentUrl")
+        picture = picture.get("url") or picture.get("contentUrl") or picture.get("src")
     try:
         image = urljoin(url, picture) if isinstance(picture, str) and picture.strip() else ""
-        if urlsplit(image).scheme != "https":
+        parsed_image=urlsplit(image)
+        if (parsed_image.scheme!="https" or not parsed_image.hostname or parsed_image.username
+                or parsed_image.password or parsed_image.port not in (None,443)):
             image = ""
     except ValueError:
         image = ""
     specs = page.specs if len(products) <= 1 else {}
-    part = (product.get("mpn") or product.get("sku") or meta.get("mpn") or meta.get("sku") or
-            meta.get("product:retailer_item_id") or next((specs[k] for k in
-            ("manufacturer part number", "manufacturer part #", "part number", "part no.", "part #", "p/n", "mpn", "model number", "model", "sku") if specs.get(k)), ""))
-    description = (product.get("description") or product.get("name") or page.heading or
-                   meta.get("og:description") or meta.get("description") or meta.get("og:title") or page.title)
+    manufacturer_number=next((specs[k] for k in ("manufacturer part number","manufacturer part #",
+        "mfr. part #","mfr part #","mfr part number","mfr. part no.","mpn") if specs.get(k)),"")
+    part = (product.get("mpn") or meta.get("mpn") or manufacturer_number or product.get("sku") or
+            meta.get("sku") or meta.get("product:retailer_item_id") or next((specs[k] for k in
+            ("part number","part no.","part #","p/n","sku") if specs.get(k)), ""))
+    name=product.get("name") or page.heading
+    description=(product.get("description") or meta.get("product_copy") or
+                 (name if clean(name).casefold()!=clean(part).casefold() else "") or
+                 meta.get("og:description") or meta.get("description") or meta.get("og:title") or page.title)
     return {"part_number": clean(part)[:160], "manufacturer": clean(brand or meta.get("product:brand") or
             meta.get("brand") or specs.get("manufacturer") or specs.get("brand"))[:160],
             "description": clean(description)[:1500], "image_url": image[:1500],
-            "supplier": clean(meta.get("og:site_name"))[:160]}
+            "supplier": clean(seller or meta.get("og:site_name"))[:160]}

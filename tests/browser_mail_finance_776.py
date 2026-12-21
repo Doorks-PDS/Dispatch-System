@@ -29,6 +29,7 @@ def check(base, chrome, _):
             hub = page.get_by_role('dialog', name='Atlas Center', exact=True)
             link = hub.get_by_role('button', name='Your receipt '+ref)
             expect(link).to_have_count(0)
+            hub.locator('.atlas-type-filters summary').click()
             hub.locator('.atlas-queues').get_by_role('button', name='Expense receipt').click()
             link.click()
             case = page.get_by_role('dialog', name='Atlas ticket')

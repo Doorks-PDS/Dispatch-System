@@ -1,6 +1,8 @@
 """Exercise provider intake, PDF drop, email paste, and payroll with local fixtures."""
 import base64
 import re
+from report_pin_fixture import sample_pin
+REPORT_PIN = sample_pin()
 
 from playwright.sync_api import expect, sync_playwright
 from browser_moses_office_662 import run_fixture
@@ -118,7 +120,7 @@ def check(base, chrome, _):
         page.goto(base+'/ui')
         page.locator('#navDataCenter').evaluate('e=>e.click()')
         page.locator('[data-tab=payroll]').click()
-        page.get_by_label('Office PIN').fill('2005')
+        page.get_by_label('Office PIN').fill(REPORT_PIN)
         page.get_by_role('button',name='Unlock',exact=True).click()
         report=page.locator('.pay-report')
         report.get_by_label('Month',exact=True).fill('2026-12')
@@ -140,4 +142,4 @@ def check(base, chrome, _):
 
 
 if __name__=='__main__':
-    run_fixture(SERVER.replace('uvicorn.run','SCOPE='+repr(SCOPE)+'\n'+SEED+'\nuvicorn.run'),check)
+    run_fixture("import os\nos.environ['PDS_OFFICE_REPORT_PIN']="+repr(REPORT_PIN)+"\n"+SERVER.replace('uvicorn.run','SCOPE='+repr(SCOPE)+'\n'+SEED+'\nuvicorn.run'),check)

@@ -17,6 +17,7 @@ def check(base,chrome,_):
             ('Quote request','Customer: Example Site\nRequested work: Replace the rear exit sweep.'),
             ('Supplier invoice','Supplier invoice # A-123\nPO # PO-00321\nInvoice total: $124.50'),
             ('Order ready for pickup','PO # PO-00321 is now ready in will call.'),
+            ('Another order ready for pickup','PO # PO-00216 is now ready in will call.'),
             ('Customer purchase order','Please find our purchase order # UNKNOWN-90100 attached.'),
         ]
         for subject,body in samples:
@@ -38,13 +39,19 @@ def check(base,chrome,_):
         inbox()
         page.get_by_role('button',name='Review pickup & PO').click()
         expect(page.locator('.drawer-title').filter(has_text='Review will-call pickup')).to_be_visible()
-        expect(page.get_by_role('button',name='Approve PO link',exact=True)).to_be_visible()
+        expect(page.get_by_role('button',name='Approve PO link',exact=True)).to_be_disabled()
+        expect(page.locator('.drawer').last).to_contain_text('PO-00216')
+        expect(page.locator('.drawer').last.locator('.moses-order-choice')).to_contain_text('QA Supply')
         inbox()
         page.get_by_role('button',name='Review customer PO').click()
         expect(page.get_by_text(re.compile('No matching jobs'))).to_be_visible()
         expect(page.get_by_role('button',name='Approve PO link',exact=True)).to_be_disabled()
         rows=api.get(base+'/pds-moses-center/cases').json()['items']
-        assert len(rows)==4 and all(not r['routing_pending'] and not r.get('bill_id') and not r.get('job_id') and not r.get('reply_id') for r in rows)
+        linked=next(r for r in rows if r['subject']=='Order ready for pickup')
+        assert linked['state']=='Approved' and linked['order_id']=='qa-po'
+        missing=next(r for r in rows if r['subject']=='Another order ready for pickup')
+        assert missing['state']=='Review' and not missing.get('order_id')
+        assert len(rows)==5 and all(not r['routing_pending'] and not r.get('bill_id') and not r.get('job_id') and not r.get('reply_id') for r in rows)
         # Provider decisions never fire when Moses reads or displays the email.
         external=[]
         ctx.route('https://*.officetrax.com/**',lambda route:(external.append(route.request.url),route.abort()))
@@ -112,7 +119,7 @@ def check(base,chrome,_):
         assert len(api.get(base+'/accounting-ledger/pds/bills').json()['items'])==1
         print('Shared survey, document Quick reply, PDF selection, removal and reapproval verified.',flush=True)
         print('Acceptance flag, issuer, service address, NTE, scope and canceling the portal decision verified.',flush=True)
-        print('One-click estimate, supplier bill, pickup and unmatched customer PO verified. Each left a reviewable record.',flush=True)
+        print('Estimate, supplier bill, automatic pickup link, missing pickup and unmatched customer PO verified.',flush=True)
         browser.close()
 
 

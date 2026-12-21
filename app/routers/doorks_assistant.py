@@ -1835,7 +1835,12 @@ def saved_chat(payload: Message, request: Request):
     from app.services.assistant_activity import tracking
     turn=getattr(request,"headers",{}).get("X-Assistant-Activity","")
     with tracking(request,turn):
-        return _saved_chat(payload,request)
+        request.state.inbox_checked=False
+        result=_saved_chat(payload,request)
+        if request.session.get("active_platform")=="pds" and not request.state.inbox_checked and payload.task_context:
+            from app.services import pds_center_chat
+            pds_center_chat.pause_selection(request,payload)
+        return result
 
 
 @router.get("/activity/{turn}")
@@ -1862,6 +1867,10 @@ def _reviewed_chat(payload,request):
     started=monotonic()
     request.state.conversation_turn=payload.saved_turn or getattr(payload.task_context,"turn","")
     workspace=request.session.get("active_platform")
+    if workspace=="sdc":
+        from app.services import sdc_workspace_navigation
+        if result := sdc_workspace_navigation.handle(request,payload):
+            return result
     from app.services import assistant_dialogue
     if result := assistant_dialogue.research_turn(request,payload,workspace):
         return result

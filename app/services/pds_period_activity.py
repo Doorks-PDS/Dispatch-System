@@ -41,8 +41,10 @@ def period_activity(start, end, purchases, receipts, statements, payments, linke
     def identity(party,amount):
         return review.merchant(party),amount
 
-    def overlap(name, amount, day, po, po_id=None):
-        for original, order, order_id in known[identity(name,amount)]:
+    def overlap(name, amount, day, po, po_id=None, *, charge=None):
+        for original, order, order_id, receipt in known[identity(name,amount)]:
+            if charge and receipt and lines.distinct(charge,receipt):
+                continue
             if po and order and str(po).strip().casefold() == str(order).strip().casefold():
                 return True
             if po_id and order_id:
@@ -61,7 +63,8 @@ def period_activity(start, end, purchases, receipts, statements, payments, linke
     for b in purchases['items']:
         day,name,ref=b.get('bill_date'),b['supplier'],b['bill_number']
         amount=review.cents(b.get('amount'))
-        known[identity(name,amount)].append((day,b.get('po_number'),b.get('po_id')))
+        for linked_po in [b, *(b.get('po_aliases') or [])]:
+            known[identity(name,amount)].append((day,linked_po.get('po_number'),linked_po.get('po_id'),None))
         add('purchases',day,name,ref,amount,b.get('category') or 'Supplier bills',job=b.get('job_number',''))
 
     active=[r for r in receipts if not r.get('deleted_at') and r.get('document_type','Receipt')=='Receipt']
@@ -69,13 +72,29 @@ def period_activity(start, end, purchases, receipts, statements, payments, linke
     linked_receipts={r['matched_receipt_id']:r for _,_,r in lines.links(statements)}
     seen=set()
     receipt_dates=defaultdict(list)
+    personal=defaultdict(list)
+    for statement in statements:
+        if not statement.get('deleted_at'):
+            for charge in statement.get('transactions',[]):
+                if lines.personal(charge):
+                    personal[identity(charge.get('vendor'),review.cents(charge.get('amount')))].append(charge)
     for r in active:
         day,name=r.get('date'),r.get('vendor','')
         ref=r.get('receipt_number') or r['id']
         amount=review.cents(r.get('amount'))
         charge=linked_receipts.get(r['id'])
+        if lines.personal(r):
+            if charge and not lines.personal(charge):
+                flag(day,name,ref,'Personal receipt linked to a card charge · check the expense type')
+            continue
         if r.get('authorization_status')!='Authorized':
             flag(day,name,ref,'Authorize receipt' + (' · card matched' if charge else ''))
+            continue
+        if not charge and any(review.compatible(c,r) and (
+                c.get('card_last4') and c['card_last4']==r.get('card_last4') or
+                c.get('receipt_number') and c['receipt_number']==r.get('receipt_number'))
+                for c in personal[identity(name,amount)]):
+            flag(day,name,ref,'Check business receipt against a personal card charge')
             continue
         if charge and (charge.get('expense_scope')=='personal' or charge.get('exclude_from_expenses') or not lines.matchable(charge,r)):
             flag(day,name,ref,'Review conflicting card and receipt records')
@@ -95,13 +114,20 @@ def period_activity(start, end, purchases, receipts, statements, payments, linke
         except HTTPException:
             flag(day,name,ref,'Review receipt amounts')
             continue
+        business = [(category,value) for _,category,value in allocations if not lines.personal(r,category)]
+        if amount is None:
+            flag(day,name,ref,'Check the receipt amount')
+            continue
+        if not 0 <= sum(value for _,value in business) <= amount:
+            flag(day,name,ref,'Check discounts split between business and personal items')
+            continue
         seen.add(key)
         if when and number:
             receipt_dates[purchase].append(when)
-        for _,category,value in allocations:
+        for category,value in business:
             add('purchases',day,name,ref,value,category,r.get('employee') or (charge or {}).get('employee',''),r.get('job_number',''))
     for r in active:
-        known[identity(r.get('vendor',''),review.cents(r.get('amount')))].append((r.get('date'),r.get('po_number'),r.get('po_id')))
+        known[identity(r.get('vendor',''),review.cents(r.get('amount')))].append((r.get('date'),r.get('po_number'),r.get('po_id'),r))
     charges=set()
     for s in statements:
         if s.get('deleted_at'):
@@ -115,7 +141,7 @@ def period_activity(start, end, purchases, receipts, statements, payments, linke
                     flag(day,name,ref,'Linked receipt unavailable')
                 continue
             reason = review.excluded(c)
-            if c.get('expense_scope')=='personal' or reason=='Payment or transfer':
+            if lines.personal(c) or reason=='Payment or transfer':
                 continue
             if reason in ('Review currency', 'Review debit or credit'):
                 flag(day, name, ref, reason)
@@ -124,7 +150,7 @@ def period_activity(start, end, purchases, receipts, statements, payments, linke
                 flag(day,name,ref,'Classify charge or check the purchasing record')
                 continue
             key=(identity(name,amount),day,c.get('card_last4'),c.get('transaction_ref'))
-            if key in charges or overlap(name,amount,day,None):
+            if key in charges or overlap(name,amount,day,None,charge=c):
                 flag(day,name,ref,'Possible duplicate · check receipt or supplier bill')
                 continue
             charges.add(key)
@@ -133,12 +159,21 @@ def period_activity(start, end, purchases, receipts, statements, payments, linke
                 flag(day,name,ref,'Business charge counted · receipt missing')
 
     from app.routers.accounting_ledger import payment_reference
+    import re
+
+    def invoice_reference(value):
+        # Only strip explicit invoice labels from complete reference values.
+        raw = str(value or '').strip().casefold()
+        match = re.fullmatch(r'(?:(?:qb|quickbooks)\s+)?(?:invoice|inv\.?|qb|quickbooks)(?:\s+(?:no\.?\s*)?#?\s*|#\s*)((?:js)?\d+)', raw)
+        return match.group(1) if match else raw
+
     posted=set()
     for inv in linked:
         for p in inv.get('payments') or []:
             amount=review.cents(p.get('amount'))
             for ref in [inv['number'],inv['qb_number']]:
-                posted.add((ref.strip().casefold(),p.get('date'),amount))
+                if ref:
+                    posted.add((invoice_reference(ref),p.get('date'),amount))
             add('received',p.get('date'),inv.get('customer'),inv['number'],amount,'QuickBooks')
     manual=set()
     for p in payments:
@@ -146,7 +181,8 @@ def period_activity(start, end, purchases, receipts, statements, payments, linke
         amount=review.cents(p.get('amount'))
         key=(ref.strip().casefold(),day,amount)
         signature=(key,name.strip().casefold(),p.get('direction'),payment_reference(p))
-        if signature in manual or (p.get('direction')=='received' and key in posted):
+        matched=(invoice_reference(ref),day,amount) in posted
+        if signature in manual or (p.get('direction')=='received' and matched):
             flag(day,name,ref,'Potential duplicate payment excluded · verify registers')
             continue
         manual.add(signature)

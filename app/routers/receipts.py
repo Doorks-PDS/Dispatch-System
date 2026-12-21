@@ -439,10 +439,11 @@ def export_expense_lines(request: Request, x_api_key: Optional[str] = Header(def
     fields=["id","date","vendor","employee","receipt_number","po_number","job_id","job_number","customer","filename","authorization_status"]
     output=io.StringIO()
     writer=csv.writer(output)
-    writer.writerow([*fields,"description","category","allocated_amount"])
+    writer.writerow([*fields,"description","category","allocated_amount","expense_scope"])
     for item in _load(index):
         for description,category,amount in register.allocations(item):
-            writer.writerow([*(register.csv_text(item.get(k)) for k in fields),register.csv_text(description),register.csv_text(category),f"{amount/100:.2f}"])
+            writer.writerow([*(register.csv_text(item.get(k)) for k in fields),register.csv_text(description),register.csv_text(category),f"{amount/100:.2f}",
+                             "personal" if expenses.personal(item,category) else "business"])
     return Response(output.getvalue(),media_type="text/csv",headers={"Content-Disposition":"attachment; filename=pds_expense_lines.csv","Cache-Control":"private, no-store"})
 
 

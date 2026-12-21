@@ -53,13 +53,13 @@ def check(base,chrome,_):
                 form.get_by_role('button',name=label+' AM',exact=True).click()
             if rec:expect(form.locator('#cf_lead_time')).to_have_value('1 hour')
             for tick in form.locator('input[id^="cf_confirm_"]').all():tick.check()
-            for checkbox in form.locator('#cf_ready').all():checkbox.check()
+            if rec:expect(form.locator('#cf_ready')).to_have_value('yes')
             form.get_by_role('button',name='Save Form',exact=True).click()
             expect(form.locator('#cf_form_date')).to_have_count(0)
             saved=api.get(base+'/calendar/jobs/'+job['id']).json()['job']['completion_forms'][-1]
             assert saved['recommendations' if rec else 'tech_notes']==(FINDING if rec else WORDS)
             if rec:
-                assert saved['time_required']=='1 hour'
+                assert saved['time_required']=='1 hour' and saved['ready_to_quote'] is True
                 brief=api.post(base+'/calendar/jobs/'+job['id']+'/document-brief',data={'selection':None})
                 assert brief.ok,brief.text()
                 assert any(f['estimated_time']=='1 hour' for f in brief.json()['forms'])

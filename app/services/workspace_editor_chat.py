@@ -45,6 +45,11 @@ def handle(req,payload):
     msg=payload.message.strip()
     if len(msg)>1800 or getattr(getattr(payload,"task_context",None),"attachment_id",""):
         return
+    if platform=='sdc' and getattr(payload,'saved_thread',None):
+        from app.services.jesus_business_design import CREATIVE
+        if CREATIVE.match(msg):
+            # Public site concepts are private planning requests, not new workspace pages.
+            return
     lower=msg.casefold()
     if result := settings_search(platform, msg):
         return result

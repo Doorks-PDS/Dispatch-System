@@ -23,16 +23,20 @@ def check(base,chrome,_):
         expect(p.get_by_role('definition').filter(has_text='Immediate review')).to_be_visible()
         p.goto(base+'/ui');p.locator('#navReceptionist').click()
         assert api.post(base+'/pds-moses-center/cases',data=dict(subject='Receipt',sender='Store <orders@example.test>',
-            body='Merchant: Demo Shop\nTransaction date: 2026-12-07\nYour digital receipt\nPrinter toner $49.00\nTotal paid: $49.00\nCard ending 2345\nReceipt #ABC321')).ok
+            body='Please check this before posting.\nMerchant: Demo Shop\nTransaction date: 2026-12-07\nYour digital receipt\nPrinter toner $49.00\nTotal paid: $49.00\nCard ending 2345\nReceipt #ABC321')).ok
         p.get_by_role('button',name='Refresh inbox').click()
-        p.get_by_role('button',name='Route & review expense',exact=True).click()
+        p.get_by_role('button',name='Review expense receipt',exact=True).click()
         expect(p.get_by_label('Merchant',exact=True)).to_have_value('Demo Shop')
         expect(p.get_by_label('Card ending')).to_have_value('2345')
         expect(p.get_by_label('Item description')).to_have_value('Printer toner')
+        p.get_by_label('Item category').select_option(label='Personal / Nonbusiness')
+        expect(p.get_by_text('$49.00 personal',exact=False).first).to_be_visible()
         p.get_by_label('Expense notes').fill('Office copy')
         p.get_by_role('button',name='Save for later').click()
-        p.get_by_role('button',name='Review expense receipt',exact=True).click()
+        p.locator('.drawer').last.get_by_role('button',name='Review expense receipt',exact=True).click()
         expect(p.get_by_label('Expense notes')).to_have_value('Office copy')
+        expect(p.get_by_label('Item category')).to_have_value('Personal / Nonbusiness')
+        p.get_by_label('Item category').select_option(label='Office Supplies')
         p.get_by_role('button',name='File in Accounting receipts').click()
         expect(p.get_by_text('Verify payment before filing.',exact=True)).to_be_visible()
         assert not api.get(base+'/receipts').json()['items']
@@ -42,6 +46,7 @@ def check(base,chrome,_):
         expect(p.get_by_text('Demo Shop',exact=False).first).to_be_visible()
         records=api.get(base+'/receipts').json()['items']
         assert len(records)==1 and records[0]['expense_lines'][0]['amount']==49 and records[0]['notes']=='Office copy'
+        assert records[0]['expense_lines'][0]['category']=='Office Supplies'
         phone=next(r for r in api.get(base+'/pds-moses-center/cases').json()['items'] if r.get('channel')=='Phone')
         assert api.post(base+'/pds-moses-center/cases/'+phone['id'],data={**phone,'action':'Save review','assign_to_me':True}).ok
         p.locator('#navMyAssignments').click()

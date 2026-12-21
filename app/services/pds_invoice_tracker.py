@@ -392,15 +392,25 @@ def status(request,record):
           for n,actions in issued.items() if n.upper() not in retired]
     from app.services.pds_open_work_value import native_total
     from app.services.invoice_terms import due_date
+    from app.services import pds_moses_batch as board
+    uploads = board.read_packet(board.upload_log(request)) if local else {}
     for row in rows:
         doc=local.get(row["number"])
         if doc:
             row["local_receivable"]=True
             row.setdefault("document_total",native_total(doc))
+            # Previewing an email reserves a PDF number. Keep it discoverable
+            # without counting it as issued or starting the collection clock.
+            if not (row["sent"] or row["qb_number"] or row["closed"]):
+                events = uploads.get("invoice/"+row["number"], [])
+                if not (events and events[-1].get("uploaded") and events[-1].get("version")==board.signature(doc)):
+                    row.update(awaiting_issue=True, status="Not sent", next_date="", days_left=None)
             if not row["due"]:
                 row["due"]=str(due_date(doc.get("terms"),doc.get("date")) or "")
                 if row["due"]:
                     row["due_in"]=(date.fromisoformat(row["due"])-now.astimezone(PACIFIC).date()).days
+            if row.get("awaiting_issue"):
+                row["due_in"] = None
     if rows:
         calendar = getattr(request.app.state, 'calendar_store', None)
         link_estimates(rows, request.app.state.documents_store.list_indexed_documents(), calendar.list_jobs() if calendar else [])

@@ -29,19 +29,28 @@
   window.PDSEmailPaste={contents,messageFile};
   const intakeTarget=event=>event.target.closest?.('.pds-office-intake');
   document.addEventListener('dragover',event=>{
-    if(intakeTarget(event) && Array.from(event.dataTransfer?.types||[]).includes('Files')){
+    if(intakeTarget(event) && !event.target.closest('#nj_files') &&
+       Array.from(event.dataTransfer?.types||[]).some(t=>t==='Files'||t==='text/plain'||t==='text/html')){
       event.preventDefault();event.dataTransfer.dropEffect='copy';
     }
   });
   document.addEventListener('drop',event=>{
     const card=intakeTarget(event),files=event.dataTransfer?.files;
-    if(!card || !files?.length)return;
+    if(!card || !event.dataTransfer || event.target.closest('#nj_files'))return;
     const file=card.querySelector('#nj_ai_file'),status=card.querySelector('#nj_ai_status');
     if(!file || !status)return;
     event.preventDefault();
     const disclosure=file.closest('details');if(disclosure)disclosure.open=true;
-    if(files.length!==1){status.textContent='Drop one work order or email at a time.';return;}
     if(card.querySelector('#nj_ai_read')?.disabled){status.textContent='A document is being read. Drop the next document when it finishes.';return;}
+    if(!files?.length){
+      const clip=contents(event.dataTransfer);
+      if(!clip.body.trim()||clip.referenceOnly){status.textContent='Drop the email file or copy its message text.';return;}
+      const notes=card.querySelector('#nj_ai_email');
+      if(notes.value.trim()){status.textContent='Clear or finish your current notes before dropping another message.';return;}
+      notes.dispatchEvent(new CustomEvent('moses:drop-text',{detail:clip.body,bubbles:true}));
+      return;
+    }
+    if(files.length!==1){status.textContent='Drop one work order or email at a time.';return;}
     file.files=files;file.dispatchEvent(new Event('change',{bubbles:true}));
   });
 })();

@@ -74,16 +74,22 @@ def mail_inbox(request: Request):
 @router.get('/inbox/{ident}')
 def mail_ticket(request: Request, ident: str):
     sdc_spending.guard(request)
+    from app.services import sdc_purchase_mail, sdc_order_mail
     with inbox.database(request) as db:
         inbox.sdc_paid_receipts.refresh_pending(request,db)
+        index=sdc_purchase_mail.refresh(request,db)
         row=inbox.ticket(db,ident)
-    if row['kind']=='Inquiry' and row['fields'].get('purchase_link') and row['inbox_folder']!='Trash':
-        from app.services import sdc_purchase_mail
-        link=sdc_purchase_mail.current(request,row['fields'])
+    customer_order=sdc_order_mail.linked_order(request,row)
+    if customer_order:
+        row['customer_order']=customer_order
+    if row['fields'].get('purchase_link') and row['inbox_folder']!='Trash':
+        link=index.match(row['fields'])
         if link==row['fields']['purchase_link']:
             row['purchase_order']=link
+            if row['fields'].get('purchase_notice') and row['state']=='Review':
+                row['state']='Linked PO'
         else:
-            row['fields']['auto_reason']='The matching purchase order has changed. Check the reference.'
+            row['fields']['auto_reason']='The linked PO changed. Check the order.'
     if row['kind']=='Expense receipt' and row['state']=='Review':
         entries=sdc_spending.overview(request,period='all')['items']
         row['expense_matches']=inbox.sdc_paid_receipts.matches(request,row['fields'],entries)
@@ -93,6 +99,36 @@ def mail_ticket(request: Request, ident: str):
             if len(prior)==1 and 'Uncategorized' not in prior:
                 row['fields']['category']=prior.pop()
     return row
+
+
+class PurchaseSelection(BaseModel):
+    version: int = Field(ge=1)
+    order_id: str = Field(min_length=1,max_length=200)
+    stamp: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+@router.get('/inbox/{ident}/purchases')
+def purchase_options(request: Request, ident: str, q: str=''):
+    from app.services import sdc_purchase_mail
+    sdc_spending.guard(request)
+    with inbox.database(request) as db:
+        row=inbox.ticket(db,ident)
+    if row['inbox_folder']=='Trash' or row['kind']!='Inquiry' or not row['fields'].get('purchase_notice'):
+        raise HTTPException(409,'Open the current PO notice.')
+    return sdc_purchase_mail.candidates(request,row['fields'],q[:200])
+
+
+@router.post('/inbox/{ident}/purchases')
+def purchase_link(request: Request, ident: str, payload: PurchaseSelection):
+    from app.services import sdc_purchase_mail
+    from app.routers import workspaces
+    sdc_spending.guard(request)
+    with inbox.database(request) as db:
+        db.execute('BEGIN IMMEDIATE')
+        row=inbox.ticket(db,ident)
+        with workspaces._lock:
+            sdc_purchase_mail.choose(request,db,row,payload)
+    return mail_ticket(request,ident)
 
 
 class MailFolder(BaseModel):

@@ -20,7 +20,7 @@
 <nav class="steps" aria-label="Checkout steps"><span id="step1" aria-current="step">1. Cart</span><span id="step2">2. Details</span><span id="step3">3. Review</span></nav>
 <section id="flowCart"><h3>Your cart</h3><div id="flowCartItems"></div><div class="summary-row total-line"><span>Subtotal</span><strong id="flowCartSubtotal">$0.00</strong></div></section>
 <section id="flowContact" hidden><h3>Contact information</h3>
-<form id="buyerForm" class="formgrid" onsubmit="return false">
+<form id="buyerForm" class="formgrid">
 <label>Full name *<input id="buyerName" name="name" required maxlength="120" autocomplete="name"></label>
 <label>Email *<input id="buyerEmail" type="email" name="email" required maxlength="254" autocomplete="email"></label>
 <label>Phone<input type="tel" name="phone" maxlength="40" autocomplete="tel"></label>
@@ -41,13 +41,15 @@
 <p id="flowError" class="feedback" role="alert"></p>
 <div class="flow-actions"><button id="flowBack" type="button" class="ghost" hidden>Back</button><button id="flowNext" type="button" class="solid">Continue</button><button id="flowSubmit" type="button" class="solid" hidden>Submit order request</button></div>
 </div>
-<div class="modal-inner" id="flowDone" hidden><div class="confirmed"><strong>Order request received</strong><p>Reference <span id="completeRef"></span></p><p id="doneMessage"></p><button type="button" class="outline" onclick="document.getElementById('checkoutDialog').close()">Close</button></div></div>
+<div class="modal-inner" id="flowDone" hidden><div class="confirmed"><strong>Order request received</strong><p>Reference <span id="completeRef"></span></p><p id="doneMessage"></p><button type="button" class="outline" id="flowDismiss">Close</button></div></div>
 </dialog>
 <dialog class="modal" id="inquiryModal" aria-label="Part inquiry"><div class="modal-header"><h2>Ask about this part</h2><button type="button" id="closeInquiry" class="ghost">Close</button></div><div class="modal-inner"><div id="inquiryPart" class="detail-title"></div><p id="inquiryCoreNote" class="inquiry-note"></p><form id="inquiryForm" class="inquiry-form"><label>Quantity<input id="inquiryQty" type="number" min="1" max="20" value="1" required></label><label>Name<input id="inquiryName" maxlength="120" autocomplete="name" required></label><label>Email<input id="inquiryEmail" type="email" maxlength="254" autocomplete="email" required></label><label>Phone (optional)<input id="inquiryPhone" type="tel" maxlength="40" autocomplete="tel"></label><label>Notes (optional)<textarea id="inquiryNote" maxlength="800"></textarea></label><input type="text" id="inquiryWebsite" class="bot-field" tabindex="-1" autocomplete="off" aria-hidden="true"><div class="inquiry-actions"><button type="submit" id="sendInquiry" class="solid">Send inquiry</button><a id="emailInquiry" class="ghost" href="mailto:reception@prioritydoors.com">Email instead</a></div><p class="feedback" id="inquiryError" role="status"></p></form><div id="inquirySuccess" hidden><strong>Inquiry received.</strong><p id="inquiryReference" class="inquiry-note"></p></div></div></dialog>
 <footer>Priority Door Systems · <a href="mailto:reception@prioritydoors.com?subject=PDS%20Parts%20Inquiry">Contact parts</a></footer>
 <script>
 (()=>{'use strict';
 const $ = id => document.getElementById(id);
+$('buyerForm').addEventListener('submit', event=>event.preventDefault());
+$('flowDismiss').addEventListener('click', ()=>$('checkoutDialog').close());
 const cash = n => new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format((Number(n)||0)/100);
 const create=(tag,text,cls)=>{const el=document.createElement(tag);if(text!==undefined&&text!==null)el.textContent=String(text);if(cls)el.className=cls;return el;};
 const details=$('detailModal'), checkoutDialog=$('checkoutDialog'), inquiryDialog=$('inquiryModal');

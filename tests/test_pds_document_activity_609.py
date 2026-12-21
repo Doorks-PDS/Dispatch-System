@@ -87,7 +87,9 @@ def ctx(tmp_path, monkeypatch):
         return row
 
     save()
+    from report_pin_fixture import unlock_reports
     return SimpleNamespace(request=request, files=files, directory=tmp_path,
+                           unlock_reports=lambda:unlock_reports(request,monkeypatch),
                            folder=folder, docs=docs, jobs=jobs, sends=sends,
                            events=events, approvals=approvals, users=users,
                            save=save, add=add, sent=sent)

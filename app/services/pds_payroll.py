@@ -89,7 +89,10 @@ def change_setting(store, name, kind, on, value, expected, *, reason="", actor=N
                           "changed_at": datetime.now(timezone.utc).isoformat()})
             history = profile.setdefault("wage_history", [])
             legacy = profile.get("wage")
-            if not history and month < today[:7] and number(legacy) > 0:
+            # A future raise doesn't establish today's rate. Preserve the base
+            # when adding past wages, just as we do with an empty history.
+            if (month < today[:7] and number(legacy) > 0 and
+                    not any(r["effective_month"] <= today[:7] for r in history)):
                 history.append({"effective_month": today[:7], "wage": legacy})
             history[:] = [r for r in history if r["effective_month"] != month]
             history.append({"effective_month": month, "wage": float(value)})
@@ -301,6 +304,11 @@ def person_report(name, cards, leave, rolls, data, start, end, today, *, office=
     # An undated starting balance cannot establish which past credits or leave it already includes.
     excluded_usage = [e for e in events if e["kind"].startswith(("PTO", "Approved")) and e["date"] >= start and
                       (not baseline or e["date"] <= baseline["date"])]
+    # Credits between verified closings count as earnings in their period.
+    # The latest closing already includes them, so never post them to the bank again.
+    first_close = min((r["date"] for r in verified), default=asof)
+    prior_accrual = [e for e in events if e["kind"] == "Accrual" and e["date"] >= start
+                     and baseline and first_close < e["date"] <= baseline["date"]]
     events = [e for e in events if baseline and e["date"] > baseline["date"]]
     balance = opening
     for event in events:
@@ -309,7 +317,7 @@ def person_report(name, cards, leave, rolls, data, start, end, today, *, office=
         event["pto_shortfall"] = max(ZERO, -balance)
     period = [e for e in events if e["date"] >= start]
     summary = total(detail)
-    summary.update(accrued=sum((e["hours"] for e in period if e["kind"] == "Accrual"), ZERO),
+    summary.update(accrued=sum((e["hours"] for e in prior_accrual + period if e["kind"] == "Accrual"), ZERO),
                    used=period_usage,
                    balance=max(ZERO, balance), pto_shortfall=max(ZERO, -balance),
                    rollup=sum((r["hours"] for r in rolls), ZERO))
@@ -318,7 +326,8 @@ def person_report(name, cards, leave, rolls, data, start, end, today, *, office=
     summary["gross"] += summary["salary_pay"]
     return {"name": name, "pay_basis": "salary" if office else "hourly",
             "salary_periods": periods, "salary_rate": salary_rate(salaries, end) or ZERO, "days": detail, "totals": summary, "events": events, "rolls": rolls,
-            "prior_usage": excluded_usage, "opening": opening, "rate": hourly(profile, end), "profile": profile, "settings": settings,
+            "prior_usage": excluded_usage, "prior_accrual": prior_accrual,
+            "opening": opening, "rate": hourly(profile, end), "profile": profile, "settings": settings,
             "pto_bank_detail": {
                 "opening_recorded": bool(baseline) or legacy is not None,
                 "opening_date": baseline.get("date"),
@@ -446,6 +455,9 @@ def export(result, employee=None):
             for r in p["rolls"]:
                 write("Roll Up form", p["name"], {"rollup": r["hours"]}, r["date"],
                       source={"id": r["job_number"], "notes": r["customer"]})
+            for event in p.get("prior_accrual", []):
+                write("Accrual", p["name"], {}, event["date"],
+                      source={"notes": str(event["hours"])+" h included in closing balance"})
             for event in p["events"]:
                 if event["date"] >= result["start"]:
                     write(event["kind"], p["name"], {"balance": event["balance"], "pto_shortfall": event["pto_shortfall"]}, event["date"],

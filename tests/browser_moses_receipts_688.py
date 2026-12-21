@@ -79,9 +79,9 @@ def check(base,chrome,screenshots):
         q.get_by_label('Office PIN').fill('9660')
         q.get_by_role('button',name='Unlock',exact=True).click()
         q.get_by_role('button',name='Overview & Tax',exact=False).last.click()
-        group=q.locator('.pds-report-tile').filter(has_text='Tools & Equipment').first
+        group=q.locator('.pds-expense-section .pds-report-tile').filter(has_text='Tools & Equipment').first
         expect(group).to_contain_text('$10.00')
-        expect(q.locator('.pds-report-tile').filter(has_text='Parts & Materials').first).to_contain_text('$40.00')
+        expect(q.locator('.pds-expense-section .pds-report-tile').filter(has_text='Parts & Materials').first).to_contain_text('$40.00')
         group.click()
         drawer=q.locator('.drawer').last
         expect(drawer).to_contain_text('Mixed Supply')

@@ -19,7 +19,10 @@ class LinkRequest(BaseModel):
 
 @router.get("/{order_id}")
 def ticket(order_id: str, request: Request):
-    return service.ticket_context(request, order_id)
+    from app.services import sdc_order_mail
+    context=service.ticket_context(request, order_id)
+    context['atlas_messages']=sdc_order_mail.related(request,order_id)
+    return context
 
 
 @router.get("/{order_id}/brief")
