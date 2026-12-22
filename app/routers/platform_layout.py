@@ -2,7 +2,7 @@
 from typing import Literal
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field, ConfigDict
-from app.services import workspace_revisions as revisions
+from app.services import workspace_revisions as revisions, workspace_tabs as tabs
 from app.services.pds_roles import ACCOUNT_ROLES
 
 router=APIRouter(prefix="/platform-layout",tags=["Platform Editor"])
@@ -30,6 +30,10 @@ PAGES["sdc"].update({
     "Job Flow":["Dashboard","Orders & Production","Products"],
     "Office Flow":["Atlas Center","Business Hub","Accounting Hub","Data Import"],
     "Business Development":["Sales & Inquiry Report","Atlas Storefront","SDC Storefront","PDS Parts Storefront"]})
+
+
+for platform, tools in tabs.MODULES.items():
+    PAGES[platform][tabs.GROUP] = tools
 
 
 class Card(BaseModel):
@@ -75,7 +79,11 @@ def get_layout(platform:str,request:Request,response:Response):
     guard(request,platform)
     response.headers['Cache-Control']='private, no-store'
     version,layout=revisions.current(request,"hub-layout",{})
-    return dict(revision=version,layout=layout,pages=PAGES[platform] if request.state.auth_role=='office_admin' else {})
+    admin=request.state.auth_role=='office_admin'
+    if not admin:
+        layout={k:v for k,v in layout.items() if k!=tabs.GROUP}
+    return dict(revision=version,layout=layout,pages=PAGES[platform] if admin else {},
+                tab_templates=tabs.PRESETS[platform] if admin else {})
 
 
 @router.put('/{platform}')

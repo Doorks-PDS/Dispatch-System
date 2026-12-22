@@ -8,8 +8,15 @@ from app.routers import documents, pds_purchase_orders, receipts
 LOOKUP = re.compile(r"^(?:(?:hey )?moses[, ]+|please |can you |could you )*(?:open|show(?: me)?|pull up|look up|find) (?:my |the |this |that |an? )?(purchase order|po|estimate|invoice|receipt)(?:\s+(?:for |from |number |#)?(.+?))?[?.!]*$", re.I)
 
 
+PO_DOCUMENT = re.compile(
+    r"(?:(?:hey )?moses[, ]+|please |can you |could you )*(?:open|show(?: me)?|pull up|look up|find) "
+    r"(?:my |the |this |that |an? )?(purchase order|po)(?:\s+(?:(?:number|no\.?)\s*)?|(?=[#-]))"
+    r"[#-]?\s*((?:po[-# ]*)?(?=[a-z0-9/-]*\d)[a-z0-9]+(?:[-/][a-z0-9]+)*)(?: pdf)?[?.!]*",re.I)
+
+
 def lookup(request, text, job_id):
-    match = LOOKUP.fullmatch(text.strip())
+    exact_po = PO_DOCUMENT.fullmatch(" ".join(text.split()))
+    match = exact_po or LOOKUP.fullmatch(text.strip())
     if not match:
         return None
     kind = match[1].lower().replace("purchase order","po")
@@ -42,7 +49,11 @@ def lookup(request, text, job_id):
         aliases = [number, reference, str(row.get("quickbooks_number") or "")]
         if kind == "po":
             aliases.append(re.sub(r"^po[- #]*", "", number, flags=re.I))
-        if term:
+        if exact_po:
+            from app.services.office_purchase_chat import key
+            if key(term) not in {key(ref) for ref in (number,row.get("quickbooks_number")) if ref}:
+                continue
+        elif term:
             if term not in (x.casefold() for x in aliases) and term not in party.casefold():
                 continue
         elif row.get("job_id") != job_id and not (ticket_number and reference == ticket_number):

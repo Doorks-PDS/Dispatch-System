@@ -1,0 +1,117 @@
+diff --git a/static/app.js b/static/app.js
+index 809..810
+--- a/static/app.js
++++ b/static/app.js
+@@ -4641,0 +4642,31 @@
++    const admin=()=>activePlatform===platform && currentUser?.role==='office_admin';
++    const tools=platform==='sdc'?{
++      'Atlas Center':()=>window.atlasInbox.open(), 'Products':()=>renderBusinessCollection('sdc','products'),
++      'Orders & Production':()=>renderBusinessCollection('sdc','orders'),
++      'Customers':()=>renderWorkspaceDirectory('sdc','customers'), 'Suppliers':()=>renderWorkspaceDirectory('sdc','vendors'),
++      'Estimates':()=>renderWorkspaceEstimateInvoice('sdc',false,()=>renderBusinessHub('sdc'),'Estimate'),
++      'Invoices':()=>renderWorkspaceEstimateInvoice('sdc',false,()=>renderBusinessHub('sdc'),'Invoice'),
++      'Purchase Orders':()=>renderBusinessCollection('sdc','purchase_orders',false,()=>renderBusinessHub('sdc')),
++      'Document Library':()=>renderDocumentVault('sdc','',()=>renderBusinessHub('sdc'),'business'),
++      'Accounting Hub':()=>renderSdcAccounting(), 'Sales & Inquiry Report':()=>openSdcSalesReport(),
++      'Software inquiries':()=>renderAtlasSales('inquiries'),
++      'Atlas Storefront':()=>window.open('/software','_blank','noopener'),
++      'SDC Storefront':()=>window.open('/saddleback/doors','_blank','noopener'),
++      'Atlas Learning':()=>window.open('/software/learning','_blank','noopener'),
++      'Learning settings':()=>window.atlasInbox.learningSettings(),
++      'Business Settings':()=>renderDoorksBusinessSettings('sdc'),
++      'Reply preferences':()=>window.PDSOperations.preferences('sdc')
++    }:{
++      'Moses Center':()=>renderPdsReceptionist(), 'All Jobs':()=>renderAllJobsView(),
++      'Customers':()=>renderCustomersView(), 'Suppliers':()=>renderPdsVendorHub(), 'Parts List':()=>renderPartsListView(),
++      'Estimates':()=>renderEstimatePage('estimates'), 'Invoices':()=>renderEstimatePage('invoices'),
++      'Purchase Orders':()=>renderEstimatePage('purchase_orders'),
++      'Draft Board':()=>openPdsJobFlowWorkQueue({drafts:true}),
++      'Email batch':()=>openPdsJobFlowWorkQueue({drafts:true,kind:'mail'}),
++      'Inventory & Receiving':()=>renderAccountingView('stock'), 'Accounts Payable':()=>renderAccountingView('payables'),
++      'Accounts Receivable':()=>renderAccountingView('receivables'),'Receipts & Statements':()=>renderAccountingView('receipts'),
++      'Business Settings':()=>renderPdsBusinessSettingsHub(), 'Scheduling rules':()=>window.PDSOperations.rules('scheduling'),
++      'Reply preferences':()=>window.PDSOperations.preferences('pds')
++    };
++    window.PDSOperations.tabs(side,platform,tools,admin);
++
+@@ -9463 +9494 @@
+-      const {plan,notifyToggle,dateInput,timeInput,note}=window.PdsDispatchVisits.editor(job,ctx?.visitId,fetchJSON,async(saved,visitId)=>{
++      const {plan,notifyToggle,dateInput,timeInput,note,notificationVisit}=window.PdsDispatchVisits.editor(job,ctx?.visitId,fetchJSON,async(saved,visitId)=>{
+@@ -9571,0 +9603,8 @@
++        const visit=kind.value==='custom'?null:notificationVisit();
++        if(kind.value!=='custom'&&!visit){
++          notifyStatus.textContent='Save the visit date and time before preparing a customer notification.';
++          return;
++        }
++        const draft=()=>JSON.stringify([method.value,kind.value,recipientEmail.value,recipientPhone.value,
++          subject.value,message.value,kind.value==='custom'?null:notificationVisit()]);
++        const reviewed=draft();
+@@ -9578 +9617,2 @@
+-              {job_id:String(job.id),recipient:recipientEmail.value.trim(),category:kind.value,subject:subject.value.trim(),message:message.value.trim()};
++              {job_id:String(job.id),recipient:recipientEmail.value.trim(),category:kind.value,subject:subject.value.trim(),message:message.value.trim(),visit};
++            if(draft()!==reviewed)throw Error('Review the changed details first.');
+@@ -9583 +9623,4 @@
+-            const title=document.createElement('strong');title.textContent=(mode==='email'?'Email':'Text')+' to '+(mode==='email'?recipientEmail.value:recipientPhone.value);
++            const title=document.createElement('strong');title.textContent=(mode==='email'?'Email':'Text')+' to '+(mode==='email'?payload.recipient:payload.phone);
++            const preview=document.createElement('div');
++            preview.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px';
++            preview.textContent=[payload.subject,payload.message].filter(Boolean).join('\n');
+@@ -9588,0 +9632,5 @@
++              if(allowed&&draft()!==reviewed){
++                detail.textContent='Nothing sent. The visit or message changed. Select Review & Prepare again.';
++                approve.disabled=true;
++                return;
++              }
+@@ -9600 +9648 @@
+-            actions.append(approve,reject);panel.append(title,detail,actions);approvalList.append(panel);
++            actions.append(approve,reject);panel.append(title,preview,detail,actions);approvalList.append(panel);
+@@ -10155 +10203 @@
+-            <div><div class="label">Time Required</div><input class="input" id="cf_lead_time" placeholder="e.g., 2 hours, 1 trip, etc." /></div>
++            <div><div class="label">Time Required</div><input class="input" id="cf_lead_time" placeholder="1.5 hours · two techs" /></div>
+@@ -10426 +10474,3 @@
+-      speechHint.textContent="Say when you arrived and left, what you found, and any parts used. For example, “8:15 AM to 10:30 AM.” Review before saving.";speechPanel.appendChild(speechHint);
++      speechHint.textContent=isSalesLead
++        ? "Say your visit times, what you found and what to quote. Include the return crew and time, like “Allow two techs for an hour and a half.”"
++        : "Say when you arrived and left, what you found, and any parts used. For example, “8:15 AM to 10:30 AM.” Review before saving.";speechPanel.appendChild(speechHint);
+@@ -10438,0 +10489,8 @@
++      // Re-reading a corrected transcript may update automatic times, never a manual choice.
++      let automaticVisit=false;
++      for(const event of ["input","click"])timeClockRow.addEventListener(event,e=>{
++        if(e.type==="input" || e.target.closest("button"))automaticVisit=false;
++      });
++      const manuallyEdited=new Set();
++      card.addEventListener("input",e=>{if(e.isTrusted)manuallyEdited.add(e.target);});
++      const untouched=el=>el && !el.value.trim() && !manuallyEdited.has(el);
+@@ -10446 +10504 @@
+-        if (range) {inClock.set(range[0]);outClock.set(range[1]);timeHint.textContent="Times filled from your notes. Check before saving.";}
++        if (range) {automaticVisit=false;inClock.set(range[0]);outClock.set(range[1]);timeHint.textContent="Times filled from your notes. Check before saving.";}
+@@ -10457 +10515,2 @@
+-        if (range && !inClock.entry.value && !outClock.entry.value) {
++        if (range && (automaticVisit || (untouched(inClock.entry) && untouched(outClock.entry)))) {
++          automaticVisit=true;
+@@ -10459,0 +10519,2 @@
++        } else if (!range && automaticVisit) {
++          timeHint.textContent="I kept the previous visit times. Check them against the corrected notes.";
+@@ -10469,5 +10530,8 @@
+-          const mapping=isSalesLead?[["parts_required","#cf_lead_parts"],["time_required","#cf_lead_time"]]:[["parts_used","#cf_parts"],["recommendations","#cf_add_recs"]];
+-          for(const [key,selector] of mapping){const el=card.querySelector(selector);if(el&&!el.value.trim()&&fields[key]){el.value=String(fields[key]);el.dispatchEvent(new Event("input",{bubbles:true}));}}
+-          if(fields.door_location){const locationInput=card.querySelector("#cf_door_loc");if(locationInput&&!locationInput.value.trim()){locationInput.value=String(fields.door_location);locationInput.dispatchEvent(new Event("input",{bubbles:true}));}}
+-          if(!doorSel.value && fields.door_type && DOOR_TYPES.includes(fields.door_type)){doorSel.value=fields.door_type;doorSel.dispatchEvent(new Event("change",{bubbles:true}));}
+-          speechHint.textContent="Moses filled in the form. Review the details before saving.";
++          if(isSalesLead)syncTime.suggest(fields.time_required);
++          const mapping=isSalesLead?[["parts_required","#cf_lead_parts"]]:[["parts_used","#cf_parts"],["recommendations","#cf_add_recs"]];
++          for(const [key,selector] of mapping){const el=card.querySelector(selector);if(untouched(el)&&fields[key]){el.value=String(fields[key]);el.dispatchEvent(new Event("input",{bubbles:true}));}}
++          if(fields.door_location){const locationInput=card.querySelector("#cf_door_loc");if(untouched(locationInput)){locationInput.value=String(fields.door_location);locationInput.dispatchEvent(new Event("input",{bubbles:true}));}}
++          if(untouched(doorSel) && fields.door_type && DOOR_TYPES.includes(fields.door_type)){doorSel.value=fields.door_type;doorSel.dispatchEvent(new Event("change",{bubbles:true}));}
++          speechHint.textContent=isSalesLead && !card.querySelector("#cf_lead_time").value.trim()
++            ? "Check the return labor. Enter the crew and time in Time Required if known."
++            : "Moses filled in the form. Review the details before saving.";
+@@ -21777 +21841 @@
+-  function renderEstimatePage() {
++  function renderEstimatePage(startSection) {
+@@ -21977,0 +22042,5 @@
++    if(activePlatform==='pds' && currentUser?.role==='office_admin'){
++      if(startSection==='estimates')return btnEst.click();
++      if(startSection==='invoices')return btnInv.click();
++      if(startSection==='purchase_orders' && canManagePurchases('pds'))return btnPO.click();
++    }

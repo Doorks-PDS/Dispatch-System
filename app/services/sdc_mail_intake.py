@@ -426,10 +426,12 @@ def chat(req, payload):
     memory = dict(getattr(req.state,'atlas_mail_context',{}) or {})
     options = memory.get('options',getattr(req.state,'atlas_mail_links',[]))
     from app.services import office_purchase_chat as purchasing
-    if options and purchasing.CANCEL.fullmatch(text):
+    if (options or memory.get("purchase_search")) and purchasing.CANCEL.fullmatch(text):
         return dict(workspace='sdc',read_only=True,matches=[],navigation=[],atlas_mail_context={'cancelled':True},
                     answer='Cleared the inbox selection. No messages changed.')
     order_query=purchasing.query(text, 'sdc')
+    another=purchasing.ANOTHER.fullmatch(text)
+    order_query=purchasing.continuation(memory,another,purchasing.narrow(text)) or order_query
     order_followup=purchasing.FOLLOW.fullmatch(text)
     if order_query:
         sdc_spending.guard(req)
@@ -437,7 +439,7 @@ def chat(req, payload):
         links=[dict(target='atlas_ticket',label=mail_label(r['subject']),case_id=r['id']) for r in items[:5]]
         details=[f"{n}. {purchasing.describe(row)} · {mail_label(row['subject'])}" for n,row in enumerate(items[:5],1)]
         return dict(workspace='sdc',read_only=True,matches=[],answer='\n'.join([title]+details),atlas_mail_links=links,
-                    atlas_mail_context=dict(options=links,selected=0 if len(links)==1 else None,versions={r['id']:r['version'] for r in items[:5]}),
+                    atlas_mail_context=dict(purchase_search=purchasing.remember(order_query),options=links,selected=0 if len(links)==1 else None,versions={r['id']:r['version'] for r in items[:5]}),
                     navigation=[*links,dict(target='atlas_inbox',label='Open Atlas Center',kind='')])
     index = memory.get('selected',0 if len(options)==1 else None)
     pick, draft_reply, source, tracking = (r.fullmatch(text) for r in (office_conversation.PICK,REPLY,SOURCE,TRACK))
@@ -472,7 +474,7 @@ def chat(req, payload):
             prefs[row['id']] = tracking[1] in ('leave out','omit','remove')
         versions=dict(memory.get('versions',{}))
         versions[row['id']]=row['version']
-        memory=dict(options=options,selected=index,omit_tracking=prefs,versions=versions)
+        memory=dict(options=options,selected=index,omit_tracking=prefs,versions=versions,purchase_search=memory.get("purchase_search"))
         link=dict(selected)
         fields=row['fields']
         title = mail_label(row['subject'])

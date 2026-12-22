@@ -4,9 +4,9 @@ import re
 ORDINALS = ('first','second','third','fourth','fifth')
 PICK = re.compile(
     r"(?:(?:actually|wait|sorry|no)[, ]+)*(?:(?:please )?(?:open|review|read|show(?: me)?|check|"
-    r"go back to|switch to|go to|use|i (?:meant|mean)|make that) (?:the )?|the )"
+    r"go back to|switch to|go to|use|i (?:meant|mean)|make that|what about|how about|let[’']s see|can you show me) (?:the )?|the )"
     r"(first|second|third|fourth|fifth|[1-5]|next|previous|last|other)"
-    r"(?: (?:one|inquiry|message|ticket|email|bill|receipt))?(?: instead)?"
+    r"(?: (?:one|inquiry|message|ticket|email|bill|receipt|shipment|order|notice))?(?: instead)?"
     r"(?:[, ]+and (?:please )?(?:show|preview|draft|prepare) (?:me )?(?:a |the )?(?:quick )?(reply|response))?[.!?]*",re.I)
 
 

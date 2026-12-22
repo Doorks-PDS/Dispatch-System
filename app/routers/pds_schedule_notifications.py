@@ -11,6 +11,7 @@ class Proposal(BaseModel):
     category:str
     subject:str
     message:str
+    visit:dict[str,str] | None = None
 
 class Decision(BaseModel):
     approve:bool
@@ -21,7 +22,7 @@ def email_readiness(request:Request):
 
 @router.post('/email/proposals')
 def propose(payload:Proposal,request:Request):
-    return notifications.propose(request,payload.job_id,payload.recipient,payload.category,payload.subject,payload.message)
+    return notifications.propose(request,payload.job_id,payload.recipient,payload.category,payload.subject,payload.message,visit=payload.visit)
 
 @router.get('/jobs/{job_id}/email-history')
 def history(job_id:str,request:Request):

@@ -1,5 +1,6 @@
 """Read-only, PDS-only identification for new dispatch and sales lead documents."""
 from collections import defaultdict
+from fastapi import HTTPException
 from functools import lru_cache
 import json
 import re
@@ -248,7 +249,11 @@ LABELS={
     "site contact":"contact","contact":"contact","site phone":"phone","site cell":"cell_phone",
     "site email":"email","contact email":"email","caller":"caller_name","work requested":"job_notes",
     "scope of work":"job_notes","work description":"job_notes","site instructions":"office_notes",
-    "po number":"po_number","estimate number":"estimate_number"
+    "po number":"po_number","estimate number":"estimate_number","po":"po_number",
+    "site address":"address","job site address":"address","site contact name":"contact",
+    "contact name":"contact","contact phone":"phone","cell phone":"cell_phone",
+    "requested work":"job_notes","scope":"job_notes","request description":"job_notes",
+    "purchase order number":"po_number","purchase order":"po_number","job location":"address"
 }
 
 
@@ -260,7 +265,10 @@ def labeled_request(text):
         if re.match(r"^(?:>|on .+ wrote:|---+ ?original message|from:|--$)",line,re.I):
             break
         if not line.strip():continue
-        label,sep,value=line.partition(":")
+        if line.count("\t")==1 and key(line.split("\t",1)[0]) in LABELS:
+            label,sep,value=line.partition("\t")
+        else:
+            label,sep,value=line.partition(":")
         field=LABELS.get(key(label))
         if not sep or not field or field in fields or not value.strip() or len(value)>500:
             return
@@ -268,3 +276,44 @@ def labeled_request(text):
     if fields.get("customer") and fields.get("job_notes") and (fields.get("address") or fields.get("contact")):
         fields["job_notes"]=concise_scope(fields["job_notes"])
         return fields
+
+
+def tabular_request(text, suffix):
+    """Preserve non-request text and never feed separate jobs to a single-ticket parser."""
+    import csv
+    from io import StringIO
+    delimiter = "," if suffix == ".csv" else "\t"
+    if delimiter not in text:
+        return text
+    try:
+        rows = [[v.strip() for v in row] for row in csv.reader(StringIO(text), delimiter=delimiter)
+                if any(v.strip() for v in row)]
+    except csv.Error:
+        return text
+    # Office text extraction prefixes each spreadsheet with its worksheet name.
+    if suffix == ".xlsx" and rows and len(rows[0]) == 1:
+        rows.pop(0)
+    if not rows:
+        return text
+    def field(label):
+        return LABELS.get(key(label))
+    if all(len(row)==2 and field(row[0]) for row in rows):
+        pairs = rows
+    elif all(field(v) for v in rows[0]) and len(rows[0]) >= 2 and len(rows) > 1:
+        if len(rows) > 2:
+            raise HTTPException(422, "This sheet contains multiple rows. Select one request for this ticket.")
+        if len(rows[1]) != len(rows[0]):
+            return text
+        pairs = list(zip(*rows))
+    else:
+        return text
+    seen = set()
+    result = []
+    for label,value in pairs:
+        if not value:
+            continue
+        if field(label) in seen:
+            raise HTTPException(422, "Repeated request details. Select one request for this ticket.")
+        seen.add(field(label))
+        result.append(label.rstrip(":") + ": " + value)
+    return "\n".join(result)

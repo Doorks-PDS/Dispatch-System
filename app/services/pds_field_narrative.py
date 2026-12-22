@@ -8,7 +8,7 @@ MINUTES = r"(?:minutes?|mins?|m)"
 DURATION = (rf"(?:half an? hour|{COUNT}(?:\s*(?:to|[-–])\s*{COUNT})?\s*(?:and a half )?"
             rf"(?:{HOURS}(?: and a half|\s*(?:and )?\d{{1,2}}\s*{MINUTES})?|{MINUTES}))")
 STAFF = r"(?:(?:one|two|1|2|single)\s*[- ]?\s*(?:tech(?:nician)?s?|men|guys?)|crew|single)"
-FUTURE = r"(?:allow|allot|budget|quote|estimate|plan (?:on|for)|figure (?:on|about)|give (?:me|us)|set aside|(?:will|would|should) take|time (?:needed|required)|labor(?: time)?)"
+FUTURE = r"(?:allow|allot|budget|quote|estimate|need(?:s)?|plan (?:on|for)|figure (?:on|about)|give (?:me|us)|set aside|(?:will|would|should) take|time (?:needed|required)(?: is)?|labor(?: time)?)"
 VERB = re.compile(r"\b(?:got (?:on ?site|there)|swapped(?: out)?|tightened|lined up|binding|dragging|arrived on[- ]?site|inspected|checked|noticed|found|observed|tested|adjusted|replaced|installed|secured|repaired|recommended?|recommend|was (?:rubbing|obstructing)|(?:would|will|could) not (?:open|close|latch)|wouldn['’]t (?:open|close|latch))\b",re.I)
 
 
@@ -19,11 +19,14 @@ def _minutes(text):
 
 def return_labor(text):
     text = _minutes(text)
+    text = re.sub(r"\b(?:a )?quarter (?:of )?an hour\b", "15 minutes", text, flags=re.I)
+    text = re.sub(r"\b(?:a )?half[- ]hour\b", "30 minutes", text, flags=re.I)
     values = []
     numbers = dict(zip("one two three four five six seven eight nine ten eleven twelve".split(),range(1,13)))
     for match in re.finditer(rf"\b{DURATION}\b", text, re.I):
         before, after = text[:match.start()], text[match.end():]
-        if (re.search(rf"\b{FUTURE}\s*(?:[:=]\s*)?(?:(?:about|around|roughly|approximately)\s+)?(?:{STAFF}\s+for\s+)?$", before, re.I)
+        if (re.search(rf"\b{FUTURE}\s*(?:[:=]\s*)?(?:(?:about|around|roughly|approximately)\s+)?(?:(?:a )?{STAFF}\s+for\s+)?$", before, re.I)
+                or re.search(rf"(?:^|[.!?;\n])\s*{STAFF}\s+for\s+$",before,re.I)
                 or re.match(r"\s+(?:of (?:field |shop )?labor|for (?:the |a )?(?:return visit|return trip|return|follow[- ]?up|repair|installation))\b", after, re.I)):
             if re.search(r"\b(?:spent|worked|waited|took)\s*$", before,re.I):
                 continue
@@ -33,7 +36,9 @@ def return_labor(text):
             value=re.sub(r"^(?:an?|one)\s+(?=hour\b)", "1 ", match[0],flags=re.I)
             value=re.sub(r"\b(?:"+"|".join(numbers)+r")\b",lambda m:str(numbers[m[0].lower()]),value,flags=re.I)
             nearby=re.split(r"[!?;\n]|\.(?!\d)",before)[-1]+" "+re.split(r"[!?;\n]|\.(?!\d)",after)[0]
-            if re.search(rf"\b(?:{DURATION}|or|unless|if|helper|plus|extra|additional|each|per)\b|\+", nearby, re.I):
+            if (re.search(rf"\b(?:{DURATION}|or|unless|if|helper|plus|extra|additional|each|per|not|don['’]t|never|actually|instead|yesterday|spent|worked|took)\b|\+", nearby, re.I)
+                    or re.match(r"\s+and\s+(?:\d|\w+\s+(?:minutes?|hours?)\b)", after, re.I)
+                    or re.search(r"\bto\b|[-–]",value,re.I)):
                 continue
             # "Single exit" describes the opening, not the size of a crew.
             crews={m[0].lower() for m in re.finditer(r"\b"+STAFF+r"\b",nearby,re.I)
@@ -41,7 +46,9 @@ def return_labor(text):
             if len(crews)>1 or re.search(r"\b(?:[3-9]|\d{2,}|three|four|five|six)\s*[- ]?\s*(?:tech|men|guys|people)", nearby, re.I):
                 continue
             if len(crews)==1:
-                value+=" · "+crews.pop()
+                value+=" · "+next(iter(crews))
+            if not _stated_labor(value if crews else value+" single tech"):
+                continue
             if value not in values:
                 values.append(value)
     return values[0] if len(values)==1 else ""

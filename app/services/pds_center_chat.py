@@ -216,6 +216,8 @@ def handle(request,payload):
     filed=re.fullmatch(r"what (?:(?:was|got) (?:automatically filed|filed automatically)|did (?:you|moses) (?:automatically )?file)",question)
     from app.services import office_purchase_chat as purchasing
     order_query=purchasing.query(text, 'pds')
+    another=purchasing.ANOTHER.fullmatch(question)
+    focus=purchasing.narrow(question)
     order_followup=purchasing.FOLLOW.fullmatch(question)
     cancel_selection=purchasing.CANCEL.fullmatch(question)
     attention=re.fullmatch(r"what (?:still )?needs (?:my|our) attention(?: today| this morning)?",question)
@@ -251,7 +253,7 @@ def handle(request,payload):
     queue=QUEUE.fullmatch(text)
     if queue and (prior or CENTER.search(text) or queue[1].casefold() in {'forwarded receipts','receipts to review','bills to review','forwarded bills'}):
         explicit=True
-    if getattr(payload.task_context,"attachment_id",None) or getattr(payload.job_context,"job_id","") or not (explicit or follow and prior):
+    if getattr(payload.task_context,"attachment_id",None) or getattr(payload.job_context,"job_id","") or not (explicit or (follow or another or focus) and prior):
         if prior:
             pause_selection(request,payload)
         return None
@@ -259,6 +261,11 @@ def handle(request,payload):
     # Bare references are only meaningful within a real, account-scoped conversation.
     with file_transaction(path):
         state=json.loads(path.read_text()) if thread and path.is_file() else {}
+        if another or focus:
+            order_query=purchasing.continuation(state,another,focus)
+            if not order_query:
+                return None
+            follow=False
         receipts=state.get("mutation_receipts",[])
         replay=next((prior for prior in receipts if turn and prior["turn"]==turn),None)
         if replay:
@@ -276,9 +283,9 @@ def handle(request,payload):
             return state["response"]
         options=state.get("options",[])
         if cancel_selection:
-            if not options:
+            if not options and not state.get("purchase_search"):
                 return None
-            state.update(options=[],selected=None,paused=True)
+            state.update(options=[],selected=None,paused=True,purchase_search=None)
             state.pop('pending_job',None)
             atomic_write_text(path,json.dumps(state))
             return {"workspace":"pds","read_only":True,"answer":"Cleared the inbox selection. No messages changed."}
@@ -473,7 +480,7 @@ def handle(request,payload):
                 result['answer']='\n'.join([title]+[f"{i}. {description(r)} · {r['subject']}" for i,r in enumerate(page,1)])
             if spoken:
                 result["review_summary"] = spoken
-            state={"options":[{"id":r["id"],"version":r["version"]} for r in page],"selected":0 if len(page)==1 else None}
+            state={"purchase_search":purchasing.remember(order_query),"options":[{"id":r["id"],"version":r["version"]} for r in page],"selected":0 if len(page)==1 else None}
             if thread and page:
                 ordinals=("first","second","third","fourth","fifth")
                 result["task_choices"]=[{"label":"Review "+r["subject"],"text":f"Open the {ordinals[i]} inquiry"} for i,r in enumerate(page)]

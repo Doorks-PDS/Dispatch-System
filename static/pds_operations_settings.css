@@ -96,3 +96,12 @@
 .pds-recommendation-note summary {
   cursor:pointer;
 }
+.ops-workspace-tabs[hidden]{display:none!important}
+.ops-workspace-tabs .panel-bd{display:grid;gap:.45rem}
+.ops-workspace-tabs .panel-bd button,.ops-editor .ops-preview .btn{min-width:0;white-space:normal;overflow-wrap:anywhere;text-align:left}
+.ops-editor .ops-tab-intro{display:grid;gap:.55rem;padding:.9rem;background:var(--card-bg,#f2f7fb);border:1px solid #cad8e3;border-radius:12px;margin:.6rem 0 .8rem}
+.ops-tab-intro p{margin:0 0 .45rem;font-size:.9rem;line-height:1.45}
+.ops-editor .ops-tab-intro .btn,.ops-editor .ops-preview .btn{display:grid;gap:.15rem;justify-items:start;text-align:left;padding:.7rem .8rem;white-space:normal;overflow-wrap:anywhere;line-height:1.4}
+.ops-tab-intro .btn small,.ops-preview .btn small{font-weight:400;color:inherit;opacity:.85}
+.ops-editor .ops-toolbar .ops-tab-link{width:100%;border-style:dashed}
+.ops-editor .ops-toolbar input{box-sizing:border-box;max-width:100%}

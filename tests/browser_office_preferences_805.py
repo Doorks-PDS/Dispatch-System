@@ -60,7 +60,7 @@ def check(base,chrome,_):
             expect(dialog.get_by_role('status')).to_contain_text('Preferences saved')
             assert api.get(path).json()['values']['lead_days']==6
             dialog.get_by_role('button',name='Close').click()
-            ask('Open business settings','Open business settings')
+            ask('Open business settings','Business settings' if p=='sdc' else 'Open business settings')
             field=page.get_by_role('searchbox',name='Find a setting')
             field.fill('morning')
             field.press('Enter')

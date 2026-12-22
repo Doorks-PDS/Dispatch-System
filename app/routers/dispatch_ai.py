@@ -47,10 +47,13 @@ async def extract(request: Request, file: Optional[UploadFile] = File(default=No
         suffix = dispatch_files.file_kind(file.filename or "",file.content_type,raw)
         if suffix in {".eml",".msg"}:
             from app.services.outlook_intake import message_text
-            email_text = (email_text+"\n"+message_text(raw,suffix)).strip()
+            email_text = (email_text+"\n"+message_text(raw,suffix,structured=pds)).strip()
             file = None
         elif suffix in dispatch_files.TEXT | dispatch_files.OFFICE:
-            email_text = (email_text+"\n"+dispatch_files.office_text(raw,suffix)).strip()
+            document = dispatch_files.office_text(raw,suffix,structured=pds)
+            if pds and not thread_question and suffix in {".csv",".tsv",".xlsx",".ods",".docx"}:
+                document = pds_dispatch_directory.tabular_request(document,suffix)
+            email_text = (email_text+"\n"+document).strip()
             file = None
         elif suffix not in ALLOWED:
             raise HTTPException(415,"Choose a PDF, email, image, Office, OpenDocument, or text file.")

@@ -3,6 +3,8 @@
 No job update here: the Scheduler remains the single scheduling authority.
 """
 from __future__ import annotations
+import hashlib
+import json
 import os
 import re
 import sqlite3
@@ -44,6 +46,8 @@ def _db(request):
         db.execute('ALTER TABLE proposals ADD COLUMN sent_by TEXT')
     if 'cc' not in columns:
         db.execute("ALTER TABLE proposals ADD COLUMN cc TEXT NOT NULL DEFAULT ''")
+    if 'visit_key' not in columns:
+        db.execute("ALTER TABLE proposals ADD COLUMN visit_key TEXT")
     db.commit()
     try:
         with db:
@@ -100,7 +104,34 @@ def sender_email(request):
     return _email(linked[0].get('email')) if len(linked) == 1 else ''
 
 
-def propose(request,job_id,recipient,category,subject,message,cc=''):
+def _visit_key(job,category):
+    # Bind schedule-specific approvals to the customer and the visit details.
+    # A photo or a change to private crew notes should never invalidate an email.
+    fields = {k:job.get(k) for k in ('customer_id','customer','address','contact_id')}
+    if category!='custom':
+        for key in ('date','scheduled_date','scheduled_time','published_visit_time',
+                    'stop_order','published_stop_order','calendar_queue_reopened','assignment_tentative'):
+            fields[key]=job.get(key)
+        fields['visits']=[{k:v.get(k) for k in ('id','date','time','order')}
+                          for v in job.get('schedule_visits') or [] if isinstance(v,dict)]
+    return hashlib.sha256(json.dumps(fields,sort_keys=True).encode()).hexdigest()
+
+
+def _cancelled(job):
+    return str(job.get('status') or '').strip().lower() in ('cancelled','canceled')
+
+
+def _check_visit(job,visit):
+    from app.services.pds_visit_slot import primary_visit, primary_on_calendar
+    visits=[primary_visit(job)] if primary_on_calendar(job) else []
+    visits.extend(job.get('schedule_visits') or [])
+    matches=[row for row in visits if row.get('id')==visit.get('id')]
+    if (not visit.get('date') or len(matches)!=1 or
+            any((matches[0].get(key) or '')!=(visit.get(key) or '') for key in ('date','time'))):
+        raise HTTPException(409,'Save the visit date and time, then prepare the customer email again.')
+
+
+def propose(request,job_id,recipient,category,subject,message,cc='',*,visit=None):
     _guard(request)
     job=_job(request,job_id)
     recipient=_verified_email(job,recipient)
@@ -110,6 +141,12 @@ def propose(request,job_id,recipient,category,subject,message,cc=''):
     category=str(category or '').strip()
     if category not in CATEGORIES:
         raise HTTPException(422,'Unsupported notification category')
+    if category!='custom':
+        if _cancelled(job):
+            raise HTTPException(409,'This job is cancelled. Check the ticket before confirming a visit.')
+        if visit is not None:
+            _check_visit(job,visit)
+    visit_key=_visit_key(job,category)
     subject=str(subject or '').strip()
     message=str(message or '').strip()
     if not 1<=len(subject)<=140 or not 1<=len(message)<=1600 or any(ch in subject for ch in '\r\n\0') or '\0' in message:
@@ -125,16 +162,16 @@ def propose(request,job_id,recipient,category,subject,message,cc=''):
         db.execute('BEGIN IMMEDIATE')
         existing = db.execute(
             """SELECT id FROM proposals WHERE job_id=? AND recipient=? AND category=?
-               AND subject=? AND message=? AND cc=? AND status='pending'
+               AND subject=? AND message=? AND cc=? AND status='pending' AND visit_key=?
                ORDER BY created_at ASC LIMIT 1""",
-            (job_id, recipient, category, subject, message, cc),
+            (job_id, recipient, category, subject, message, cc, visit_key),
         ).fetchone()
         if existing:
             pid = existing['id']
             reused = True
         else:
-            db.execute('INSERT INTO proposals (id,job_id,recipient,category,subject,message,status,created_at,actor,cc) VALUES (?,?,?,?,?,?,?,?,?,?)',
-                       (pid,job_id,recipient,category,subject,message,'pending',_now(),actor,cc))
+            db.execute('INSERT INTO proposals (id,job_id,recipient,category,subject,message,status,created_at,actor,cc,visit_key) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+                       (pid,job_id,recipient,category,subject,message,'pending',_now(),actor,cc,visit_key))
             reused = False
         db.commit()
     return {'proposal':{'id':pid,'job_id':job_id,'recipient':recipient,'cc':cc,'status':'pending','subject':subject,'message':message},
@@ -164,6 +201,11 @@ def decide(request,pid,approve):
             raise HTTPException(503,'Schedule emails disabled')
         job=_job(request,row['job_id'])
         _verified_email(job,row['recipient'])
+        if ((row['category']!='custom' and (_cancelled(job) or not row['visit_key'])) or
+                (row['visit_key'] and row['visit_key']!=_visit_key(job,row['category']))):
+            db.execute("UPDATE proposals SET status='stale',decided_at=? WHERE id=?",(_now(),pid))
+            db.commit()
+            raise HTTPException(409,'Nothing sent. Reopen the ticket and review the current visit and customer.')
         sender=routing.MOSES
         ready(sender)
         db.execute("UPDATE proposals SET status='needs_review',decided_at=?,sent_by=? WHERE id=?",

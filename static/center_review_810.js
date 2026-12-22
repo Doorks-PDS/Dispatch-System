@@ -1,0 +1,62 @@
+/* Each inbox indexes only its own authorized listing. Never persist mail or filters. */
+window.CenterReview=(()=>{
+  const received=new Intl.DateTimeFormat('en-US',{timeZone:'America/Los_Angeles',month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit'});
+  function timestamp(container,value){
+    const when=value && new Date(value);
+    if(!when||!Number.isFinite(when.getTime()))return;
+    const node=document.createElement('time');
+    node.dateTime=when.toISOString();node.textContent=received.format(when);
+    node.title='Received · Pacific time';container.append(node);
+  }
+  const normalize=value=>String(value).toLowerCase().normalize('NFKD')
+    .replace(/\p{M}/gu,'').replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+  function search(input,fields,redraw){
+    const index=new WeakMap();
+    let across=false;
+    function reset(){across=false;}
+    function match(row,terms){
+      if(!terms.length)return true;
+      let text=index.get(row);
+      if(!text){
+        text=fields(row).filter(v=>v!=null && v!=='').map(normalize).filter(Boolean);
+        // Index joined references like "PO-00739" without joining unrelated fields.
+        index.set(row,text={plain:text.join(' '),compact:text.map(v=>v.replaceAll(' ','')).join(' ')});
+      }
+      return terms.every(word=>text.plain.includes(word)||text.compact.includes(word));
+    }
+    function filter(rows,candidates,trash,localOnly=false){
+      const terms=normalize(input.value).split(' ').filter(Boolean);
+      if(!terms.length || localOnly)reset();
+      const within=candidates.filter(row=>match(row,terms));
+      const all=terms.length&&!localOnly?rows.filter(row=>!trash(row)&&match(row,terms)):[];
+      return {rows:across?all:within,across,all:all.length,local:within.length};
+    }
+    function controls(results,heading,selected,clearExtra){
+      const region=document.createElement('div');region.className='center-result-tools';
+      function action(label,run){
+        const b=document.createElement('button');b.type='button';b.className='btn';b.textContent=label;
+        b.onclick=()=>{run();redraw();input.focus({preventScroll:true});};region.append(b);return b;
+      }
+      if(results.across || (input.value.trim() && selected!=='Trash' && results.all>results.local)){
+        const label=results.across?'Back to '+selected+' ('+results.local+')':'All except Trash ('+results.all+')';
+        action(label,()=>{across=!across;});
+      }
+      if(input.value || clearExtra)action('Clear filters',()=>{reset();input.value='';clearExtra?.();});
+      if(region.children.length)heading.append(region);
+    }
+    return {filter,controls,reset};
+  }
+  function retry(target,error,read,lead=''){
+    target.replaceChildren();
+    const note=document.createElement('span'),control=document.createElement('button');
+    note.textContent=[lead,error.message||'Could not load messages.'].filter(Boolean).join(' ');
+    control.type='button';control.className='btn';control.textContent='Retry loading';
+    control.onclick=async()=>{
+      control.disabled=true;
+      try{await read();}catch(e){if(target.isConnected)retry(target,e,read,lead);}
+      finally{control.disabled=false;}
+    };
+    target.append(note,' ',control);
+  }
+  return {timestamp,search,retry};
+})();

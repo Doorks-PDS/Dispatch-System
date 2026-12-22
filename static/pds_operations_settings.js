@@ -259,7 +259,60 @@ window.PDSOperations = (() => {
     try{await reload()}catch(error){info.textContent=error.message}
   }
 
+  const tabGroup='Workspace tabs';
+  function tabs(side,platform,tools,admin){
+    side.querySelector(':scope > .ops-workspace-tabs')?.remove();
+    if(!admin())return;
+    const host=el('section');host.hidden=true;
+    host.className='ops-workspace-tabs ops-layout-host panel';host.dataset.workspace=platform;side.append(host);
+    const active=()=>host.isConnected && scope()===platform && admin();
+    const update=async()=>{
+      const data=await load(platform);
+      if(!active())return;
+      const section=data.layout[tabGroup],boards=section?.boards||[];
+      host.replaceChildren();host.hidden=true;
+      if(!boards.length || !data.pages[tabGroup])return;
+      const title=el('div',tabGroup);title.className='panel-hd static';
+      const links=el('div');links.className='panel-bd';
+      for(const board of boards){
+        const allowed=board.cards.filter(c=>!c.hidden && Object.hasOwn(tools,c.key));
+        if(!allowed.length)continue;
+        const open=button(board.name,()=>{
+          if(!active())return;
+          const sheet=panel(board.name),grid=el('div');
+          grid.className='ops-preview'+(section.density==='compact'?' ops-compact':'');
+          for(const c of allowed){
+            const launch=button(c.label||c.key,()=>{
+              sheet.dlg.close();
+              if(active() && links.isConnected)tools[c.key]();
+            });
+            if(c.label && c.label!==c.key)launch.append(el('small',c.key));
+            grid.append(launch);
+          }
+          sheet.body.append(grid,button('Edit tab',()=>{
+            sheet.dlg.close();
+            if(active())editor(platform,{group:tabGroup,tabName:board.name});
+          }));
+        });
+        open.className=platform==='sdc'?'doorks-side-link':'navbtn';
+        open.dataset.workspaceTab=board.name;
+        open.setAttribute('aria-haspopup','dialog');links.append(open);
+      }
+      if(links.children.length){host.append(title,links);host.hidden=false;}
+    };
+    host._layoutUpdate=()=>update().catch(()=>{});host._layoutUpdate();
+  }
   async function editor(platform=scope(),instruction={}){
+    if(platform!==scope())return;
+    if(instruction.group===tabGroup && instruction.open_tab){
+      const host=[...document.querySelectorAll('.ops-workspace-tabs')].find(h=>h.dataset.workspace===platform);
+      if(host){
+        loads.delete(platform);await host._layoutUpdate();
+        if(!host.isConnected || platform!==scope())return;
+        const tab=[...host.querySelectorAll('button[data-workspace-tab]')].find(b=>b.dataset.workspaceTab===instruction.open_tab);
+        if(tab){tab.click();return;}
+      }
+    }
     const {body,info}=panel('Platform Editor'),base='/platform-layout/'+platform;
     let group=instruction.group||"Office Flow",phone=false,boardIndex=-1,draft,data;
     const clone=obj=>JSON.parse(JSON.stringify(obj));
@@ -322,22 +375,61 @@ window.PDSOperations = (() => {
       draft.boards.forEach((b,i)=>page.append(new Option(b.name,i)));page.value=boardIndex;page.onchange=()=>{boardIndex=Number(page.value);draw()};
       const sectionLabel=el('label','Workspace section '),pageLabel=el('label','Page ');
       sectionLabel.append(select);pageLabel.append(page);tools.append(sectionLabel,pageLabel);body.append(tools);
+      if(data.pages[tabGroup] && group!==tabGroup){
+        const quick=button('Workspace tabs',()=>openSection(tabGroup));
+        quick.classList.add('ops-tab-link');tools.append(quick);
+      }
+      const custom=group===tabGroup;
+      if(custom){
+        const box=el('section');box.className='ops-tab-intro';
+        box.append(el('strong','Office admin shortcuts'),
+          el('p','Combine tools from different hubs on one sidebar tab. The original tools and their access rules stay in place.'));
+        if(boardIndex<0){
+          box.append(el('strong','Start from a template'));
+          for(const [title,keys] of Object.entries(data.tab_templates||{})){
+            const item=button(title,()=>{
+              if(draft.boards.length>=12){info.textContent='Edit an existing tab. This workspace already has twelve.';return;}
+              let name=title,n=2;
+              while(draft.boards.some(b=>b.name.trim().toLowerCase()===name.toLowerCase()))name=title+' '+n++;
+              draft.boards.push({name,cards:keys.map(key=>({key,label:'',hidden:false}))});
+              boardIndex=draft.boards.length-1;draw();
+            });
+            item.append(el('small',keys.join(' · ')));box.append(item);
+          }
+          if(draft.boards.length)box.append(el('strong','Your sidebar tabs'));
+          draft.boards.forEach((b,i)=>{
+            const saved=button(b.name,()=>openSection(group,i));
+            saved.append(el('small',b.cards.filter(c=>!c.hidden).map(c=>c.label||c.key).join(' · ')));box.append(saved);
+          });
+        }
+        body.append(box);
+      }
       const bar=el('div');bar.className='ops-toolbar';
       const copy=button('Copy as new page',()=>{if(draft.boards.length>=12){info.textContent='Each section supports twelve custom pages.';return}
         const source=boardIndex>=0?draft.boards[boardIndex]:{name:group,cards:draft.cards};
         let name=source.name.slice(0,48)+' copy',idx=2;while(draft.boards.some(b=>b.name===name))name=source.name.slice(0,48)+' copy '+idx++;
         draft.boards.push({name,cards:clone(source.cards)});boardIndex=draft.boards.length-1;draw();});
-      bar.append(copy);
-      bar.append(button('New blank page',()=>{
+      if(!custom || boardIndex>=0)bar.append(copy);
+      bar.append(button(custom?'New blank tab':'New blank page',()=>{
         if(draft.boards.length>=12){info.textContent='Each section supports twelve custom pages.';return;}
-        let name='New page',number=2;
-        while(draft.boards.some(b=>b.name===name))name='New page '+number++;
+        const label=custom?'New tab':'New page';let name=label,number=2;
+        while(draft.boards.some(b=>b.name===name))name=label+' '+number++;
         draft.boards.push({name,cards:[]});boardIndex=draft.boards.length-1;draw();
       }));
       if(boardIndex>=0){
         const name=el('input');name.maxLength=60;name.setAttribute('aria-label','Custom page name');name.value=draft.boards[boardIndex].name;
         name.oninput=()=>{draft.boards[boardIndex].name=name.value;page.selectedOptions[0].textContent=name.value};
-        bar.append(name,button('Remove page from draft',()=>{draft.boards.splice(boardIndex,1);boardIndex=-1;draw()}));
+        if(custom && draft.boards.length>1){
+          for(const step of [-1,1]){
+            const move=button(step<0?'Move tab up':'Move tab down',()=>{
+              const next=boardIndex+step;
+              [draft.boards[boardIndex],draft.boards[next]]=[draft.boards[next],draft.boards[boardIndex]];
+              boardIndex=next;draw();
+            });
+            move.disabled=!draft.boards[boardIndex+step];bar.append(move);
+          }
+        }
+        bar.append(name,button(custom?'Remove tab from draft':'Remove page from draft',()=>{draft.boards.splice(boardIndex,1);boardIndex=-1;draw()}));
       }else{
         const density=el('select');density.setAttribute('aria-label','Card density');for(const d of ['Standard','Compact'])density.append(new Option(d,d.toLowerCase()));
         density.value=draft.density;density.onchange=()=>{draft.density=density.value;draw()};bar.append(density);
@@ -367,8 +459,18 @@ window.PDSOperations = (() => {
           edit.append(mod,button('Add module',()=>{selected.push({key:mod.value,label:'',hidden:false});draw()}));}
       }
       const header=el('div');header.className='ops-toolbar';header.append(el('h3','Preview'),button(phone?'Desktop view':'Phone view',()=>{phone=!phone;draw()}));
-      body.append(edit,header,preview);paint();
+      if(!custom || boardIndex>=0){
+        body.append(edit,header,preview);paint();
+        if(custom){
+          preview.before(el('small','Choose Publish layout to save this workspace’s tabs.'));
+          if(!selected.length)preview.append(el('small','Add your first tool above.'));
+        }
+      }
       const publish=button('Publish layout',async()=>{
+        if(scope()!==platform){info.textContent='Reopen the editor in the original workspace.';return;}
+        if(custom && boardIndex<0 && JSON.stringify(draft)===JSON.stringify(normal(data.layout[group]))){
+          info.textContent='Choose a template, add a tab or edit a saved tab.';return;
+        }
         const empty=draft.boards.findIndex(b=>!b.cards.some(c=>!c.hidden));
         if(empty>=0){boardIndex=empty;draw();info.textContent='Show at least one module on '+draft.boards[empty].name+' before publishing.';return;}
         publish.disabled=true;
@@ -396,6 +498,7 @@ window.PDSOperations = (() => {
       group=Object.hasOwn(data.pages,group)?group:Object.keys(data.pages)[0];if(!group)throw Error('Office Admin access required.');
       const current=instruction.revision===data.revision;
       draft=normal(current && instruction.proposal?instruction.proposal:data.layout[group]);boardIndex=current&&instruction.proposal&&draft.boards.length>(data.layout[group]?.boards||[]).length?draft.boards.length-1:-1;
+      if(group===tabGroup && instruction.tabName)boardIndex=draft.boards.findIndex(b=>b.name===instruction.tabName);
       if(current && instruction.proposal && instruction.board)boardIndex=draft.boards.findIndex(b=>b.name===instruction.board);
       if(instruction.revision!==undefined&&!current){info.textContent='The saved layout changed. Review the current version.';instruction={}}
       draw();
@@ -443,5 +546,5 @@ window.PDSOperations = (() => {
       }));
     });
   }
-  return {apply,navigation,sections,editor,rules,preferences,approvalOrders,revisions};
+  return {apply,navigation,sections,tabs,editor,rules,preferences,approvalOrders,revisions};
 })();

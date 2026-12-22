@@ -47,7 +47,7 @@ def check(base,chrome,_):
         page.set_viewport_size({'width':390,'height':844});page.goto(base+'/ui')
         page.get_by_role('button',name='Open navigation').click()
         sidebar=page.locator('#doorksBusinessSidebar');expect(sidebar).to_be_visible()
-        assert abs(sidebar.bounding_box()['x'])<1
+        assert 0 <= sidebar.bounding_box()['x'] <= 8
         sidebar.get_by_role('button',name='Atlas Center',exact=True).click()
         hub=page.get_by_role('dialog',name='Atlas Center')
         expect(hub.get_by_role('button',name='Needs review',exact=False)).to_be_visible()

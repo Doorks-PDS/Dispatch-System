@@ -29,20 +29,34 @@ def file_kind(filename, mime, raw):
     return Path(filename).suffix.lower() or MIME.get((mime or "").partition(";")[0].lower())
 
 
-def office_text(raw, suffix):
+def office_text(raw, suffix, *, structured=False):
     if suffix in TEXT:
         encoding = "utf-16" if raw.startswith((b"\xff\xfe",b"\xfe\xff")) else "utf-8-sig"
         try:
             text = raw.decode(encoding)
         except UnicodeDecodeError:
             text = raw.decode("cp1252",errors="replace")
-        return html_text(text) if suffix in {".html",".htm"} else text
+        return html_text(text,structured=structured) if suffix in {".html",".htm"} else text
     try:
         with ZipFile(BytesIO(raw)) as archive:
             if sum(entry.file_size for entry in archive.infolist()) > 24*1024*1024:
                 raise HTTPException(413,"This Office document is too large to read.")
             if suffix == ".docx":
                 root = ElementTree.fromstring(archive.read("word/document.xml"))
+                if structured:
+                    # Preserve Word table cells without turning unrelated paragraphs into columns.
+                    lines = []
+                    def read_blocks(block):
+                        for child in block:
+                            if child.tag.endswith("}tr"):
+                                lines.append("\t".join("".join(t.text or "" for t in cell.iterfind(".//{*}t"))
+                                                       for cell in child if cell.tag.endswith("}tc")))
+                            elif child.tag.endswith("}p"):
+                                lines.append("".join(t.text or "" for t in child.iterfind(".//{*}t")))
+                            else:
+                                read_blocks(child)
+                    read_blocks(root)
+                    return "\n".join(lines)
                 return "\n".join("".join(t.text or "" for t in p.iterfind(".//{*}t"))
                                  for p in root.iterfind(".//{*}p"))
             if suffix in {".odt", ".odp", ".ods"}:

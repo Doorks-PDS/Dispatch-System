@@ -9,7 +9,7 @@ _PO = re.compile(
     r"\b(?:p\.?o\.?|purchase order)\s*(?:(?:no\.?|number|num)\s*)?[:#-]?\s*(?:po-)?"
     r"((?=[a-z0-9/-]*\d)[a-z0-9]+(?:[-/][a-z0-9]+)*)(?![\w/-])", re.I)
 _CHECK = re.compile(r"\b(?:status|where|when|what|which|show|list|find|search|look up|has|did|was|is|are|any|"
-                    r"check|pull up|open|tell me|how many|give me|track|linked|tracking|eta|updates?|how about)\b")
+                    r"check|pull up|open|tell me|how many|give me|track|linked|tracking|eta|updates?|how about|what about)\b")
 _WRITE = re.compile(r"\b(?:delete|create|make|write|edit|add|cancel|change|approve|send|email to|reply|draft|"
                     r"order more|record|pay|submit|mark|post|switch|move|update the|attach|unlink|don't|do not)\b")
 _SHIPPING = re.compile(r"\b(?:shipments?|shipping|tracking (?:updates?|emails?|messages?)|order confirmations?|"
@@ -17,7 +17,20 @@ _SHIPPING = re.compile(r"\b(?:shipments?|shipping|tracking (?:updates?|emails?|m
 _DELAY = re.compile(r"\b(?:delays?|delayed|late|back[ -]?order(?:ed)?)\b")
 _HOLD = re.compile(r"\b(?:missing|unmatched|unlinked|without|couldn.t (?:find|link|match)|"
                    r"needs? (?:my |our )?(?:help|review|attention|input)|waiting (?:for|on) (?:me|us))\b")
+# A bare number only switches orders inside a live purchasing conversation.
+ANOTHER = re.compile(
+    r"(?:(?:actually|no|sorry|ok(?:ay)?)[, ]+)?(?:and |but )?"
+    r"(?:what about|how about|check|look up|pull up|i meant|i mean|same (?:thing )?for) "
+    r"#?(\d{1,24})(?: instead)?[.!?]*",re.I)
 FOLLOW = re.compile(
+    r"(?:can you |could you |please )?(?:give me |show me |check |pull up )?(?:the |its )?"
+    r"(?:tracking(?: number| info)?|eta|expected delivery|delivery date|order status)"
+    r" (?:on|for|of) (?:it|that|this)(?: one| order| shipment)?|"
+    r"(?:is|was) (?:it|that|this)(?: one| order| email)? (?:tied|matched|linked|connected)"
+    r" to (?:anything|a po|an order|a purchase order)(?: yet)?|"
+    r"(?:did (?:we|you) (?:link|match) (?:it|that|this)(?: one)?(?: yet)?|"
+    r"when(?:'s| is) (?:it|that|this)(?: one| shipment)? (?:coming|due|getting here|supposed to arrive)|"
+    r"(?:what(?:'s| is) |any )?(?:the )?(?:status|tracking|eta|updates?) (?:on|for) (?:it|this|that)(?: one| order)?)|"
     r"(?:(?:what|which)(?: (?:po|purchase order|order))? (?:did|does|was|is) (?:it|this|that)(?: one| message| email| shipment| notice| order)?"
     r" (?:link(?:ed)? to|match(?:ed)?(?: to)?|tied to|linked with)|"
     r"(?:was|is|did) (?:it|that|this)(?: one| message| shipment)? (?:get )?link(?:ed)?(?: to (?:an? |the )?(?:po|purchase order))?|"
@@ -36,6 +49,63 @@ class Query:
     ref: str = ""
     mode: str = ""
     specific: str = ""
+    focus: str = ""
+
+
+FOCUS = {
+    "late": "Delay notices", "needs": "Needs review", "unlinked": "Without a PO link",
+    "linked": "Linked to a PO", "all": "",
+}
+
+
+def narrow(text):
+    """A short follow-up can filter the original results, never open new records."""
+    text = text.casefold().strip(" .!?")
+    if re.fullmatch(r"(?:show|list)(?: me)? (?:everything|all(?: of)? them|the full list) again",text):
+        return "all"
+    if re.fullmatch(r"(?:which|what) (?:of (?:those|these)|ones) (?:still )?need(?:s)? (?:my |our )?(?:help|review|attention)",text):
+        return "needs"
+    match=re.fullmatch(r"(?:(?:can you |please )?show(?: me)? )?(?:just|only) (?:the )?"
+                       r"(?:ones (?:that are |with |that |still )?)?"
+                       r"(late|delayed|backordered|on hold|flagged|pending|waiting for review|need review|"
+                       r"linked|matched|unmatched|unlinked|without (?:a )?(?:po|po link|match))"
+                       r"(?: ones| messages| shipments)?",text)
+    if not match:
+        return ""
+    value=match[1]
+    if value in ("late","delayed","backordered"):
+        return "late"
+    if value in ("matched","linked"):
+        return "linked"
+    if value in ("unlinked","unmatched") or value.startswith("without"):
+        return "unlinked"
+    return "needs"
+
+
+def continuation(memory, another, focus):
+    prior=memory.get("purchase_search")
+    if not prior or memory.get("paused") or memory.get("cancelled"):
+        return None
+    if another:
+        return Query(another[1], "number")
+    if focus and isinstance(prior,dict):
+        return Query(**prior, focus=focus)
+
+
+def remember(query):
+    if query and query.mode!="multiple":
+        return dict(ref=query.ref,mode=query.mode,specific=query.specific)
+    return None
+
+
+def focused(row, focus):
+    if focus in ("linked","unlinked"):
+        return bool(_link(row)) == (focus=="linked")
+    if focus=="needs":
+        return row["state"]=="Review" and row.get("inbox_folder")!="Reviewed"
+    if focus=="late":
+        return _matches(row, Query(mode="delays"), {})
+    return True
 
 
 def query(message, workspace):
@@ -48,6 +118,12 @@ def query(message, workspace):
         return
     if re.search(r"\b(?:trash|trashed|deleted|recycle bin|archived)\b", text):
         return
+    # An explicit request for a saved document belongs to the document viewer.
+    # Keep questions about status, tracking and inbox evidence here.
+    if workspace=="pds":
+        from app.services.moses_document_preview import PO_DOCUMENT
+        if PO_DOCUMENT.fullmatch(text):
+            return
     refs = _PO.findall(text)
     if len({key(ref) for ref in refs})>1 or refs and re.search(r"\b(?:or|and|vs|versus)\s+#?\d|,\s*#?\d",text):
         return Query(mode="multiple")
@@ -171,7 +247,7 @@ def lookup(request, workspace, rows, query):
     if query.mode == 'multiple':
         return 'Which single PO should I check first?', []
     if workspace=="pds" and (query.specific=="bill" or query.ref):
-        if query.mode=="linked" and not accounting_open(request):
+        if (query.mode=="linked" or query.specific=="bill" and query.focus in ("linked","unlinked")) and not accounting_open(request):
             return "Unlock the Accounting Hub to check bill links to purchase orders.", []
         rows=bill_links(request,rows)
     aliases = {}
@@ -193,7 +269,7 @@ def lookup(request, workspace, rows, query):
                     aliases[ident] = keys
             if key(query.ref) in keys:
                 matches.append(order)
-    items=[r for r in rows if _matches(r,query,aliases)]
+    items=[r for r in rows if _matches(r,query,aliases) and focused(r,query.focus)]
     title = {"review":"Shipping messages to review","delays":"Delay notices","all":"Shipping and order updates"}.get(query.mode)
     if query.specific=="bill" and not query.ref:
         title={"review":"Supplier bills to review","filed":"Filed supplier bills","linked":"Supplier bills linked to POs"}[query.mode]
@@ -212,6 +288,8 @@ def lookup(request, workspace, rows, query):
             title += ' · No matching order found here.'
     if query.ref and query.specific:
         title += ' · '+{"bill":"Supplier bills","packing":"Packing slips","confirmation":"Order confirmations"}[query.specific]
+    if query.focus and FOCUS.get(query.focus):
+        title += ' · ' + FOCUS[query.focus]
     status = f'{len(items)} message{"s" if len(items)!=1 else ""}'
     if items:
         status += f", {sum(r['state']=='Review' for r in items)} awaiting review"

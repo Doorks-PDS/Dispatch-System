@@ -74,7 +74,9 @@ async def assist_form(request: Request, payload: dict, x_api_key: Optional[str] 
             raise ValueError("AI returned an unexpected format")
         fields = {k: str(result.get(k) or "")[:5000] for k in
                   ("work_performed", "parts_used", "recommendations", "door_location", "door_type", "parts_required", "time_required")}
-        if form_type=="recommendation" and not fields["time_required"]:
+        if form_type=="recommendation":
+            # A suggested time feeds estimate pricing. Use the actual return allowance,
+            # never a model's guess from completed work or a conditional repair.
             from app.services.pds_field_narrative import return_labor
             fields["time_required"]=return_labor(transcript)
         fields["narrative"] = form_narrative(form_type, fields, transcript)
@@ -238,29 +240,12 @@ async def part_from_url(request: Request, payload: dict):
         addresses = await asyncio.wait_for(asyncio.to_thread(socket.getaddrinfo,host,443,type=socket.SOCK_STREAM),5)
         if not addresses or any(not ipaddress.ip_address(addr[4][0]).is_global for addr in addresses):
             raise ValueError('Private or restricted destination')
-    except (OSError,ValueError) as exc:
+    except (OSError,ValueError,asyncio.TimeoutError) as exc:
         raise HTTPException(400,'Product URL must resolve to a public website') from exc
     try:
-        # DNS is checked above; redirects are disabled to prevent redirecting to
-        # internal services. Proxies from the environment are not trusted.
-        async with httpx.AsyncClient(timeout=12,follow_redirects=False,trust_env=False) as client:
-            async with client.stream('GET',url,headers={'User-Agent':'Mozilla/5.0 (compatible; DoorksProductReader/2.0; +https://www.doorks.com)','Accept':'text/html,application/xhtml+xml'}) as resp:
-                if resp.status_code in (301,302,303,307,308):
-                    if re.search(r'/(?:log-?in|sign-?in)(?:[/?#]|$)',resp.headers.get('location',''),re.I):
-                        raise HTTPException(422,'The supplier requires sign-in. Upload a screenshot of the selected product')
-                    raise HTTPException(400,'Redirected product URLs are not supported; paste the final HTTPS page URL')
-                if resp.status_code in (401,403,429):
-                    raise HTTPException(422,'The supplier requires sign-in or limits public reading. Upload a screenshot of the selected product')
-                resp.raise_for_status()
-                if 'text/html' not in resp.headers.get('content-type',''):
-                    raise HTTPException(400,'URL does not point to an HTML product page')
-                chunks=[];size=0
-                async for chunk in resp.aiter_bytes():
-                    chunks.append(chunk[:2_500_000-size])
-                    size+=len(chunks[-1])
-                    if size>=2_500_000:break
-        html=b''.join(chunks).decode('utf-8','replace')
-    except httpx.TimeoutException as exc:
+        from app.services.pds_product_metadata import read_page
+        html=await asyncio.wait_for(read_page(url),timeout=15)
+    except (httpx.TimeoutException,asyncio.TimeoutError) as exc:
         raise HTTPException(502,'The supplier site timed out. Enter details manually or upload a screenshot') from exc
     except httpx.HTTPError as exc:
         # Shopify exposes a smaller public product JSON document on some stores.
@@ -273,29 +258,31 @@ async def part_from_url(request: Request, payload: dict):
         fallback=urlunsplit(('https',parsed.netloc,'/products/'+slug+'.js','',''))
         try:
             async with httpx.AsyncClient(timeout=14,follow_redirects=False,trust_env=False) as client:
-                response=await client.get(fallback,headers={'User-Agent':'Mozilla/5.0','Accept':'application/json'})
-                response.raise_for_status()
-                if len(response.content)>750_000:raise ValueError('Oversized product JSON')
-                product=response.json()
-            if not isinstance(product,dict) or not product.get('title'):raise ValueError('Not a Shopify product')
-            from html import unescape
-            description=unescape(unescape(re.sub(r'<[^>]+>',' ',str(product.get('description') or product['title'])))).strip()
-            variants=product.get('variants') or []
-            from urllib.parse import parse_qs
-            variant_id = parse_qs(parsed.query).get('variant', [''])[0]
-            choices = [v for v in variants if isinstance(v,dict) and (not variant_id or str(v.get('id')) == variant_id)]
-            first = choices[0] if len(choices) == 1 else {}
-            pictures=product.get('images') or []
-            picture=pictures[0] if pictures else ''
-            if isinstance(picture,dict):picture=picture.get('src') or ''
-            if isinstance(picture,str) and picture.startswith('//'):picture='https:'+picture
-            return {'ok':True,'fields':{'part_number':str(first.get('sku') or '')[:160],
-                'manufacturer':str(product.get('vendor') or '')[:160],
-                'supplier':host.replace('www.',''),
-                'description':' '.join(description.split())[:1500],
-                'image_url':picture[:1500] if isinstance(picture,str) and picture.startswith('https://') else ''},
-                'source':'public Shopify product JSON; review before saving'}
-        except (httpx.HTTPError,ValueError,TypeError,KeyError,IndexError) as fallback_exc:
+                async with client.stream('GET',fallback,headers={'User-Agent':'Mozilla/5.0','Accept':'application/json'}) as response:
+                    response.raise_for_status()
+                    payload_bytes=bytearray()
+                    async for chunk in response.aiter_bytes():
+                        if len(payload_bytes)+len(chunk)>750_000:
+                            raise ValueError('Oversized product JSON')
+                        payload_bytes.extend(chunk)
+                    product=json.loads(payload_bytes)
+            if (not isinstance(product,dict) or not product.get('title') or
+                    product.get('handle',slug)!=slug or not isinstance(product.get('variants'),list)
+                    or not product['variants']):
+                raise ValueError('No matching public product')
+            from app.services.pds_product_metadata import extract
+            # Use the same variant and image rules as an embedded catalog.
+            product['handle']=slug
+            content=json.dumps(product).replace('<',r'\u003c')
+            selection={}
+            fields=extract('<script type="application/json" id="product-json">'+content+'</script>',url,selection=selection)
+            if selection.get('blocked') or not fields['description']:
+                raise ValueError('Missing product information')
+            fields['supplier']=host.removeprefix('www.')
+            source=('Select the exact variant or confirm its full part number before saving'
+                    if selection.get('unresolved') else 'Public product details. Review before saving.')
+            return {'ok':True,'fields':fields,'source':source}
+        except (httpx.HTTPError,ValueError,TypeError,KeyError,IndexError,RecursionError) as fallback_exc:
             raise HTTPException(502,'Supplier site blocked public product reading; enter details manually or upload a photo') from fallback_exc
     from html import unescape
     def clean_text(value):

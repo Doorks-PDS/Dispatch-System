@@ -55,3 +55,46 @@
 .atlas-po-picker input[type=search]{display:block;box-sizing:border-box;width:100%;margin:.6rem 0}
 .atlas-po-picker article{display:grid;gap:.35rem;margin:.6rem 0;padding:.75rem;border:1px solid #c2d8d2;border-radius:.65rem}
 .atlas-po-picker article .btn{justify-self:start;max-width:100%;white-space:normal}
+
+/* Keep the decision, source and amounts inside the same ticket. */
+.assistant-center-sheet.atlas-queue-sheet{width:min(690px,96vw)}
+.atlas-queue-sheet .assistant-center-body{grid-template-columns:minmax(0,1fr);align-content:start;gap:.68rem}
+.atlas-queue-sheet .atlas-queue-toolbar,.atlas-result-heading,.atlas-queue-sheet .center-result-tools{display:flex;align-items:center;gap:.55rem;flex-wrap:wrap}
+.atlas-queue-sheet .atlas-queue-toolbar,.atlas-result-heading{justify-content:space-between}
+.atlas-queue-toolbar p{font-size:.85rem;overflow-wrap:anywhere;color:#405952;flex:1 1 14rem}
+.atlas-queue-sheet .atlas-queue-toolbar button,.atlas-queue-sheet .center-result-tools button{font-size:.84rem;padding:.43rem .72rem;min-height:38px}
+.atlas-queue-sheet .atlas-queues{grid-template-columns:repeat(4,minmax(0,1fr));gap:.4rem}
+.atlas-queue-sheet .atlas-queues>.btn{min-width:0;min-height:46px;height:100%;font-size:.85rem;padding:.42rem .55rem}
+.atlas-queue-sheet .atlas-type-filters,.atlas-queue-sheet .atlas-delivery-alert{grid-column:1/-1}
+.atlas-queue-sheet .atlas-delivery-alert[aria-pressed=false]{color:#882c18;background:#fff2e6;border-color:#deac8e}
+.atlas-queue-sheet .atlas-type-filters summary{padding:.25rem 0;font-size:.86rem;color:#335c54}
+.atlas-queue-sheet .atlas-mail-list{gap:.72rem;min-width:0;grid-template-columns:minmax(0,1fr)}
+.atlas-queue-sheet .atlas-inbox-card{display:flex;align-items:center;gap:.5rem;background:#fff;border:1px solid #c8dad2;border-radius:.74rem;padding:0;overflow:hidden}
+.atlas-queue-sheet .atlas-inbox-card>.atlas-mail-ticket{flex:1 0 100%;box-sizing:border-box;border-width:0 0 0 4px;border-radius:0;padding:.8rem .94rem;gap:.43rem;grid-template-columns:minmax(0,1fr);font:inherit}
+.atlas-queue-sheet .atlas-mail-ticket:focus-visible{outline:3px solid #176693;outline-offset:-3px}
+.atlas-queue-sheet .atlas-ticket-tags,.atlas-queue-sheet .atlas-mail-ticket>small{display:flex;flex-wrap:wrap;align-items:center;gap:.36rem;color:#445f54}
+.atlas-queue-sheet .atlas-mail-ticket>small{font-size:.87rem}
+.atlas-queue-sheet .atlas-ticket-amount{margin-left:auto;font-size:1rem;color:#193b32;font-variant-numeric:tabular-nums}
+.atlas-queue-sheet .atlas-ticket-tags{font-size:.8rem;font-weight:650}
+.atlas-ticket-tags span{background:#e5efe9;color:#23533e;border-radius:.38rem;padding:.1rem .43rem}
+.atlas-ticket-tags span:first-of-type{background:#e8f0fa;color:#284f77}
+.atlas-mail-ticket[data-kind="Supplier bill"] .atlas-ticket-tags span:first-of-type{background:#f9eedc;color:#765222}
+.atlas-mail-ticket[data-kind="Statement"] .atlas-ticket-tags span:first-of-type{background:#eeebff;color:#533d8f}
+.atlas-ticket-tags time{font-size:.77rem;font-weight:500;margin-left:auto}
+.atlas-inbox-card[data-attention=draft] .atlas-ticket-tags span:last-of-type{color:#214f7a;background:#e2effd}
+.atlas-inbox-card[data-attention=delivery] .atlas-ticket-tags span:last-of-type{color:#8d2e1a;background:#ffe7d8}
+.atlas-queue-sheet .atlas-inbox-card:is([data-attention=delivery],[data-attention=check]) .atlas-mail-ticket{border-left-color:#ad531c;background:#fffaf4}
+.atlas-queue-sheet .atlas-inbox-card[data-attention=filed] .atlas-mail-ticket{border-left-color:#237154;background:#f4fbf7}
+.atlas-queue-sheet .atlas-inbox-card>small{flex:1 0 90%;margin:0 .9rem;overflow-wrap:anywhere;color:#805016;font-weight:600}
+.atlas-queue-sheet .atlas-inbox-card>.btn{margin:0 0 .72rem .83rem;padding:.43rem .75rem;font-size:.86rem;min-height:40px;max-width:calc(100% - 1.66rem)}
+.atlas-queue-sheet .atlas-inbox-card>.btn+.btn{margin-left:0}
+.atlas-mail-sheet :is(h3,[role=status],.assistant-center-body){overflow-wrap:anywhere}
+@media(max-width:660px){
+  .atlas-queue-sheet .atlas-queues{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .atlas-queue-sheet .assistant-center-body{padding:.83rem .78rem max(1rem,env(safe-area-inset-bottom))}
+  .atlas-queue-sheet .atlas-inbox-card>.btn{min-height:42px}
+  .atlas-queue-sheet .atlas-inbox-card{padding-bottom:.58rem}
+  .atlas-queue-sheet .atlas-inbox-card:has(.atlas-mail-ticket:only-child){padding-bottom:0}
+  .atlas-queue-sheet .atlas-inbox-card>.btn,.atlas-queue-sheet .atlas-inbox-card>.btn+.btn{margin:0 0 0 .6rem;padding:.4rem .65rem}
+  .atlas-queue-sheet .atlas-queue-toolbar p{flex:1 1 9rem}
+}

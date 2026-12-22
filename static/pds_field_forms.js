@@ -70,18 +70,24 @@
     return {set, entry};
   }
 
-  // Only consider an explicit clock range. A labor duration or an estimate cannot supply visit times.
+  const counts = {one:1,two:2,three:3,four:4,five:5,six:6,seven:7,eight:8,nine:9,ten:10,eleven:11,twelve:12};
+  const minutes = {fifteen:15,twenty:20,thirty:30,forty:40,'forty five':45};
+  const minuteValue = word=>minutes[word.toLowerCase().replace('-',' ')];
+  // Only normalize words when the speaker actually gave a clock period.
   function spokenRange(text) {
-    const stamp = String.raw`(\d{1,2}(?::\d{2})?\s*(?:[ap]\.?\s*m\.?)?)`;
-    const range = new RegExp(String.raw`(?:\b(?:from|arrived(?: at)?|started(?: at)?|time in(?: was| at)?)\s+|\b)` + stamp +
+    text=String(text).replace(/\b([ap])\.?\s*m\.?\b/gi,'$1m').replace(/\bnoon\b/gi,'12 PM')
+      .replace(/\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\d{1,2})(?:[ -](fifteen|twenty|thirty|forty[ -]five|forty))?\s*([ap]m)\b/gi,
+        (_,h,m,p)=>(counts[h.toLowerCase()]||h)+(m?':'+minuteValue(m):'')+p);
+    const stamp = String.raw`(\d{1,2}(?::?\d{2})?\s*(?:[ap]m\.?)?)`;
+    const range = new RegExp(String.raw`\b` + stamp +
       String.raw`\s*(?:to|until|through|and(?=\s+\d)|[-–]|(?:,?\s*(?:and\s+)?(?:left|finished|time out)(?: was| at)?))\s*` + stamp + String.raw`(?![\d:]|\s*(?:hours?|minutes?)\b)`, 'gi');
-    // Exclude future appointments, part-size ranges, and estimated labor from visit times.
-    text = String(text).replace(/\b([ap])\.\s*m\.?/gi,'$1m');
     const matches = [...text.matchAll(range)].filter(hit => {
       const prior=text.slice(0,hit.index).split(/[!?.\n]/).pop();
       const after=text.slice(hit.index+hit[0].length);
+      // Never turn a screw gauge, size, door range or a customer's hours into billable visit time.
+      if (!hit.slice(1).every(v=>/:|[ap]m/i.test(v))) return false;
       if (/^\s*(?:tomorrow|next (?:week|month|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday))\b/i.test(after)) return false;
-      return !/\b(?:estimate[ds]?|tomorrow|schedule[ds]?|return(?:ing)?|recommend(?:ed)?|will (?:arrive|return))\b/i.test(prior);
+      return !/\b(?:estimate[ds]?|tomorrow|schedule[ds]?|return(?:ing)?|come back|recommend(?:ed)?|will (?:arrive|return)|(?:building|opening|store|business|office|access) hours|open (?:from|between))\b/i.test(prior);
     });
     if (matches.length !== 1) return null;
     const [start,end] = matches[0].slice(1).map(v => parseTime(v.replace(/\s/g,''),''));
@@ -265,36 +271,50 @@
     return run();
   }
   function recommendedTime(words){
-    const count=String.raw`(?:\d+(?:\.\d+)?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|an?)`;
-    const duration=new RegExp(String.raw`\b(?:(?:half (?:an? )?hour|(?:a )?half[- ]hour|(?:a )?quarter (?:of )?an hour)|${count}(?:\s*(?:to|[-–])\s*${count})?\s*(?:hours?|hrs?|minutes?|mins?)(?: and a half)?)(?!\w)`,'gi');
+    // Read mixed units as a whole. Truncating "1 hour 45 min" changes the estimate.
+    const text=String(words)
+      .replace(/\b(fifteen|twenty|thirty|forty[ -]five|forty)(?=\s*(?:min(?:ute)?s?|m)\b)/gi,minuteValue)
+      .replace(/\b(\d+|an?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+(?:and a half hours?|hours? and a half)\b/gi,
+        (_,n)=>((counts[n.toLowerCase()]||Number(n)||1)+'.5 hours'))
+      .replace(/\b(?:half (?:an? )?hour|(?:a )?half[- ]hour)\b/gi,'0.5 hours')
+      .replace(/\b(?:a )?quarter (?:of )?an hour\b/gi,'0.25 hours');
+    const duration=/\b(\d+(?:\.\d+)?|an?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s*(?:(hours?|hrs?|h)(?:\s*(?:and )?(\d+)\s*(?:minutes?|mins?|m))?|minutes?|mins?|m)\b/gi;
     const durations=new Set();
-    for(const clause of words.split(/(?<!\d)[.!?;\n]|[.!?;\n](?!\d)/)){
-      for(const hit of clause.matchAll(duration)){
+    for(const clause of text.split(/(?<!\d)[.!?;\n]|[.!?;\n](?!\d)/)){
+      const matches=[...clause.matchAll(duration)];
+      for(const hit of matches){
         const before=clause.slice(0,hit.index).trim(),after=clause.slice(hit.index+hit[0].length).trim();
         const cue=/\b(?:allow|allot|budget|quote|estimate|recommend|put|need(?:s)?|(?:will|would|should|could) take|going to take|time (?:needed|required)|labor(?: time)?|plan (?:on|for)|figure(?: on)?|give (?:it|us))\b[^,.;!?]{0,42}$/i;
-        const past=/\b(?:spent|took|wait(?:ed|ing)|worked|was there|were there|on[- ]site for|already|ago)\b/i;
-        const standalone=!before.replace(/^(?:about|approximately|roughly|another|around|maybe)\b/i,'').trim();
-        if(!cue.test(before)&&!(standalone&&!past.test(after))&&!/^\s*(?:of (?:shop |field )?labor|for (?:the |a )?(?:return|repair|install)|should (?:do|cover) it)\b/i.test(after))continue;
+        const past=/\b(?:spent|took|wait(?:ed|ing)|worked|was there|were there|on[- ]site for|already|ago|yesterday)\b/i;
+        const standalone=/^(?:about|approximately|roughly|around|(?:two|2|one|1|single) (?:tech(?:nician)?s?|men|guys?) for)?$/i.test(before);
+        if(!cue.test(before)&&!(standalone&&!past.test(after))&&!/^(?:of (?:shop |field )?labor|for (?:the |a )?(?:return|repair|install)|should (?:do|cover) it)\b/i.test(after))continue;
         if(past.test(before.split(/(?:,|\bbut\b)/i).at(-1))&&!cue.test(before.split(/(?:,|\bbut\b)/i).at(-1)))continue;
-        const names={a:'1',an:'1',one:'1',two:'2',three:'3',four:'4',five:'5',six:'6',seven:'7',eight:'8',nine:'9',ten:'10',eleven:'11',twelve:'12'};
-        let value=hit[0].toLowerCase();
-        if(/half.*hour/.test(value))value='0.5 hours';
-        else if(value.includes('quarter'))value='0.25 hours';
-        else if(/^(?:an?|one|1) hour and a half$/.test(value))value='1.5 hours';
-        else value=value.replace(/\b(?:an?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b/g,w=>names[w]);
-        const crew=(before+' '+after).match(/\b(?:two|2|one|1|single)\s+(?:tech(?:nician)?s?|men|guys?)\b|\b(?:two[- ]person )?crew\b/i);
-        durations.add(value+(crew?' · '+crew[0]:''));
+        const nearby=before+' '+after;
+        if(matches.length!==1 || /\b(?:do not|don['’]t|not|never|or|unless|if|helper|plus|extra|additional|each|per|actually|instead|another|through)\b|\+|\b(?:[3-9]|\d{2,}|three|four|five|six)\s*[- ]?\s*(?:tech|men|guys|people)/i.test(nearby)
+            || /(?:\bto|[–-])$/i.test(before) || /^(?:and\s+)?(?:\d|ninety\b|sixty\b|seventy\b|eighty\b|half\b)/i.test(after))return '';
+        const n=counts[hit[1].toLowerCase()]??(/^an?$/i.test(hit[1])?1:Number(hit[1]));
+        if(n<=0 || n>(hit[2]?24:1440) || (hit[3] && (n%1 || Number(hit[3])>=60 || n===24)))return '';
+        const value=n+hit[0].slice(hit[1].length).toLowerCase();
+        const crews=new Set(nearby.toLowerCase().match(/\b(?:two|2|one|1|single)\s*[- ]?\s*(?:tech(?:nician)?s?|men|guys?)\b|\bcrew\b/g)||[]);
+        if(crews.size>1)return '';
+        durations.add(value+(crews.size?' · '+[...crews][0]:''));
       }
     }
     return durations.size===1?[...durations][0]:'';
   }
 
   function bindRecommendedTime(transcript,field){
-    let automatic='',edited=false;
+    let automatic='',edited=false,source=null;
     field.addEventListener('input',()=>{edited=true;});
     const sync=()=>{
-      if(edited||field.value!==automatic)return;
+      if(edited||field.value!==automatic||source===transcript.value)return;
+      source=transcript.value;
       automatic=recommendedTime(transcript.value);field.value=automatic;
+    };
+    sync.suggest=value=>{
+      if(edited||field.value.trim()||!value)return;
+      source=transcript.value;
+      automatic=String(value);field.value=automatic;
     };
     transcript.addEventListener('input',sync);
     return sync;

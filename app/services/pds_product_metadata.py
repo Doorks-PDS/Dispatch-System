@@ -36,6 +36,8 @@ class ProductPage(HTMLParser):
         self.specs = {}
         self.documents = []
         self.store_products = []
+        self.variation_forms = []
+        self.visible_codes = set()
         self.inertia_summary = {}
         self.app_product = {}
         self.heading = ""
@@ -62,6 +64,14 @@ class ProductPage(HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
+        classes = set((attrs.get("class") or "").lower().split())
+        if tag == "form" and "data-product_variations" in attrs:
+            try:
+                choices = json.loads(attrs["data-product_variations"])
+            except (TypeError, ValueError, RecursionError):
+                choices = []
+            # A false or empty list means the store resolves options interactively.
+            self.variation_forms.append(choices if isinstance(choices, list) else [])
         if attrs.get("data-page"):
             self.app_data(attrs["data-page"])
         mime=(attrs.get("type") or "").partition(";")[0].strip().lower()
@@ -80,7 +90,9 @@ class ProductPage(HTMLParser):
             target="product_copy"
         elif tag in {"h1", "title", "dt", "dd", "th", "td"}:
             target = tag
-        elif key in {"sku", "mpn", "brand", "manufacturer"} and not self.capture:
+        elif tag in {"span","strong","b"} and "sku" in classes and not self.capture:
+            target = "visible_code"
+        elif key in {"sku", "mpn", "brand", "manufacturer","model"} and tag not in {"meta","link"} and not self.capture:
             target = key
         else:
             return
@@ -106,6 +118,9 @@ class ProductPage(HTMLParser):
                 documents.append(json.loads(raw))
             except (ValueError, RecursionError):
                 pass
+        elif target == "visible_code":
+            if value and value.casefold() not in {"n/a", "na", "none", "sku", "unavailable"}:
+                self.visible_codes.add(value)
         elif target == "h1" and not self.heading:
             self.heading = value
         elif target == "title":
@@ -126,7 +141,7 @@ def extract(html, url, *, selection=None):
     page = ProductPage()
     page.feed(html)
     meta = page.meta
-    products, nodes = [], {}
+    products, nodes, main = [], {}, []
     stack = list(reversed(page.documents))
     while stack:
         node = stack.pop()
@@ -141,6 +156,8 @@ def extract(html, url, *, selection=None):
             types = [types]
         if isinstance(types, list) and any(str(t).split("/")[-1] == "Product" for t in types):
             products.append(node)
+        if isinstance(node.get("mainEntity"), dict):
+            main.append((node, node["mainEntity"]))
         for key in ("@graph", "mainEntity", "hasVariant"):
             if isinstance(node.get(key), (list, dict)):
                 stack.append(node[key])
@@ -172,7 +189,10 @@ def extract(html, url, *, selection=None):
     if requested_variant:
         possible=[p for p in possible if requested_variant==[clean(p.get("productID"))] or
                   (isinstance(p.get("url"),str) and parse_qs(urlsplit(p["url"]).query).get("variant")==requested_variant)]
-    matched=[p for p in possible if same_page(p)]
+    declared = [item for parent,item in main if same_page(parent) is not False]
+    preferred = [p for p in possible if any(p is item or isinstance(item.get("@id"),str)
+                 and item["@id"] and item["@id"] == p.get("@id") for item in declared)]
+    matched=preferred if len(preferred)==1 else [p for p in possible if same_page(p)]
     if len(matched)!=1 and page.heading:
         matched=[p for p in possible if clean(p.get("name")).casefold()==page.heading.casefold()]
     product=matched[0] if len(matched)==1 else possible[0] if len(possible)==1 else {}
@@ -209,10 +229,12 @@ def extract(html, url, *, selection=None):
                    "brand": store.get("vendor") or product.get("brand"),
                    "sku": variant.get("sku"), "mpn": variant.get("mpn"),
                    "description": store.get("description") or product.get("description"),
-                   "image": variant.get("featured_image") or store.get("featured_image") or store.get("images") or product.get("image"),
+                   "image": variant.get("featured_image") or variant.get("image") or
+                            ((store.get("featured_image") or store.get("images") or product.get("image"))
+                             if len(store["variants"])==1 else ""),
                    "offers": None}
         if len(store["variants"]) > 1 or requested_variant or requested_sku:
-            meta = {k: v for k, v in meta.items() if k not in ("mpn", "sku", "product:retailer_item_id")}
+            meta = {k: v for k, v in meta.items() if k not in ("mpn", "sku", "product:retailer_item_id","og:image","og:image:secure_url","twitter:image")}
             page.specs = {}
         if selection is not None and not (variant.get("sku") or variant.get("mpn")):
             selection["unresolved"] = True
@@ -221,9 +243,44 @@ def extract(html, url, *, selection=None):
             selection["unresolved"] = True
         meta={k:v for k,v in meta.items() if k not in ("sku","mpn","product:retailer_item_id")}
         page.specs={}
+    # WooCommerce publishes selectable options in a passive JSON attribute.
+    # A parent SKU, generic photo or first listed variation is not a selection.
+    if page.variation_forms:
+        variants=page.variation_forms[0] if len(page.variation_forms)==1 else []
+        filters={k:v for k,v in query.items() if k.startswith('attribute_')}
+        variation_id=query.get('variation_id',[])
+        choices=[]
+        for item in variants:
+            if not isinstance(item,dict):
+                continue
+            if variation_id and variation_id!=[clean(item.get('variation_id'))]:
+                continue
+            if requested_variant and requested_variant!=[clean(item.get('variation_id'))]:
+                continue
+            if requested_sku and requested_sku!=[clean(item.get('sku'))]:
+                continue
+            attributes=item.get('attributes')
+            if filters and (not isinstance(attributes,dict) or
+                    any([clean(attributes.get(k))]!=v for k,v in filters.items())):
+                continue
+            choices.append(item)
+        choice=choices[0] if len(choices)==1 else {}
+        verified=bool(choice and (clean(choice.get("sku")) or clean(choice.get("mpn"))))
+        if selection is not None:
+            if verified:
+                selection.pop("unresolved",None)
+            else:
+                selection["unresolved"]=True
+        product={**product, "sku":choice.get("sku"), "mpn":choice.get("mpn"),
+                 "image":choice.get("image") if verified else "", "offers":None}
+        meta={k:v for k,v in meta.items() if k not in ("sku","mpn","model","product:retailer_item_id",
+              "og:image","og:image:secure_url","twitter:image","price","product:price:amount")}
+        page.specs={}
     offers=product.get("offers")
     if isinstance(offers,list):
         offers=offers[0] if len(offers)==1 else None
+    if isinstance(offers,dict) and set(offers)=={"@id"} and isinstance(offers["@id"], str):
+        offers=nodes.get(offers["@id"],{})
     if not isinstance(offers,dict):
         offers={}
     if offers.get("sku") and clean(offers["sku"])!=clean(product.get("sku")):
@@ -260,11 +317,16 @@ def extract(html, url, *, selection=None):
     except ValueError:
         image = ""
     specs = page.specs if len(products) <= 1 else {}
-    manufacturer_number=next((specs[k] for k in ("manufacturer part number","manufacturer part #",
+    manufacturer_number=next((specs[k] for k in ("manufacturer part number","manufacturer part #","manufacturer part no.","manufacturer part no","mfr part no","mfr part no.",
         "mfr. part #","mfr part #","mfr part number","mfr. part no.","mpn") if specs.get(k)),"")
     part = (product.get("mpn") or meta.get("mpn") or manufacturer_number or product.get("sku") or
             meta.get("sku") or meta.get("product:retailer_item_id") or next((specs[k] for k in
             ("part number","part no.","part #","p/n","sku") if specs.get(k)), ""))
+    if not part and page.heading and not (products or stores or page.variation_forms or requested_variant or requested_sku):
+        if len(page.visible_codes)==1:
+            part=next(iter(page.visible_codes))
+        elif not page.visible_codes:
+            part=meta.get("model") or specs.get("model number")
     name=product.get("name") or page.heading
     description=(product.get("description") or meta.get("product_copy") or
                  (name if clean(name).casefold()!=clean(part).casefold() else "") or
@@ -273,3 +335,45 @@ def extract(html, url, *, selection=None):
             meta.get("brand") or specs.get("manufacturer") or specs.get("brand"))[:160],
             "description": clean(description)[:1500], "image_url": image[:1500],
             "supplier": clean(seller or meta.get("og:site_name"))[:160]}
+
+
+async def read_page(url):
+    """Read an already validated HTTPS page, allowing a store to normalize its trailing slash."""
+    import httpx
+    from fastapi import HTTPException
+    original = httpx.URL(url)
+    current = original
+    headers = {"User-Agent":"Mozilla/5.0 (compatible; DoorksProductReader/2.0; +https://www.doorks.com)",
+               "Accept":"text/html,application/xhtml+xml"}
+    async with httpx.AsyncClient(timeout=12, follow_redirects=False, trust_env=False) as client:
+        for attempt in range(2):
+            async with client.stream("GET", current, headers=headers) as response:
+                if response.status_code in (301,302,303,307,308):
+                    location=response.headers.get("location","")
+                    if re.search(r"/(?:log-?in|sign-?in)(?:[/?#]|$)",location,re.I):
+                        raise HTTPException(422,"The supplier requires sign-in. Upload a screenshot of the selected product")
+                    # Never follow a different host, product, port, or changed variant selection.
+                    try:
+                        target=current.join(location)
+                        slash=current.copy_with(path=current.path.rstrip("/") if current.path.endswith("/") else current.path+"/")
+                    except (ValueError,httpx.InvalidURL):
+                        target=slash=None
+                    if attempt or not target or target!=slash or target==original:
+                        raise HTTPException(400,"Open the product and paste its final HTTPS link.")
+                    current=target
+                    continue
+                if response.status_code in (401,403,429):
+                    raise HTTPException(422,"The supplier requires sign-in or limits public reading. Upload a screenshot of the selected product")
+                response.raise_for_status()
+                media=response.headers.get("content-type","").partition(";")[0].strip().lower()
+                if media not in {"text/html","application/xhtml+xml"}:
+                    raise HTTPException(400,"URL does not point to an HTML product page")
+                content=bytearray()
+                async for chunk in response.aiter_bytes():
+                    content.extend(chunk[:2_500_000-len(content)])
+                    if len(content)>=2_500_000:
+                        break
+                encoding=(response.charset_encoding or "utf-8").lower()
+                if encoding not in {"utf-8","iso-8859-1","windows-1252","cp1252"}:
+                    encoding="utf-8"
+                return content.decode(encoding,"replace")

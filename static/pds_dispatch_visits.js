@@ -209,7 +209,12 @@
       catch(error){note.textContent='Staff unavailable. ';const retry=button('Reload staff');retry.onclick=load;note.append(retry);}
     };
     load();
-    return {plan, notifyToggle, dateInput, timeInput, note};
+    const notificationVisit=()=>{
+      if (creating || !dateInput.value || dateInput.value!==selected.date ||
+          timeInput.value!==(selected.time||''))return null;
+      return {id:selected.id,date:dateInput.value,time:timeInput.value};
+    };
+    return {plan, notifyToggle, dateInput, timeInput, note, notificationVisit};
   }
   window.PdsDispatchVisits={editor,write};
 })();

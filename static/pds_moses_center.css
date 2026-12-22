@@ -355,3 +355,48 @@ body[data-platform=pds] .overlay[data-workspace-drawer]>.drawer>.drawer-bd{paddi
 .moses-order-choice[aria-pressed=true],.moses-link-receipt{background:#effbf2;border-color:#459466;color:#145631}
 .moses-order-choice:disabled{cursor:default;background:#f6f7f7;color:#6c7272}
 .moses-order-choice:disabled b{color:#94421e}
+
+/* The four primary queues stay on one line or in two equal rows. */
+.moses-intake[data-moses-inbox] .moses-queue-tiles{grid-template-columns:repeat(4,minmax(0,1fr))}
+.moses-intake .moses-queue-tile[data-queue="Flagged"]{--queue-ink:#92390d;--queue-wash:#ffeddc}
+.moses-result-heading,.center-result-tools,.moses-ticket-sender{display:flex;align-items:center;flex-wrap:wrap;gap:.45rem}
+.moses-result-heading,.moses-ticket-sender{justify-content:space-between}
+.moses-ticket-sender small{min-width:0;overflow-wrap:anywhere}
+.moses-ticket-sender time{font-size:.76rem;font-weight:500;color:#51635e;font-variant-numeric:tabular-nums}
+.moses-intake .moses-inquiry-ticket[data-attention=flag] .moses-case{border-left-color:#b54a15;background:#fffcf7}
+.moses-intake .moses-inquiry-ticket[data-attention=flag] .moses-next-step{color:#823706}
+.moses-intake .moses-inquiry-ticket[data-attention=waiting] .moses-ticket-tags>span:nth-child(2){border-radius:6px;background:#e9f1fb;color:#294d75;padding:.2rem .5rem}
+.moses-intake .moses-inquiry-ticket[data-attention=ready] .moses-case{border-left-color:#25705a}
+.moses-intake[data-moses-inbox] .moses-ticket-actions .btn:focus-visible,.moses-intake[data-moses-inbox] .moses-case:focus-visible{outline:3px solid #176693;outline-offset:-3px}
+.moses-intake[data-moses-inbox] .center-result-tools .btn{font-size:.85rem;min-height:38px;white-space:normal}
+@container (max-width:680px){
+  .moses-intake[data-moses-inbox] .moses-queue-tiles{grid-template-columns:repeat(2,minmax(0,1fr));gap:.38rem}
+  .moses-intake[data-moses-inbox] nav .moses-queue-tiles .moses-queue-tile{flex-direction:row;justify-content:space-between;gap:4px;padding:.45rem .6rem;min-height:42px;text-align:left;font-size:.85rem}
+  .moses-intake[data-moses-inbox] .moses-queue-tiles .moses-queue-icon{display:none}
+  .moses-ticket-sender{gap:.12rem}
+  .moses-result-heading{margin-bottom:.5rem}
+  .moses-intake[data-moses-inbox] .center-result-tools .btn{min-height:42px}
+}
+
+/* Keep the first ticket visible on phones, with every inbox tool still a single tap. */
+@media(max-width:600px){
+  .moses-intake.card[data-moses-inbox]{padding:.6rem}
+  .moses-intake[data-moses-inbox] nav{gap:.38rem}
+  .moses-intake[data-moses-inbox]>.hint{margin:.3rem 0}
+  .moses-intake[data-moses-inbox] .moses-result-heading h3{margin:0}
+}
+@container (min-width:246px) and (max-width:600px){
+  .moses-intake[data-moses-inbox] nav{grid-template-columns:repeat(3,minmax(0,1fr));align-items:stretch}
+  .moses-intake[data-moses-inbox] .moses-queue-tiles,
+  .moses-intake[data-moses-inbox] .moses-inbox-filters[open]{grid-column:1/-1}
+  .moses-intake[data-moses-inbox] .moses-inbox-tools{display:contents}
+  .moses-intake[data-moses-inbox] .moses-inbox-filters:not([open]) .moses-destination-label{display:none}
+  .moses-intake[data-moses-inbox] .moses-inbox-tools .btn,
+  .moses-intake[data-moses-inbox] .moses-inbox-filters:not([open]) summary{
+    min-width:0;min-height:44px;padding:.3rem .2rem;line-height:1.2;font-size:.8rem;
+    text-align:center;overflow-wrap:anywhere;text-wrap:balance
+  }
+  .moses-intake[data-moses-inbox] .moses-inbox-filters:not([open]) summary{
+    box-sizing:border-box;height:100%;padding-top:.85rem;border:1px solid #c6dbd2;border-radius:12px;background:#f4f9f7
+  }
+}

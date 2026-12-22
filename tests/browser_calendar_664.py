@@ -84,8 +84,14 @@ def check(base, chrome, screenshots):
         assert page.locator('.cal-weekend').first.locator('.cal-cell').evaluate_all('(a)=>a.map(e=>e.dataset.date)')==['2026-11-28','2026-11-29']
         def aligned():
             rail_box=rail.bounding_box()
-            toggle_box=page.get_by_role('button',name='Standard calendar').bounding_box()
-            assert abs((rail_box['x']+rail_box['width']/2)-(toggle_box['x']+toggle_box['width']/2))<3,(rail_box,toggle_box)
+            toggle=page.get_by_role('button',name='Standard calendar')
+            if toggle.count():
+                toggle_box=toggle.bounding_box()
+                assert abs((rail_box['x']+rail_box['width']/2)-(toggle_box['x']+toggle_box['width']/2))<3,(rail_box,toggle_box)
+            else:
+                assert rail.get_by_role('searchbox').is_visible()
+                assert rail_box['x']>=0 and rail_box['x']+rail_box['width']<=page.viewport_size['width']
+
             grid_box=page.locator('.cal-grid').bounding_box()
             for action in page.locator('.pds-calendar-intake button:visible').all():
                 box=action.bounding_box()
@@ -226,14 +232,13 @@ def check(base, chrome, screenshots):
         page.get_by_role('button',name='Close Ready to schedule').click()
         rail.get_by_text('No matching open work.').wait_for()
         page.get_by_role('button',name='Next month').click()
-        page.get_by_role('button',name='Standard calendar').click()
-        assert page.locator('.cal-dow').count()==7 and not rail.count()
+        assert page.locator('.cal-dow').count()==6 and rail.is_visible()
         assert 'January' in page.locator('.cal-month').inner_text()
-        page.get_by_role('button',name='Ready to schedule',exact=True).click()
+        rail.get_by_role('button',name='Expand Open work',exact=False).click()
         page.locator('.pds-expanded-work').get_by_role('searchbox').wait_for()
         page.get_by_role('button',name='Close Ready to schedule').click()
         page.reload(wait_until='domcontentloaded')
-        page.get_by_role('button',name='Office planner').click()
+        rail.wait_for()
         rail.get_by_role('button',name='Show more').wait_for()
         page.set_viewport_size(dict(width=390,height=844))
         page.reload(wait_until='domcontentloaded')
@@ -289,6 +294,10 @@ def check(base, chrome, screenshots):
                 rail.get_by_role('button',name='Marina Commons',exact=True).click()
                 page.get_by_text('Job Details',exact=True).last.wait_for()
                 page.get_by_role('button',name='Close Job Details').click()
+            page.get_by_role('button',name='Standard calendar').click()
+            assert page.locator('.cal-dow').count()==7 and not rail.count()
+            page.reload(wait_until='domcontentloaded')
+            page.get_by_role('button',name='My day view').click()
             rail.get_by_role('button',name='Expand My day',exact=False).click()
             page.locator('.pds649-todo').get_by_role('heading',name='To-Do List',exact=True).wait_for()
             ctx.close()

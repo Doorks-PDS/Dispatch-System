@@ -8,14 +8,23 @@ from fastapi import HTTPException
 
 
 class MessageHTML(HTMLParser):
-    def __init__(self):
+    def __init__(self, structured=False):
         super().__init__()
         self.parts = []
+        self.structured = structured
         self.hidden = 0
+        self.row_cells = 0
 
     def handle_starttag(self, tag, attrs):
         if tag in ("script", "style", "head"):
             self.hidden += 1
+        if tag == "tr":
+            self.row_cells = 0
+        if self.structured and tag in ("td", "th") and not self.hidden:
+            if self.row_cells:
+                previous = self.parts[-1].rstrip() if self.parts else ""
+                self.parts.append(" " if previous.endswith(":") else "\t")
+            self.row_cells += 1
         if tag in ("br", "p", "div", "tr"):
             self.parts.append("\n")
 
@@ -28,20 +37,29 @@ class MessageHTML(HTMLParser):
             self.parts.append(text)
 
 
-def html_text(value):
-    parser = MessageHTML()
+def html_text(value, *, structured=False):
+    parser = MessageHTML(structured)
     parser.feed(value)
     return "".join(parser.parts).strip()
 
 
-def message_text(raw, suffix):
+def message_text(raw, suffix, *, structured=False):
     try:
         if suffix == ".eml":
             msg = BytesParser(policy=policy.default).parsebytes(raw)
-            part = msg.get_body(preferencelist=("plain", "html"))
-            body = part.get_content() if part else ""
-            if part and part.get_content_subtype() == "html":
-                body = html_text(body)
+            body = ""
+            for fmt in ("plain","html"):
+                part = msg.get_body(preferencelist=(fmt,))
+                if not part:
+                    continue
+                try:
+                    body = part.get_content()
+                except (LookupError, UnicodeError):
+                    continue
+                if fmt == "html":
+                    body = html_text(body,structured=structured)
+                if isinstance(body,str) and body.strip():
+                    break
             headers = [f"{k}: {msg[k]}" for k in ("From", "To", "Cc", "Date", "Message-ID", "References", "Subject") if msg[k]]
         else:
             import olefile
@@ -54,7 +72,7 @@ def message_text(raw, suffix):
                     return ""
                 body = prop("1000")
                 if not body.strip() and msg.exists("__substg1.0_10130102"):
-                    body = html_text(msg.openstream("__substg1.0_10130102").read().decode("utf-8",errors="replace"))
+                    body = html_text(msg.openstream("__substg1.0_10130102").read().decode("utf-8",errors="replace"),structured=structured)
                 headers = [f"{label}: {value}" for label, value in
                            (("From",prop("0C1A")),("Subject",prop("0037"))) if value]
         if not isinstance(body,str) or not body.strip():

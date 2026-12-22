@@ -6,6 +6,7 @@ window.OfficePreferences=(()=>{
   function search(host,p,extra){
     const options=[
       ['Reply & scheduling preferences','draft lead days morning window appointment tone style email replies scheduling greeting hello hi hey closing thanks thank you sign off request wording tone could can customer availability timing windows first',()=>PDSOperations.preferences(p)],
+      ['Workspace tabs','admin sidebar shortcuts tools modules create page layout presets links workspace tab',()=>PDSOperations.editor(p,{group:'Workspace tabs'})],
       ['Platform Editor','layout pages sidebar menu hide rename sort move navigation cards dashboard',()=>PDSOperations.editor(p)],
       ...extra
     ];
@@ -17,7 +18,7 @@ window.OfficePreferences=(()=>{
       const words=field.value.toLowerCase().trim().split(/\s+/).filter(Boolean);
       results.replaceChildren();
       for(const [i,[title,tags,run]] of options.entries()){
-        if(words.length ? !words.every(w=>(title+' '+tags).toLowerCase().includes(w)) : i>1)continue;
+        if(words.length ? !words.every(w=>(title+' '+tags).toLowerCase().includes(w)) : i>2)continue;
         results.append(btn(title,()=>{if(active(p))run()}));
       }
       note.textContent=results.childElementCount?'':'No settings found. Try “morning” or “layout”.';

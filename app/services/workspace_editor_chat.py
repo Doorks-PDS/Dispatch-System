@@ -45,6 +45,9 @@ def handle(req,payload):
     msg=payload.message.strip()
     if len(msg)>1800 or getattr(getattr(payload,"task_context",None),"attachment_id",""):
         return
+    from app.services import workspace_tabs
+    if tabs := workspace_tabs.propose(req,platform,msg,getattr(payload,"history",None)):
+        return tabs
     if platform=='sdc' and getattr(payload,'saved_thread',None):
         from app.services.jesus_business_design import CREATIVE
         if CREATIVE.match(msg):
@@ -129,7 +132,7 @@ def handle(req,payload):
         layout_word=True
     if not layout_word or not re.search(r"\b(open|show|edit|preview|add|remove|move|put|hide|show|rename|compact|reorder|rearrange|create|build|copy|duplicate|replicate|restore|revert|reset|design|make)\b",lower):
         return
-    pages=PAGES[platform]
+    pages={k:v for k,v in PAGES[platform].items() if k!=workspace_tabs.GROUP}
     version,layout=versions.current(req,"hub-layout",{})
     explicit=next((g for g in pages if g.casefold() in lower),None)
     if "workspace navigation" not in lower and (group_name:=next((g for g in ("Office Flow","Job Flow","Field Flow","Business Development") if g.casefold() in lower),None)):
