@@ -1,0 +1,19 @@
+diff --git a/static/app.js b/static/app.js
+index 810..811
+--- a/static/app.js
++++ b/static/app.js
+@@ -11696,0 +11697 @@
++        window.DoorksHolidays?.mark(day,cell,dayNum,items);
+@@ -11737 +11738 @@
+-          const markers = [...items.children].filter(item => !item.classList.contains('cal-item'));
++          const markers = [...items.children].filter(item => !item.matches('.cal-item,.cal-holiday'));
+@@ -11822,0 +11824 @@
++              window.DoorksHolidays?.daily(dateStr,container);
+@@ -11854,0 +11857 @@
++            window.DoorksHolidays?.daily(dateStr,container);
+@@ -15035,0 +15039,5 @@
++      if(kind==='invoice' && receipt?.work_header) {
++        const note=node('p','qbh-muted',receipt.work_header);
++        if (receipt.work_header.startsWith('Check ') || receipt.work_header.includes('different value')) details.append(note);
++        else other.append(note);
++      }

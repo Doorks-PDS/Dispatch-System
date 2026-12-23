@@ -26,8 +26,7 @@ def milestones(terms, sent):
     days = payment_days(terms)
     if days is None:
         return []
-    offsets={days//2,days-2,days-1,days}
-    return [sent+timedelta(days=i) for i in sorted(offsets) if i>0 or days==0 and i==0]
+    return schedule.reminder_dates(sent, sent + timedelta(days=days))
 
 
 def ledger(request):
@@ -126,7 +125,7 @@ def details(request, record, number, actions, config, now, ref, balance, party, 
     when = local_day if next_day == local_day else None
     today=local_day
     r = dict(number=number, office_paid=office_paid, payment_history=paid_events, closed=office_paid, days_left=(next_day-today).days if next_day else None, customer_id=customer_id, customer_enabled=choices.get(customer_id) is True, customer=snap.get('customer') or doc.get('customer'), terms=doc.get('terms') or '',
-             job_id=doc.get('job_id') or '', job_number=doc.get('job_number') or '',
+             job_id=doc.get('job_id') or '', job_number=doc.get('job_number') or '', po_number=doc.get('po_number') or '',
              source_estimate=doc.get('source_estimate_number') or '',
              external_estimate_id=doc.get('external_estimate_id') or '',
              external_estimate_number=doc.get('external_estimate_number') or '', jobsite=doc.get('service_address') or '',
@@ -197,13 +196,24 @@ def evaluate(request, record, number, actions, config, now, refs, balances, choi
     row,day=details(request,record,number,actions,config,now,refs.get('invoice:'+number,{}),b,party,choices)
     header=b.get('desktop_header')
     if header:
-        if header.get('missing'):
-            row.update(status='Missing from QuickBooks · review',sync_review=True,balance=None,next_date='',days_left=None)
+        changed_identity = ((header.get('customer_list_id') and (party or b.get('party')) and
+                             header['customer_list_id'] != (party or b['party']))
+                            or (header.get('txn') and b.get('txn') and header['txn'] != b['txn']))
+        if header.get('missing') or changed_identity:
+            reason = 'Missing from QuickBooks · review' if header.get('missing') else 'Review QuickBooks invoice link'
+            row.update(status=reason,sync_review=True,balance=None,next_date='',days_left=None,closed=bool(row.get('office_paid')))
+            row.pop('payments',None)
             row.pop('payment_url',None)
             return row,None
-        row.update(document_total=header['total'],qb_number=header['qb_number'])
+        row.update(document_total=header['total'],qb_number=header['qb_number'],po_number=header.get('po_number') or row.get('po_number',''))
         if not b.get('as_of') or header['as_of']>=b['as_of']:
             changed=row.get('balance') is None or Decimal(str(row['balance']))!=Decimal(header['balance'])
+            # One Desktop invoice can appear in both reads. Replace, never append,
+            # and retire old applications when a payment has been reversed.
+            if 'payments' not in header and changed:
+                row.pop('payments',None)
+            elif 'payments' in header:
+                row['payments']=header['payments']
             if header.get('due') and header['due']!=row.get('due'):
                 if not row.get('due') and not row.get('terms_review'):
                     due=date.fromisoformat(header['due'])
@@ -211,11 +221,11 @@ def evaluate(request, record, number, actions, config, now, refs, balances, choi
                 changed=True
             row.update(balance=header['balance'],as_of=header['as_of'])
             if Decimal(header['balance'])<=0:
-                row.update(status='No balance due',closed=True,next_date='',days_left=None)
+                from app.services.pds_native_receivables import paid_in_full
+                paid = paid_in_full(dict(header,payments=row.get('payments')))
+                row.update(status='Paid' if paid else 'No balance due',closed=True,next_date='',days_left=None)
                 row.pop('payment_url',None)
                 return row,None
-            if header.get('customer_list_id') and party and header['customer_list_id']!=party:
-                changed=True
             if getattr(request.app.state,'documents_store',None):
                 from app.services.pds_open_work_value import native_total
                 printed_total=native_total(request.app.state.documents_store.get_document(number+'.pdf') or {})

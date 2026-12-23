@@ -4,7 +4,7 @@ import json
 import sqlite3
 from contextlib import closing
 from datetime import date, datetime, timezone
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from uuid import uuid4
 from xml.etree import ElementTree as ET
@@ -15,7 +15,7 @@ from app.services import pds_desktop_directory as directory, pds_qbxml
 START = date(2026, 12, 1)
 PACIFIC = ZoneInfo("America/Los_Angeles")
 FIELDS = ("TxnID","TimeCreated","RefNumber","TxnDate","CustomerRef","ShipAddress","BillAddress",
-          "PONumber","TermsRef","DueDate","Subtotal","SalesTaxTotal","BalanceRemaining")
+          "PONumber","TermsRef","DueDate","Subtotal","SalesTaxTotal","BalanceRemaining","LinkedTxn")
 
 
 def start(record, session):
@@ -35,6 +35,7 @@ def query(session):
     ET.SubElement(rq,"MaxReturned").text="100"
     if not cursor:
         ET.SubElement(ET.SubElement(rq,"ModifiedDateRangeFilter"),"FromModifiedDate").text=START.isoformat()+"T00:00:00"
+    ET.SubElement(rq,"IncludeLinkedTxns").text="true"
     for field in FIELDS:
         ET.SubElement(rq,"IncludeRetElement").text=field
     session["stage"]="ar_requested"
@@ -43,6 +44,37 @@ def query(session):
 
 def location(request):
     return Path(request.app.state.data_dir)/"pds_desktop_receivables.sqlite3"
+
+
+def applied_payments(node, total, balance):
+    """Only dated receipts applied to this invoice. A credit or zero balance is not a receipt."""
+    from app.services.pds_desktop_masters import money
+    payments = {}
+    for link in node.findall("LinkedTxn"):
+        if link.findtext("TxnType") != "ReceivePayment":
+            continue
+        try:
+            day = date.fromisoformat(link.findtext("TxnDate") or "").isoformat()
+            value = money(abs(Decimal(link.findtext("Amount") or "")))
+        except (InvalidOperation, ValueError):
+            continue
+        if value == "0.00":
+            continue
+        # A split payment can legitimately appear on several different invoices.
+        # Within this one, repeated links identify a single applied amount.
+        key = link.findtext("TxnID") or (day, value)
+        entry = dict(date=day, amount=value)
+        if payments.setdefault(key, entry) != entry:
+            return []
+    posted = sum(Decimal(p["amount"]) for p in payments.values())
+    if posted > total - max(balance, Decimal(0)):
+        return []
+    return sorted(payments.values(), key=lambda p: p["date"], reverse=True)
+
+
+def paid_in_full(row):
+    return bool(row.get('payments') and Decimal(row['balance']) == 0 and
+                sum(Decimal(p['amount']) for p in row['payments']) == Decimal(row['total']))
 
 
 def header(node):
@@ -61,12 +93,15 @@ def header(node):
             raise ValueError("Invalid invoice amount")
         return n
     tax=amount("SalesTaxTotal","0")
+    total=amount("Subtotal")+tax
+    balance=amount("BalanceRemaining")
+    payments=applied_payments(node,total,balance)
     return dict(txn=txn,qb_number=node.findtext("RefNumber") or "",customer=node.findtext("CustomerRef/FullName") or "",
                 po_number=node.findtext("PONumber") or "", terms=node.findtext("TermsRef/FullName") or "",
                 ship_city=node.findtext("ShipAddress/City") or "", ship_address=address("ShipAddress"),
                 customer_list_id=node.findtext("CustomerRef/ListID") or "",jobsite=address("ShipAddress") or address("BillAddress"),due=node.findtext("DueDate") or "",
-                invoice_date=node.findtext("TxnDate") or "",total=str(amount("Subtotal")+tax),tax=str(tax),
-                balance=str(amount("BalanceRemaining")))
+                invoice_date=node.findtext("TxnDate") or "",total=str(total),tax=str(tax),
+                balance=str(balance),payments=payments)
 
 
 def consume(request,record,session,root):
@@ -145,8 +180,7 @@ def tracker_rows(request, record, settings, now):
     from app.services.moses_pds_document_email import _mailboxes
     from app.services.pds_mail_routing import reminder_copies
     from fastapi import HTTPException
-    from datetime import timedelta
-    from app.services.pds_reminder_schedule import next_contact, fresh_balance
+    from app.services.pds_reminder_schedule import next_contact, fresh_balance, reminder_dates
     rows = tickets(request, record)
     if not rows:
         return []
@@ -186,10 +220,8 @@ def tracker_rows(request, record, settings, now):
         copies = reminder_copies(recipients)
         next_day = None
         if due and issued and due >= issued and not (office_paid or settled):
-            dates = {due, due-timedelta(days=1), due-timedelta(days=2), issued+(due-issued)//2}
-            dates = sorted(d for d in dates if d>issued or d==due)
-            next_day = next_contact(dates, today, history)
-        status = ('No balance due' if settled else 'Office marked paid' if office_paid else
+            next_day = next_contact(reminder_dates(issued, due), today, history)
+        status = ('Paid' if paid_in_full(row) else 'No balance due' if settled else 'Office marked paid' if office_paid else
                   'Refresh balance' if not fresh_balance(row.get('as_of'), now) else
                   'Past due' if age is not None and age<0 else 'Due today' if age==0 else 'Open')
         row.update(number=key, desktop=True, document_total=row['total'], customer_id=customer.get('id',''),

@@ -5,13 +5,14 @@ import json
 import os
 import re
 import sqlite3
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from datetime import date, datetime, timezone
 from email.utils import parseaddr
 from functools import lru_cache
 from html.parser import HTMLParser
 from io import BytesIO
 from pathlib import Path
+from threading import BoundedSemaphore
 from typing import Literal
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4, uuid5, NAMESPACE_URL
@@ -1910,14 +1911,45 @@ def morning_review(req:Request):
     return result
 
 
+_thumbnail_slots = BoundedSemaphore(2)
+
+
+def _thumbnail(raw):
+    """Decode only a bounded first frame. Original photos stay in the existing private store."""
+    from PIL import Image, ImageOps
+    if not photo_type(raw) or len(raw) > LIMIT:
+        raise HTTPException(415, 'Use the original attachment.')
+    try:
+        with Image.open(BytesIO(raw), formats=('PNG','JPEG','GIF','WEBP')) as image:
+            # Downsample camera JPEGs during decoding, before allocating a full-size buffer.
+            image.draft('RGB', (320, 320))
+            if image.width * image.height > 16_000_000:
+                raise ValueError('Oversized preview')
+            image.thumbnail((320, 320))
+            oriented = ImageOps.exif_transpose(image).convert('RGBA')
+            # Drawing onto a new canvas omits embedded text, EXIF and location metadata.
+            canvas = Image.new('RGB', oriented.size, 'white')
+            canvas.paste(oriented, mask=oriented.getchannel('A'))
+            output = BytesIO()
+            canvas.save(output, format='JPEG', quality=82)
+            return output.getvalue()
+    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError) as exc:
+        raise HTTPException(415, 'Preview unavailable. Use the original attachment.') from exc
+
+
 @router.get('/files/{ident}')
-def attachment(req:Request,ident:str,preview:bool=False):
+def attachment(req:Request,ident:str,preview:bool=False,thumbnail:bool=False):
     admin(req)
     from urllib.parse import quote
-    with database(req) as db:
-        found=db.execute('SELECT name,content FROM files WHERE id=?',(ident,)).fetchone()
-    if not found:
-        raise HTTPException(404,'Attachment unavailable.')
+    # Queue previews before loading full camera files into memory.
+    with _thumbnail_slots if thumbnail else nullcontext():
+        with database(req) as db:
+            found=db.execute('SELECT name,content FROM files WHERE id=?',(ident,)).fetchone()
+        if not found:
+            raise HTTPException(404,'Attachment unavailable.')
+        if thumbnail:
+            return Response(_thumbnail(found[1]), media_type='image/jpeg',
+                            headers={'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'})
     if preview:
         mime='application/pdf' if found[1].startswith(b'%PDF-') else photo_type(found[1])
         if not mime:raise HTTPException(415,'Open the original attachment to review this file.')

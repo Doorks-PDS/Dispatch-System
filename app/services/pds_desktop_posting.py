@@ -38,6 +38,8 @@ def summary(request, record):
         if post["scope"] != scope:
             continue
         result = {k: post.get(k, "") for k in ("state", "message", "reference", "id")}
+        if post.get("work_header"):
+            result["work_header"] = post["work_header"]
         if post.get("waiting_items") and post["state"] == "queued":
             result["waiting_items"] = [x["name"] for x in post["waiting_items"]]
         lookup = record.get("number_checks", {}).get(key, {})
@@ -935,7 +937,11 @@ def add_xml(post, seq):
         ref(doc, "ItemSalesTaxRef", ids["tax_item"])
     if values["expected"]:
         add_text(doc, "ExpectedDate", date.fromisoformat(values["expected"]).isoformat())
-    if not invoice:
+    if invoice:
+        # Desktop already prints RefNumber, DueDate, PONumber and the original
+        # amount on statements. Its memo prints too. Keep all scope in Desc.
+        add_text(doc, "Memo", text_field("Doorks " + post["number"], 4095, "invoice reference"))
+    else:
         memo = "Doorks " + post["number"] + (" | Job " + values["job"] if values["job"] else "")
         refs = values.get("references", {})
         for label, value in (("Customer PO", refs.get("customer_po")), ("Customer WO", refs.get("customer_work_order")),
@@ -988,6 +994,7 @@ def add_xml(post, seq):
         party,
         "CurrencyRef",
         *(["Subtotal", "SalesTaxTotal"] if invoice else ["TotalAmount"]),
+        *(["EditSequence", "Memo", "Other"] if invoice and values.get("job") else []),
     ]:
         add_text(rq, "IncludeRetElement", field)
     return wrap(msgs)
@@ -1032,6 +1039,10 @@ def transmit(request, record, session):
         session["stage"] = "verified"
         qb._save(journal(request), ledger)
         return ""
+    # The optional header step is restricted to invoices issued by this build.
+    job = post["values"].get("job") or ""
+    post["check_work_header"] = (post["kind"]=="invoice" and bool(job)
+                                 and len(job)<=29 and job.isprintable() and job==job.strip())
     # Fence retries durably BEFORE releasing even one financial write to Desktop.
     post.update(
         state="issued",
@@ -1132,6 +1143,12 @@ def consume(request, record, session, response, hresult):
             else:
                 post["message"]="Created in QuickBooks. Assigned number saved."
             qb._save(journal(request),ledger)
+        if post.get("check_work_header"):
+            from app.services import pds_work_order_header
+            pending = pds_work_order_header.begin(post, session, rows[0])
+            qb._save(journal(request),ledger)
+            if pending:
+                return "96"
     return "100"
 
 

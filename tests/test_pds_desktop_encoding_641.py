@@ -36,7 +36,7 @@ def test_qbxml_crosses_windows_codepages_without_losing_document_text(kind):
     doc = ET.fromstring(add.encode('cp1252'))
     assert doc.findtext('.//Desc') == words
     if kind == 'invoice':
-        assert doc.find('.//Memo') is None
+        assert doc.findtext('.//Memo') == 'Doorks LOCAL-1'
         from datetime import date, timedelta
         assert doc.findtext('.//DueDate') == str(date.fromisoformat(DAY) + timedelta(days=30))
     else:

@@ -400,3 +400,49 @@ body[data-platform=pds] .overlay[data-workspace-drawer]>.drawer>.drawer-bd{paddi
     box-sizing:border-box;height:100%;padding-top:.85rem;border:1px solid #c6dbd2;border-radius:12px;background:#f4f9f7
   }
 }
+
+/* Saved message photos are accessible from the inbox, the review and the reply. */
+.moses-intake .moses-photo-strip{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:.45rem 0}
+.moses-intake .moses-photo-strip.compact{margin:0;padding:0 .75rem .5rem;border-left:4px solid transparent}
+.moses-intake .moses-photo-tile{width:clamp(48px,16vw,86px);aspect-ratio:1;padding:0;border-radius:9px;border:1px solid #c4d6d0;overflow:hidden;background:#eef4f1;color:#244939;cursor:zoom-in;display:grid;place-items:center}
+.moses-intake .compact .moses-photo-tile{width:48px}
+.moses-intake .moses-photo-tile img{display:block;width:100%;height:100%;min-height:0;object-fit:cover;border-radius:0}
+.moses-intake .moses-photo-strip .btn,.moses-intake .moses-read-thread{padding:6px 9px;min-height:42px;font-size:.84rem;white-space:normal}
+.moses-intake .moses-read-thread{cursor:pointer;color:#135c50;background:transparent;font-weight:700;border:0;text-decoration:underline;text-underline-offset:3px}
+.moses-inquiry-ticket>.moses-read-thread{display:block;justify-self:start;margin:0 .5rem}
+.moses-photo-viewer{box-sizing:border-box;max-width:96vw;max-height:96vh;max-height:96dvh;width:850px;height:850px;border:0;border-radius:14px;background:#162c29;color:white;padding:12px}
+.moses-photo-viewer[open]{display:grid;grid-template-rows:auto minmax(0,1fr) auto;gap:.75rem}
+.moses-photo-viewer::backdrop{background:#0a1919cc}
+.moses-photo-viewer>div:first-child,.moses-photo-viewer>div:last-child{display:flex;align-items:center;justify-content:center;gap:6px}
+.moses-photo-viewer>div:first-child>div{flex:1;min-width:0;display:grid}
+.moses-photo-viewer>div:first-child>div>*{text-overflow:ellipsis;overflow:hidden;white-space:nowrap;color:white}
+.moses-photo-viewer time{font-size:.8rem}
+.moses-photo-viewer>div:last-child{flex-wrap:wrap}
+.moses-photo-viewer .btn{padding:8px 10px;min-height:42px;font-size:.85rem;border:1px solid #81978e;background:#f2faf5;color:#183834}
+.moses-photo-viewer .btn:focus-visible{outline:3px solid orange;outline-offset:2px}
+.moses-photo-stage{overflow:auto;overscroll-behavior:contain;background:#0c1b19;border-radius:7px;min-width:0;position:relative}
+.moses-photo-stage img{display:block;width:100%;height:100%;object-fit:contain}
+.moses-photo-stage.magnified img{width:220%;height:auto;max-width:none;max-height:none}
+.moses-photo-stage p{position:absolute;inset:0;display:grid;align-content:center;justify-items:center;gap:.6rem;padding:10px;color:white;text-align:center}
+.moses-intake .moses-thread-photos:empty{display:none}
+.moses-intake .moses-reply-origin{display:flex;flex-wrap:wrap;gap:5px 14px;align-items:center;padding:.7rem .8rem;background:#edf5f1;border-radius:10px;color:#21473e;overflow-wrap:anywhere}
+.moses-reply-origin time{font-size:.84rem}
+.moses-intake .moses-thread .moses-mail[data-direction="Sent"]{border-left:4px solid #3775a4;background:#f2f8fe}
+.moses-intake .moses-thread .moses-mail[data-selected=true]{border-left:4px solid #25715c;background:#f0f9f3}
+.moses-thread .moses-mail-files>*{max-width:100%;overflow-wrap:anywhere;white-space:normal}
+.moses-thread .moses-mail-who{gap:2px}
+.moses-thread .moses-mail:not([open]) .moses-mail-who[data-preview]::after{content:attr(data-preview);font-size:.84rem;color:#435851;line-height:1.35}
+.moses-intake .moses-ticket-tags .moses-replied{background:#dcefe6;color:#115742}
+.moses-intake .moses-ticket-tags .moses-unsent{background:#fef0db;color:#773707}
+.moses-intake .moses-inquiry-ticket .moses-earlier{display:grid;gap:.3rem;text-align:left;white-space:normal;overflow-wrap:anywhere;max-width:100%;line-height:1.35}
+.moses-intake .moses-earlier time{font-size:.78rem;color:#586a64;font-weight:500}
+@container (min-width:760px){
+ .moses-intake .moses-inquiry-ticket>.moses-photo-strip,.moses-intake .moses-inquiry-ticket>.moses-read-thread{grid-column:1}
+}
+.moses-intake .moses-reply-origin[hidden]{display:none}
+@media(max-width:550px){
+ .moses-thread .moses-mail>summary{display:grid;grid-template-columns:auto minmax(0,1fr);gap:.25rem .5rem;padding:.65rem}
+ .moses-thread .moses-mail time{grid-column:2;max-width:100%;text-align:left;font-weight:500}
+ .moses-thread .moses-mail-content{padding:.6rem}
+ .moses-thread .moses-mail-who::after{font-weight:450}
+}

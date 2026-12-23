@@ -43,7 +43,8 @@ window.pdsInvoiceTracker=async function(host,fetchJSON,receive,activity=false,fi
     const notice=el('p','','qbh-muted');notice.setAttribute('role','status');
     const tools=el('div','','qbh-toolbar');
     const reminders=window.pdsReminderSwitch('Automatic invoice reminders',data.enabled,value=>change('reminders',value));
-    reminders.title='Automatic reminders start at 7 AM Pacific and recheck every 15 minutes until 5 PM.';
+    reminders.title='For enabled customers with a verified balance. Checks every 15 minutes from 7 AM to 5 PM Pacific.';
+    reminders.append(el('small','2 days before due · Due date · Daily while overdue','qbh-muted'));
     const receiving=window.pdsReminderSwitch('Create QuickBooks item receipts for fully received POs',data.receiving,value=>change('receiving',value));
     for(const control of [reminders,receiving])control.querySelector('input').disabled=!data.connected;
     if(fixedMode!=='po')tools.append(reminders);
@@ -74,6 +75,7 @@ window.pdsInvoiceTracker=async function(host,fetchJSON,receive,activity=false,fi
     body.append(notice);
     const search=el('input',null,'input');search.type='search';search.placeholder='Find invoice, customer, PO or status';search.setAttribute('aria-label',search.placeholder);
     const rows=el('div','','qbh-invoices'),orders=el('div','','qbh-invoices');
+    if(fixedMode==='invoice' && !activity)body.append(el('h3','Open invoices'));
     if(!onlyNumber)body.append(search);
     body.append(rows,orders);
     function termsPanel(card, actions, row){
@@ -137,6 +139,7 @@ window.pdsInvoiceTracker=async function(host,fetchJSON,receive,activity=false,fi
       invoicesButton.setAttribute('aria-pressed',String(mode==='invoice'));poButton.setAttribute('aria-pressed',String(mode==='po'));
       rows.hidden=mode!=='invoice';orders.hidden=mode!=='po';draw();
     }
+    let paymentPanel;
     async function reload(){
       const fresh=await fetchJSON(path);Object.assign(data,fresh);draw();
     }
@@ -217,12 +220,48 @@ window.pdsInvoiceTracker=async function(host,fetchJSON,receive,activity=false,fi
       const total=(items,field)=>items.reduce((sum,r)=>sum+Math.round(Number(r[field]||0)*100),0)/100;
       const invoices=new Map(linked.map(r=>[r.number,r]));
       const verifiedAmounts=new Map(amounts.filter(r=>r.calculation_verified).map(r=>[r.number,r]));
-      function tile(label,value,members,measure='Balance due',field='balance'){
-        const metric=button(label+' · '+value,()=>window.PDSOfficePanels(label,panel=>{
+      function detailsButton(r){
+        return button('Details & history',()=>window.PDSOfficePanels(r.desktop?'QuickBooks #'+r.qb_number:r.number,host=>{
+          host.append(el('h3',r.customer),el('p',r.status+' · '+(r.due?'Due '+r.due:'No due date recorded')));
+          showDue(host,r);
+          if(r.desktop&&(r.po_number||r.terms))host.append(el('p',[r.po_number&&'Customer PO · '+r.po_number,r.terms&&'Terms · '+r.terms].filter(Boolean).join(' · ')));
+          if(data.connected)host.append(billingLink(r));
+          if(r.to.length)host.append(el('p','To '+r.to.join(', ')+(r.cc.length?' · CC '+r.cc.join(', '):'')));
+          if(r.sent)host.append(el('p','Invoice emailed · '+r.sent));
+          for(const h of r.history)host.append(el('p',[new Date(h.at).toLocaleString(),h.subject,h.delivery_status||h.state,'To '+h.to.join(', '),h.cc?.length?'CC '+h.cc.join(', '):''].filter(Boolean).join(' · ')));
+          for(const mark of r.payment_history)host.append(el('p',(mark.paid?'Marked paid':'Reopened')+' · '+mark.actor+' · '+new Date(mark.at).toLocaleString()));
+          if(!['Paid','No balance due'].includes(r.status)){
+            const action=button(r.office_paid?'Reopen tracker invoice':'Mark paid in Doorks',async()=>{
+              if(!confirm(r.office_paid?'Resume tracking this invoice?':'Mark this invoice paid in Doorks and stop its reminders?'))return;
+              action.disabled=true;
+              try{
+                await fetchJSON(path+'/office-payment/'+encodeURIComponent(r.number),{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({paid:!r.office_paid})});
+                await reload();action.replaceWith(el('p',r.office_paid?'Invoice reopened.':'Office marked paid · awaiting Desktop confirmation'));
+              }catch(err){action.disabled=false;host.append(el('p',err.message));}
+            });host.append(action);
+          }
+        }));
+      }
+      function tile(label,value,members,measure='Balance due',field='balance',unconfirmed=[]){
+        const paymentView=field==='amount';
+        function renderPanel(panel){
+          const priorSearch=panel.querySelector('input[type=search]')?.value||'';
+          if(paymentView)paymentPanel=panel;
+          panel.replaceChildren();
           const header=el('div','','pds-breakdown-heading');
-          header.append(el('strong',String(value)),el('span',members.length+' '+(members.length===1?'entry':'entries')));
+          const units=paymentView?['invoice','invoices']:['entry','entries'];
+          header.append(el('strong',String(value)),el('span',members.length+' '+units[members.length===1?0:1]));
           panel.append(header);
-          for(const entry of members){
+          const tickets=[];
+          let filter;
+          if(paymentView && members.length+unconfirmed.length>1){
+            filter=el('input',null,'input');
+            filter.type='search';
+            filter.placeholder='Search customer, invoice or PO';
+            filter.setAttribute('aria-label','Search payments by customer, invoice or PO');
+            panel.append(filter);
+          }
+          const fill=(entry,container,unverified=false)=>{
             const invoice=fixedMode==='invoice',r=invoice?(invoices.get(entry.number)||entry):entry;
             const card=el('article','','pds-breakdown-ticket');
             card.append(documentTitle(r,invoice?'invoice':'po'));
@@ -235,15 +274,20 @@ window.pdsInvoiceTracker=async function(host,fetchJSON,receive,activity=false,fi
               if(invoices.has(r.number))showDue(card,r);
               const saved=verifiedAmounts.get(r.number);
               const primary=field==='balance'?r.balance:entry[field];
-              fact(measure,primary==null?'Awaiting sync':currency(Number(primary)));
-              if(field==='amount')fact('Payment date',entry.date);
+              if(!unverified)fact(measure,primary==null?'Awaiting sync':currency(Number(primary)));
+              if(paymentView && !unverified){
+                if(entry.receipts.length===1)fact('Payment date',entry.date);
+                else for(const p of entry.receipts)fact(p.date,currency(Number(p.amount)));
+              }
               if(saved){
                 fact('Invoice total',currency(Number(saved.total)));
                 fact('Before tax',currency(Number(saved.subtotal)));
                 if(field!=='tax')fact('Sales tax',currency(Number(saved.tax)));
               }
+              else if(paymentView && r.document_total!=null)fact('Invoice total',currency(Number(r.document_total)));
               if(field!=='balance')fact('Balance due',r.balance==null?'Awaiting sync':currency(Number(r.balance)));
-              fact('QuickBooks invoice',r.qb_number);if(r.po_number)fact('Customer PO',r.po_number);if(r.terms)fact('Terms',r.terms);fact('Status',r.status);fact('Due date',r.due);
+              if(!r.desktop)fact('QuickBooks invoice',r.qb_number);
+              fact('Customer PO',r.po_number);fact('Terms',r.terms);fact('Status',r.status);fact('Due date',r.due);
             }else{
               fact('Remaining',r.outstanding);fact('Ordered',r.ordered);fact('Received',r.received);fact('QuickBooks PO',r.reference);
             }
@@ -252,18 +296,49 @@ window.pdsInvoiceTracker=async function(host,fetchJSON,receive,activity=false,fi
             const related=el('div','','pds-ticket-actions'),job=jobButton(r);
             if(job)related.append(job);
             if(invoice && invoices.has(r.number))termsPanel(card,related,r);
-            if(invoice && data.connected && invoices.has(r.number))related.append(billingLink(r));
+            if(paymentView)related.append(detailsButton(r));
+            else if(invoice && data.connected && invoices.has(r.number))related.append(billingLink(r));
             for(const estimate of r.estimates||[]){
               const name=(estimate.source?'Source estimate ':'Job estimate ')+estimate.number+(estimate.total==null?'':' · '+currency(estimate.total));
               related.append(pdfButton(name,'/documents/download/'+encodeURIComponent(estimate.number+'.pdf')+'?inline=1'));
             }
             if(r.external_estimate_id)related.append(pdfButton('Uploaded estimate '+(r.external_estimate_number||''),'/document-vault/pds/'+encodeURIComponent(r.external_estimate_id)+'/file?inline=true'));
             if(related.childElementCount)card.append(related);
-            panel.append(card);
+            container.append(card);
+            if(filter)tickets.push({card,keys:[r.customer,r.number,r.qb_number,r.po_number,r.job_number,r.jobsite,r.status].join(' ').toLowerCase()});
+          };
+          for(const entry of members)fill(entry,panel);
+          if(!members.length)panel.append(el('p',paymentView?'No dated QuickBooks payments in this period.':'No matching documents.'));
+          let pending;
+          if(unconfirmed.length){
+            pending=el('details');
+            pending.append(el('summary','Other closed invoices · all dates ('+unconfirmed.length+')'),
+              el('p','No confirmed QuickBooks payment in this period. Excluded from the total above.','hint'));
+            panel.append(pending);
+            for(const r of unconfirmed)fill(r,pending,true);
           }
-          if(!members.length)panel.append(el('p','No matching documents.'));
-        }));
-        if(metrics.classList.contains('pds-ar-metrics'))metric.replaceChildren(el('span',label),el('strong',String(value)));
+          if(filter){
+            const empty=el('p','No matching invoices.');empty.hidden=true;panel.append(empty);
+            filter.oninput=()=>{
+              const needle=filter.value.trim().toLowerCase();
+              for(const item of tickets)item.card.hidden=!item.keys.includes(needle);
+              if(pending){
+                pending.hidden=!tickets.some(x=>!x.card.hidden && pending.contains(x.card));
+                if(needle)pending.open=!pending.hidden;
+              }
+              empty.hidden=tickets.some(x=>!x.card.hidden);
+            };
+            if(priorSearch){filter.value=priorSearch;filter.oninput();}
+          }
+        }
+        // Reopening an office-marked invoice also refreshes the drawer underneath.
+        if(paymentView && paymentPanel?.isConnected)renderPanel(paymentPanel);
+        else if(paymentView)paymentPanel=null;
+        const metric=button(label+' · '+value,()=>window.PDSOfficePanels(label,renderPanel));
+        if(metrics.classList.contains('pds-ar-metrics')){
+          metric.setAttribute('aria-label',label+' · '+value);
+          metric.replaceChildren(el('span',label),el('strong',String(value)));
+        }
         metrics.append(metric);
       }
       if(fixedMode==='invoice' && !activity){
@@ -276,9 +351,15 @@ window.pdsInvoiceTracker=async function(host,fetchJSON,receive,activity=false,fi
         tile('Past due',open.filter(late).length,open.filter(late));
         const unpaidUnknown=open.filter(r=>r.balance==null);
         if(unpaidUnknown.length)tile('Awaiting sync',unpaidUnknown.length,unpaidUnknown);
-        const payments=linked.flatMap(r=>(r.payments||[]).filter(p=>window.__doorksAcctInPeriod(p.date))
-          .map(p=>({number:r.number,customer:r.customer,amount:p.amount,date:p.date})));
-        tile(periodLabel+' payments received',currency(total(payments,'amount')),payments,'Payment received','amount');
+        const payments=[],unconfirmed=[];
+        for(const r of linked){
+          const dated=(r.payments||[]).filter(p=>p.date && Number(p.amount)>0);
+          const receipts=dated.filter(p=>window.__doorksAcctInPeriod(p.date)).sort((a,b)=>b.date.localeCompare(a.date));
+          if(receipts.length)payments.push({number:r.number,amount:total(receipts,'amount'),date:receipts[0].date,receipts});
+          else if(r.closed && (!dated.length || r.status==='Office marked paid'))unconfirmed.push(r);
+        }
+        payments.sort((a,b)=>b.date.localeCompare(a.date));
+        tile(periodLabel+' payments received',currency(total(payments,'amount')),payments,'Payment received','amount',unconfirmed);
         const period=billedTax.filter(r=>window.__doorksAcctInPeriod(r.date));
         const issued=linked.filter(r=>!r.awaiting_issue && r.invoice_date>='2026-12-01' && window.__doorksAcctInPeriod(r.invoice_date));
         const billed=issued.map(r=>({...r,billed:r.document_total??verifiedAmounts.get(r.number)?.total})).filter(r=>r.billed!=null);
@@ -298,8 +379,8 @@ window.pdsInvoiceTracker=async function(host,fetchJSON,receive,activity=false,fi
       }
       const term=search.value.trim().toLowerCase();
       for(const r of (fixedMode==='po'?[]:fixedMode==='invoice'?linked:[...data.invoices,...native].sort(byDue))){
-        if(onlyNumber && r.number!==onlyNumber || !activity && r.closed && !r.desktop)continue;
-        if(![r.number,r.qb_number,r.customer,r.jobsite,r.status].join(' ').toLowerCase().includes(term))continue;
+        if(onlyNumber && r.number!==onlyNumber || !activity && (r.closed || fixedMode==='invoice' && r.awaiting_issue))continue;
+        if(![r.number,r.qb_number,r.po_number,r.job_number,r.customer,r.jobsite,r.status].join(' ').toLowerCase().includes(term))continue;
         const card=el('article','','qbh-batch-card');
         const title=documentTitle(r,'invoice');
         const actions=el('div','','pds-ticket-actions');
@@ -342,26 +423,7 @@ window.pdsInvoiceTracker=async function(host,fetchJSON,receive,activity=false,fi
           const controls=el('div','','pds-reminder-controls');
           window.pdsInvoiceReminderControls(controls,fetchJSON,r,reload);card.append(controls);
         }
-        actions.prepend(button('Details & history',()=>window.PDSOfficePanels(r.desktop?'QuickBooks #'+r.qb_number:r.number,host=>{
-          host.append(el('h3',r.customer),el('p',r.status+' · '+(r.due?'Due '+r.due:'No due date recorded')));
-          showDue(host,r);
-          if(r.desktop&&(r.po_number||r.terms))host.append(el('p',[r.po_number&&'Customer PO · '+r.po_number,r.terms&&'Terms · '+r.terms].filter(Boolean).join(' · ')));
-          if(data.connected)host.append(billingLink(r));
-          if(r.to.length)host.append(el('p','To '+r.to.join(', ')+(r.cc.length?' · CC '+r.cc.join(', '):'')));
-          if(r.sent)host.append(el('p','Invoice emailed · '+r.sent));
-          for(const h of r.history)host.append(el('p',[new Date(h.at).toLocaleString(),h.subject,h.delivery_status||h.state,'To '+h.to.join(', '),h.cc?.length?'CC '+h.cc.join(', '):''].filter(Boolean).join(' · ')));
-          for(const mark of r.payment_history)host.append(el('p',(mark.paid?'Marked paid':'Reopened')+' · '+mark.actor+' · '+new Date(mark.at).toLocaleString()));
-          if(!['Paid','No balance due'].includes(r.status)){
-            const action=button(r.office_paid?'Reopen tracker invoice':'Mark paid in Doorks',async()=>{
-              if(!confirm(r.office_paid?'Resume tracking this invoice?':'Mark this invoice paid in Doorks and stop its reminders?'))return;
-              action.disabled=true;
-              try{
-                await fetchJSON(path+'/office-payment/'+encodeURIComponent(r.number),{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({paid:!r.office_paid})});
-                await reload();action.replaceWith(el('p',r.office_paid?'Invoice reopened.':'Office marked paid · awaiting Desktop confirmation'));
-              }catch(err){action.disabled=false;host.append(el('p',err.message));}
-            });host.append(action);
-          }
-        })));card.append(actions);rows.append(card);
+        actions.prepend(detailsButton(r));card.append(actions);rows.append(card);
       }
       for(const r of (fixedMode==='invoice'?[]:data.orders)){
         if(onlyNumber && r.number!==onlyNumber || !activity && r.closed)continue;
@@ -393,7 +455,8 @@ window.pdsInvoiceTracker=async function(host,fetchJSON,receive,activity=false,fi
           }
         })));orders.append(card);
       }
-      if(!rows.childElementCount)rows.textContent='No matching sent invoices.';
+      if(!rows.childElementCount)rows.textContent=fixedMode==='invoice' && !activity?
+        (term?'No matching open invoices.':'No open invoices.')+' See payments received for paid invoices.':'No matching sent invoices.';
       if(!orders.childElementCount)orders.textContent='No matching synced purchase orders.';
     }
     search.oninput=draw;select(mode);

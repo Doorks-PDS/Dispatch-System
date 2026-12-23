@@ -53,8 +53,9 @@ def test_restart_after_seven_runs_and_rechecks(monkeypatch):
 def test_no_replaying_earlier_milestones_after_office_contact():
     start = date(2026,12,1)
     dates = tracker.milestones('Net 30', start)
-    # No computer on the 16th. Contacting on the 18th covers the missed halfway reminder.
-    assert schedule.next_contact(dates, date(2026,12,18), [], start) == date(2026,12,18)
+    # Neither a midpoint nor a missed two-day notice causes an off-schedule send.
+    assert schedule.next_contact(dates, date(2026,12,18), [], start) == date(2026,12,29)
+    assert schedule.next_contact(dates, date(2026,12,30), [], start) == date(2026,12,31)
     office = [dict(at='2026-12-18T22:00:00+00:00', state='Accepted')]
     assert schedule.next_contact(dates, date(2026,12,19), office, start) == date(2026,12,29)
     assert schedule.next_contact(dates, date(2026,12,29), office, start) == date(2026,12,29)

@@ -14,14 +14,21 @@ def in_window(now):
     return FIRST_HOUR <= now.astimezone(PACIFIC).hour < END_HOUR
 
 
+def reminder_dates(issued, due):
+    """Only the two-day notice and the due date. Never predate the invoice."""
+    if not issued or not due or due < issued:
+        return []
+    return ([due - timedelta(days=2)] if (due-issued).days > 2 else []) + [due]
+
+
 def next_contact(dates, today, history, last_invoice=None):
-    """Collapse missed milestones into one. A manual contact satisfies older dates too."""
+    """A missed heads-up expires that day. Never backfill it the day before due."""
     if not dates:
         return None
     last = max((datetime.fromisoformat(h["at"]).astimezone(PACIFIC).date() for h in history),
                default=date.min)
     last = max(last, last_invoice or date.min)
-    if last < today and (today > dates[-1] or any(last < day <= today for day in dates)):
+    if last < today and (today >= dates[-1] or today in dates):
         return today
     return next((day for day in dates if day > today), today + timedelta(days=1))
 

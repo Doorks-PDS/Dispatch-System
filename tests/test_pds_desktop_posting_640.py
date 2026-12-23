@@ -141,7 +141,7 @@ def test_single_approved_transaction_round_trip(client, ready, kind, entity, rem
     assert doc.find("RefNumber") is None and doc.findtext("IsToBeEmailed") == "false"
     assert doc.findtext(entity + "LineAdd/ItemRef/ListID") == "hardware"
     if kind == "invoice":
-        assert doc.find("Memo") is None
+        assert doc.findtext("Memo") == "Doorks " + number
     else:
         assert number in doc.findtext("Memo")
     assert poll(client, ticket) is None

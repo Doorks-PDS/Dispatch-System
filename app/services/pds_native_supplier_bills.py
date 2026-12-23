@@ -165,7 +165,7 @@ def _purchase_links(request,record):
 
 def combined(request, record, local_rows, *, remote=None):
     """A read-only, one-bill-per-invoice view. An ambiguous pair is never two payables."""
-    from collections import defaultdict
+    from collections import Counter, defaultdict
     from app.services.sdc_paid_receipts import merchant_key
     if not record or remote is None or remote.get('scope')!=directory.company_scope(record):
         remote = snapshot(request, record)
@@ -181,12 +181,21 @@ def combined(request, record, local_rows, *, remote=None):
             if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='bill_links'").fetchone():
                 known = dict(db.execute("SELECT local,txn FROM bill_links WHERE scope=?", (scope,)))
 
-    def evidence(item,txn):
-        # Never overwrite a posted local number. Preserve both IDs so a receipt
-        # registered before the alias existed cannot become a second purchase.
-        links=aliases.get(txn)
+    def printed(link):
+        return str(link.get('po_number') or '').strip().casefold()
+
+    number_counts=Counter(printed(link) for group in aliases.values() for link in group)
+
+    def evidence(item,txns):
+        # A consolidated bill can cover several orders. Keep all verified PO
+        # identities for receipt review, without choosing a primary PO for it.
+        links=[link for txn in txns for link in aliases.get(txn,())]
         if links:
-            if not item.get('po_number') and not item.get('po_id'):
+            if len(txns)>1:
+                # A reused printed number is insufficient evidence on its own.
+                links=[link if number_counts[printed(link)]==1
+                       else dict(link,po_number='') for link in links]
+            if len(txns)==1 and not item.get('po_number') and not item.get('po_id'):
                 item.update(links[0])
             item['po_aliases']=links
         return item
@@ -217,16 +226,16 @@ def combined(request, record, local_rows, *, remote=None):
             hold('The linked QuickBooks bill is missing or changed.')
             continue
         if not desktop:
-            items.append(evidence(dict(first,source='doorks'),po_txns.get(first.get('po_id'))))
+            items.append(evidence(dict(first,source='doorks'),(po_txns.get(first.get('po_id')),)))
             continue
         bill = desktop[0]
         if bill.get('local_id') and (not local or local_index.get(bill['local_id'])!=first):
             hold('The linked Doorks bill is missing or changed.')
             continue
-        orders=set(bill.get('orders') or [])
-        order_txn=next(iter(orders)) if len(orders)==1 else None
+        orders=tuple(dict.fromkeys(bill.get('orders') or []))
+        order_txn=orders[0] if len(orders)==1 else None
         if not local:
-            items.append(evidence(dict(bill,source='quickbooks',desktop_bill=bill),order_txn))
+            items.append(evidence(dict(bill,source='quickbooks',desktop_bill=bill),orders))
             continue
         exact = same_bill(first,bill) and (bill.get('local_id') or
                     first.get('bill_date') and first['bill_date']==bill.get('bill_date'))
@@ -243,6 +252,6 @@ def combined(request, record, local_rows, *, remote=None):
         items.append(evidence(dict(first,source='both',desktop_bill=bill,balance=bill.get('balance'),
                           payment_status=bill['payment_status'],
                           paid_amount=str(Decimal(str(bill['amount']))-Decimal(str(bill['balance'])))
-                          if bill.get('balance') is not None else None),txn or order_txn))
+                          if bill.get('balance') is not None else None),orders or (txn,)))
     items.sort(key=lambda r:r.get('bill_date') or '', reverse=True)
     return dict(items=items,review=review,synced=remote.get('synced'),scope=scope)

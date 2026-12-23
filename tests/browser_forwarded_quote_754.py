@@ -17,10 +17,12 @@ def check(base,chrome,_):
         page=ctx.new_page()
         page.goto(base+'/ui')
         page.locator('#navReceptionist').click()
-        pin=page.get_by_label('Office PIN')
-        expect(pin).to_have_attribute('type','password')
-        pin.fill(CENTER_PIN)
-        page.get_by_role('button',name='Unlock',exact=True).click()
+        if not api.get(base+'/pds-moses-center/access').json()['unlocked']:
+            pin=page.get_by_label('Office PIN')
+            expect(pin).to_have_attribute('type','password')
+            pin.fill(CENTER_PIN)
+            page.get_by_role('button',name='Unlock',exact=True).click()
+        assert api.get(base+'/pds-moses-center/access').json()['unlocked']
         expect(page.locator('[data-moses-inbox]')).to_be_visible()
         pic=BytesIO()
         Image.new('RGB',(32,24)).save(pic,format='JPEG')
@@ -28,10 +30,11 @@ def check(base,chrome,_):
             body='From: Leslie <customer@example.test>\nCan you quote a new closet for this glass door at 110 Avenue of Sample suite #5?\nThanks\nLeslie Jones\nExample Properties\n22 Other Road',
             files={'name':'entry.jpg','mimeType':'image/jpeg','buffer':pic.getvalue()})).ok
         page.locator('#navReceptionist').evaluate('b=>b.click()')
-        page.get_by_role('button',name='Approve to Estimates').click()
-        page.locator('.moses-queue-tile[data-queue="Office"]').click()
-        page.get_by_role('button',name='Estimates (1)',exact=True).click()
         page.get_by_role('button',name='FW: Quote request',exact=False).click()
+        page.locator('.drawer').last.get_by_text('Edit intake details',exact=True).click()
+        approve=page.locator('.drawer').last.get_by_role('button',name='Approve routing to Estimates')
+        approve.click()
+        expect(approve).to_be_hidden()
         page.get_by_text('Original email and attachments (1)',exact=True).click()
         photo=page.get_by_role('img',name='entry.jpg')
         expect(photo).to_be_visible()

@@ -138,7 +138,8 @@ def timeline(req, db, selected):
         messages.append(dict(original_sender=source.get('original_sender',''), forwarded_by=source.get('forwarded_by',''),
                              pds_forward=source.get('pds_forward',False), moses_cc=row.get('moses_cc',False),
                              direction='Sent' if sender.endswith('@prioritydoors.com') and not source.get('forwarded_by') else 'Received', sender=row['sender'], to=row.get('mail_to', []), subject=row['subject'],
-                             date=row.get('received_at') or row['created'], body=row['body'], files=row['files'], case_id=row['id']))
+                             date=row.get('received_at') or row['created'], body=row['body'], files=source['files'], case_id=row['id'],
+                             cc=row.get('mail_cc', []), folder=row.get('inbox_folder') or row.get('state')))
         receipt = row.get('visit_delivery')
         if row.get('auto_visit') and receipt and receipt.get('receipt'):
             messages.append(dict(direction='Sent',sender=receipt['sender'],to=receipt['to'],subject=receipt['subject'],
@@ -149,7 +150,7 @@ def timeline(req, db, selected):
             if path.is_file():
                 sent = json.loads(path.read_text())
                 if sent.get('case_id') == row['id'] and sent.get('status') == 'submitted' and sent.get('provider_id'):
-                    messages.append(dict(direction='Sent', sender=sent['from'], to=sent['to'], subject=sent['subject'],
+                    messages.append(dict(direction='Sent', sender=sent['from'], to=sent['to'], cc=sent.get('cc', []), subject=sent['subject'],
                                          date=sent['updated_at'], body=sent.get('sent_text',sent['body']), files=[{'name':a['filename']} for a in sent['attachments']]))
     # Historical outbound documents have a reviewed envelope and numbered subject.
     # Display matching correspondence without changing the original delivery record.

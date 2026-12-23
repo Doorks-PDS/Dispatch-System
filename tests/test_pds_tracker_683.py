@@ -8,8 +8,8 @@ from test_pds_desktop_matching_639 import BASE,DAY,accept,begin,catalog,client,c
 from test_pds_qbwc_621 import rpc
 
 
-@pytest.mark.parametrize('terms,days',[('Net 30',[15,28,29,30]),('net10',[5,8,9,10]),('Net 15',[7,13,14,15]),
-                                        ('Net 5',[2,3,4,5]),('Due on Receipt',[0]),('100% materials deposit',[])])
+@pytest.mark.parametrize('terms,days',[('Net 30',[28,30]),('net10',[8,10]),('Net 15',[13,15]),
+                                        ('Net 5',[3,5]),('Net 45',[43,45]),('Due on Receipt',[0]),('100% materials deposit',[])])
 def test_cadence(terms,days):
     start=date(2026,12,4)
     assert [(d-start).days for d in tracker.milestones(terms,start)]==days
@@ -60,7 +60,7 @@ def test_invoice_reminders_from_balance_receipts(client,ready,tmp_path,monkeypat
     snap=dict(kind='invoice',workspace='pds',number=number,customer='Fixture',to_recipients=['ap@example.test'],
               cc_recipients=['office@example.test'],reply_to='office@example.test',pdf_sha256=hashlib.sha256(pdf).hexdigest())
     snap['from']='pds@example.test'
-    (tmp_path/'moses_pds_document_delivery_actions.json').write_text(json.dumps([dict(snapshot=snap,state='sent',completed_at=(now-timedelta(days=15)).isoformat())]))
+    (tmp_path/'moses_pds_document_delivery_actions.json').write_text(json.dumps([dict(snapshot=snap,state='sent',completed_at=(now-timedelta(days=28)).isoformat())]))
     monkeypatch.setenv('MOSES_PDS_DOCUMENT_SEND_ENABLED','true')
     monkeypatch.setattr(transport,'ready',lambda *_:None)
     sent=[]
@@ -119,7 +119,7 @@ def test_invoice_reminders_from_balance_receipts(client,ready,tmp_path,monkeypat
     assert 'QuickBooks #683' in sent[0][0]['subject'] and 'QuickBooks #683' in sent[0][0]['text']
     assert sent[0][0]['to']==snap['to_recipients'] and sent[0][0]['cc']==['invoice@prioritydoors.com','office@prioritydoors.com']
     assert client.get(BASE+'/tracker').json()['invoices'][0]['history'][0]['cc']==sent[0][0]['cc']
-    now+=timedelta(days=16)
+    now+=timedelta(days=3)
     tracker.morning_batch(background)
     assert len(sent)==1  # Stale balance.
     assert client.put(policy,json={'enabled':False}).is_success

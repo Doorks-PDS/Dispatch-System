@@ -20,6 +20,7 @@ from app.services import pds_desktop_directory as directory
 from app.services import pds_desktop_numbers as numbers
 from app.services import pds_desktop_items as items
 from app.services import pds_desktop_posting as posting
+from app.services import pds_work_order_header as work_header
 from app.services import pds_desktop_invoice_terms as invoice_terms
 from app.services.pds_qbo_connection import DEFAULT_SESSION_SECRET, _durable_path
 
@@ -289,7 +290,7 @@ def _rpc(request, method, args):
                 return unauthorized[method]
             if session.get('expires', 0) > now and session.get('stage') in ('new', 'requested', 'page_ready', 'page_requested', 'lookup_ready', 'lookup_requested',
                     'terms_check_ready', 'terms_check_requested', 'terms_mod_ready', 'terms_mod_requested',
-                    'post_check_ready', 'post_check_requested', 'post_add_ready', 'post_add_requested', 'master_check_ready', 'master_check_requested', 'master_add_ready', 'master_add_requested', 'balance_ready', 'balance_requested', 'ar_ready', 'ar_requested', 'ap_ready', 'ap_requested', 'estimate_ready', 'estimate_requested', 'bill_ready', 'bill_requested', 'receipt_query_ready', 'receipt_query_requested', 'receipt_add_ready', 'receipt_add_requested'):
+                    'post_header_ready', 'post_header_requested', 'post_check_ready', 'post_check_requested', 'post_add_ready', 'post_add_requested', 'master_check_ready', 'master_check_requested', 'master_add_ready', 'master_add_requested', 'balance_ready', 'balance_requested', 'ar_ready', 'ar_requested', 'ap_ready', 'ap_requested', 'estimate_ready', 'estimate_requested', 'bill_ready', 'bill_requested', 'receipt_query_ready', 'receipt_query_requested', 'receipt_add_ready', 'receipt_add_requested'):
                 return ['', 'none']
             ticket = str(uuid4())
             record['session'] = {'token': _digest(ticket), 'expires': now + SESSION_SECONDS, 'stage': 'new'}
@@ -312,7 +313,7 @@ def _rpc(request, method, args):
         if method == 'sendRequestXML':
             if session['stage'] not in ('new', 'requested', 'page_ready', 'page_requested', 'lookup_ready', 'lookup_requested',
                     'terms_check_ready', 'terms_check_requested', 'terms_mod_ready', 'terms_mod_requested',
-                    'post_check_ready', 'post_check_requested', 'post_add_ready', 'post_add_requested', 'master_check_ready', 'master_check_requested', 'master_add_ready', 'master_add_requested', 'balance_ready', 'balance_requested', 'ar_ready', 'ar_requested', 'ap_ready', 'ap_requested', 'estimate_ready', 'estimate_requested', 'bill_ready', 'bill_requested', 'receipt_query_ready', 'receipt_query_requested', 'receipt_add_ready', 'receipt_add_requested'):
+                    'post_header_ready', 'post_header_requested', 'post_check_ready', 'post_check_requested', 'post_add_ready', 'post_add_requested', 'master_check_ready', 'master_check_requested', 'master_add_ready', 'master_add_requested', 'balance_ready', 'balance_requested', 'ar_ready', 'ar_requested', 'ap_ready', 'ap_requested', 'estimate_ready', 'estimate_requested', 'bill_ready', 'bill_requested', 'receipt_query_ready', 'receipt_query_requested', 'receipt_add_ready', 'receipt_add_requested'):
                 return ''
             if ntpath.normcase(args.get('strCompanyFileName', '')) != ntpath.normcase(record['file']):
                 record['error'] = WRONG_FILE
@@ -337,6 +338,10 @@ def _rpc(request, method, args):
                     xml = receipts.transmit(record, session)
                 elif stage.startswith(('master_', 'balance_')):
                     xml = masters.transmit(request, record, session)
+                elif stage == 'post_header_requested':
+                    return ''
+                elif stage == 'post_header_ready':
+                    xml = work_header.transmit(request,record,session)
                 elif stage.startswith('post_'):
                     if stage == 'post_add_requested':
                         return ''
@@ -397,8 +402,9 @@ def _rpc(request, method, args):
             session.update(last_response=digest,last_progress=progress,expires=now+SESSION_SECONDS)
             _store(path,record)
             return progress
-        if session['stage'] in ('post_check_requested','post_add_requested','terms_check_requested','terms_mod_requested'):
-            module = invoice_terms if session['stage'].startswith('terms_') else posting
+        if session['stage'] in ('post_header_requested','post_check_requested','post_add_requested','terms_check_requested','terms_mod_requested'):
+            module = (work_header if session['stage']=='post_header_requested' else
+                      invoice_terms if session['stage'].startswith('terms_') else posting)
             progress = module.consume(request, record, session, response, args.get('hresult'))
             if progress == '100' and _next_work(request, record, session):
                 progress = '90'

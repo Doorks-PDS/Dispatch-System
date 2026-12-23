@@ -1142,13 +1142,13 @@ def consume(request, record, session, response, hresult):
             ):
                 raise ValueError("Invoice identity changed.")
             amount = money(ret.findtext("BalanceRemaining"))
+            # Apply the same receipt checks on individual and batch invoice reads.
+            from app.services.pds_native_receivables import applied_payments
+            subtotal = ret.findtext("Subtotal")
             payments = []
-            for link in ret.findall("LinkedTxn"):
-                if link.findtext("TxnType") == "ReceivePayment":
-                    day = date.fromisoformat(link.findtext("TxnDate") or "").isoformat()
-                    payments.append(
-                        dict(date=day, amount=money(abs(Decimal(link.findtext("Amount") or "NaN"))))
-                    )
+            if subtotal:
+                total = Decimal(money(subtotal)) + Decimal(money(ret.findtext("SalesTaxTotal") or "0"))
+                payments = applied_payments(ret, total, Decimal(amount))
             from app.services.pds_paid_invoices import settled_amount
             row.update(balance=amount, payments=payments, as_of=directory.now(), error="",
                        settled_amount=settled_amount(ret, amount, payments))

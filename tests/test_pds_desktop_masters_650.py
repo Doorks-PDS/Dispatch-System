@@ -248,7 +248,9 @@ def test_invoice_payment_balance_roundtrip(client, ready):
         ret = element(
             rs, "InvoiceRet", dict(fields, BalanceRemaining=balance, CustomerRef={"ListID": party})
         )
-        element(ret, "LinkedTxn", dict(TxnType="ReceivePayment", TxnDate=DAY, Amount="-"+payment))
+        # Repeated links in a single invoice response must count only once.
+        for _ in range(2):
+            element(ret, "LinkedTxn", dict(TxnID="receipt-1", TxnType="ReceivePayment", TxnDate=DAY, Amount="-"+payment))
         assert accept(client, ticket, rs) == "100"
         close(client, ticket)
         rec = json.loads((client.app.state.data_dir / "pds_quickbooks_desktop.json").read_text())["items"]
