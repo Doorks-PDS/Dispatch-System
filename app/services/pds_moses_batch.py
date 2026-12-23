@@ -18,7 +18,7 @@ from app.services import pds_desktop_directory as directory, pds_document_brief 
 from app.services import pds_document_queue as queue, pds_estimate_progress, pds_field_parts
 from app.services import pds_invoice_card, pds_job_pages, pds_supplier_quote_needs as pricing_flags
 from app.services.file_transaction import file_transaction, atomic_write_text
-from app.services.pds_document_activity import _linked_job
+from app.services.pds_document_activity import _approved, _linked_job, read_approval_items
 from app.services.pds_quote_followup import has_scope
 from app.services.pds_roles import OFFICE_ROLES
 from app.services.pds_lead_customer import account_candidate
@@ -195,9 +195,33 @@ def record_upload(request, kind, number, version, uploaded, method="upload"):
     return {"uploaded": uploaded and method=="upload", "method": method if uploaded else ""}
 
 
+def invoice_estimates(job, estimates, approvals):
+    """Use itemized quotes for this job. A follow-up quote is not the completed work."""
+    options = {}
+    for doc in estimates:
+        number = doc["number"]
+        if not doc.get("items") or not re.fullmatch(r"RE[0-9]+", number):
+            continue
+        if job.get("customer_id") and doc.get("customer_id") not in (None, "", job["customer_id"]):
+            continue
+        linked = _linked_job(doc, [job])
+        if not linked:
+            continue
+        approved = _approved("estimate", number, linked, approvals)
+        explicit = "approved" in approvals.get("estimate:" + number, {})
+        if explicit and not approved:
+            continue
+        if (re.search(r"complete\s*/\s*quote", job.get("status") or "", re.I)
+                and number == job.get("sent_quote_number") and not explicit):
+            continue
+        options[number] = approved
+    return options
+
+
 def rows(request, saved=False, *, focus=None):
     guard(request)
     jobs, work, links, sent, deposits = snapshot(request)
+    approvals = None
     uploads = read_packet(upload_log(request))
     def upload_fields(doc):
         events = uploads.get(doc["type"] + "/" + doc["number"], [])
@@ -287,6 +311,11 @@ def rows(request, saved=False, *, focus=None):
                              ("recommendations","additional_recommendations","parts_required","tech_notes")))
             if kind=="estimate" and has_scope(str(job.get("recommendations") or "").strip()): has_notes=True
             estimate_sources = {e["number"]:signature(e) for e in links[ident,"estimate"]} if kind=="invoice" else {}
+            choices = {}
+            if estimate_sources:
+                if approvals is None:
+                    approvals = read_approval_items(request)
+                choices = invoice_estimates(job, links[ident,"estimate"], approvals)
             source_docs = unsent + ([None] if not unsent or multi and plan["saved"] < plan["required"] else [])
             for doc in source_docs:
                 if not saved and archive_only and (not doc or doc["number"]!=packet.get("number")):
@@ -314,7 +343,10 @@ def rows(request, saved=False, *, focus=None):
                     issues.extend(supplier_holds)
                 if doc or packet:
                     issues.extend(blockers(editor))
-                if not doc and packet.get("quoted_version") and packet["quoted_version"]!=estimate_sources.get(editor.get("source_estimate_number")):
+                source_number = editor.get("source_estimate_number")
+                if not doc and kind=="invoice" and source_number and source_number not in choices:
+                    issues.append("The source estimate is no longer available for this job. Review the invoice source.")
+                elif not doc and packet.get("quoted_version") and packet["quoted_version"]!=estimate_sources.get(source_number):
                     issues.append("The source estimate changed. Verify the remaining lines and prices.")
                 if multi and not doc: issues.append("Choose the next estimate scope in the job editor.")
                 if not doc and not packet and not has_notes: issues.append("Enter field notes or prepare manually.")
@@ -342,14 +374,24 @@ def rows(request, saved=False, *, focus=None):
                 if uploaded: phase=handoff["receipt_bucket"]
                 rev = signature([estimate_sources,key,number,doc,packet,accounts[cid],bool(upload),multi,needs,job.get("quote_assigned_to"),job.get("invoice_assigned_to")])
                 if kind=="invoice" and not doc:
+                    # Keep/blank applies only to the exact estimates reviewed. New or
+                    # revised quotes must be offered before a batch can issue a PDF.
+                    choice_version = signature({n: [estimate_sources[n], approved] for n, approved in choices.items()})
+                    pending_choice = bool(packet and choices and not source_number and
+                                          packet.get("independent_version") != choice_version)
+                    if pending_choice and not deferred:
+                        phase = "Needs review"
+                    invoice.update(estimate_pending=pending_choice, estimate_version=choice_version,
+                                   approved_estimates=[n for n, approved in choices.items() if approved])
                     invoice["terms_version"]=signature([cid,customer_terms.get(cid,"")])
                     invoice["tax_version"]=signature(job.get("tax_rate"))
-                    rev=signature([rev,invoice["terms_version"],invoice["tax_version"],issues])
-                    invoice["verify_lines"]=bool(packet and not deferred and not upload and not archive_only
+                    rev=signature([rev,invoice["terms_version"],invoice["tax_version"],issues,choice_version])
+                    invoice["verify_lines"]=bool(packet and not pending_choice and not deferred and not upload and not archive_only
                                                 and not blockers(editor) and pds_invoice_card.can_verify_lines(issues,editor))
                 board_document=bool(doc and (not archive_only or packet.get("number")==number))
                 delivery_lane=("Ready to upload" if upload else "Ready to email") if board_document and not uploaded and not issues else ""
-                result.append(dict(delivery_lane=delivery_lane,can_stage=bool(packet and not doc and not deferred and not issues),
+                resolved = not invoice.get("estimate_pending")
+                result.append(dict(delivery_lane=delivery_lane,can_stage=bool(packet and not doc and not deferred and not issues and resolved),
                     job_id=ident,job_number=job.get("job_number"),customer=job.get("customer"),kind=kind,number=number,
                     address=job.get("address") or job.get("service_address") or job.get("jobsite_address") or "",
                     **handoff, **invoice, form_dates=form_dates, archive_only=archive_only, source_estimate_number=editor.get("source_estimate_number",""), customer_po=editor.get("po_number") or job.get("po_number") or "",
@@ -360,8 +402,8 @@ def rows(request, saved=False, *, focus=None):
                     billing_id=billing_id,deferred=deferred,paperwork_changed=bool(doc and packet.get("number")==number and packet.get("source")!=key),
                     source=key,revision=rev,packet_version=signature(packet),bucket=phase,draft=bool(packet),scope=editor.get("work",""),parts=material_summary(editor),followups=editor.get("followups",[]),
                     supplier_holds=supplier_holds,issues=list(dict.fromkeys(issues)),qb=bool(accounts[cid]),upload=bool(upload),multi=bool(multi),
-                    email_ready=bool((doc or packet) and not issues and accounts[cid] and not upload and not uploaded and not deferred and not archive_only),
-                    previous_scope=prior_scope,estimate_choices=[e["number"] for e in links[ident,"estimate"]] if kind=="invoice" else []))
+                    email_ready=bool((doc or packet) and resolved and not issues and accounts[cid] and not upload and not uploaded and not deferred and not archive_only),
+                    previous_scope=prior_scope,estimate_choices=list(choices)))
     if saved and not (focus and focus[0]):
         # Standalone native documents have no calendar queue. Open them in the normal document editor.
         represented={(row["kind"],row["number"]) for row in result if row["number"]}
@@ -686,12 +728,33 @@ def save(request,kind,job_id,revision,editor,review, *, personal=False):
         raise HTTPException(422,"Draft fields must have valid text and numbers.") from exc
     if size>384000 or not isinstance(items,list) or len(items)>500 or any(not isinstance(item,dict) for item in items):
         raise HTTPException(422,"Draft exceeds the document size limit.")
-    with file_transaction(path):
+    with file_transaction(path), file_transaction(request.app.state.documents_store.index_path):
         row=locate(request,kind,job_id,"",revision,saved=True)
         packet=current_packet(queue.job_index(request)[job_id],kind,path)
         packet["edited"]=True
         if not packet.get("editor"):raise HTTPException(409,"Prepare this draft first.")
-        allowed=("work","items","date","completed_by","terms","po_number","address","service_address","reference","tax_rate","tax_exemption","ship_to","source_estimate_number")
+        if kind == "invoice" and "source_estimate_number" in editor:
+            number = editor["source_estimate_number"]
+            if number == "":
+                packet["editor"].pop("source_estimate_number", None)
+                packet.pop("quoted_version", None)
+                packet["independent_version"] = row["estimate_version"]
+                packet["terms_version"] = row["terms_version"]
+            elif not isinstance(number, str) or number not in row["estimate_choices"]:
+                raise HTTPException(409,"Choose a current estimate for this job and customer.")
+            else:
+                estimate = request.app.state.documents_store.get_document(number + ".pdf") or {}
+                if (estimate.get("type") != "estimate" or estimate.get("number") != number or
+                        not _linked_job(estimate, [queue.job_index(request)[job_id]])):
+                    raise HTTPException(409,"The source estimate changed. Refresh the board.")
+                if packet["editor"].get("source_estimate_number") != number or not packet.get("quoted_version"):
+                    if not documents.remaining_lines(request, number, None)["items"]:
+                        raise HTTPException(409, "No remaining estimate lines are available.")
+                    packet["quoted_version"] = signature(estimate)
+                    packet.pop("terms_version", None)
+                packet["editor"]["source_estimate_number"] = number
+                packet.pop("independent_version", None)
+        allowed=("work","items","date","completed_by","terms","po_number","address","service_address","reference","tax_rate","tax_exemption","ship_to")
         packet["editor"].update({k:v for k,v in editor.items() if k in allowed})
         if review:
             if kind=="estimate" and any(issue.startswith("Supplier pricing") for issue in row["issues"]):
@@ -701,7 +764,8 @@ def save(request,kind,job_id,revision,editor,review, *, personal=False):
             if blockers(packet["editor"]):raise HTTPException(422,"Complete the description, line items, tax and preparer before marking reviewed.")
             if packet.get("quoted_version"):
                 estimate=request.app.state.documents_store.get_document(str(packet["editor"].get("source_estimate_number") or "")+".pdf") or {}
-                if not _linked_job(estimate,[queue.job_index(request)[job_id]]) or estimate.get("type")!="estimate":
+                if (not _linked_job(estimate,[queue.job_index(request)[job_id]]) or estimate.get("type")!="estimate"
+                        or estimate.get("number") not in row["estimate_choices"]):
                     raise HTTPException(409,"Select a current estimate for this job.")
                 packet["quoted_version"]=signature(estimate)
             if packet.get("terms_version"):packet["terms_version"]=row["terms_version"]
@@ -728,6 +792,8 @@ def confirm_paperwork(request,kind,job_id,number,revision):
 def stage_delivery(request,kind,job_id,number,revision,*,verified_lines=False):
     guard(request,True)
     row=locate(request,kind,job_id,number,revision,saved=True)
+    if row.get("estimate_pending"):
+        raise HTTPException(409,"Open this invoice and choose a linked estimate or keep the current draft.")
     if verified_lines and (number or kind!="invoice" or not row.get("verify_lines")):
         raise HTTPException(409,"Review the current invoice before confirming the charges.")
     if not number and not row["can_stage"] and not verified_lines:

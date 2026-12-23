@@ -1,0 +1,114 @@
+diff --git a/static/app.js b/static/app.js
+index 811..812
+--- a/static/app.js
++++ b/static/app.js
+@@ -20509,0 +20510,9 @@
++      function preserveInvoiceTax(exemption){
++        if(['tribal','government'].includes(exemption)){
++          dom.taxRateSelect.value=exemption;dom.taxRateCustom.style.display='none';
++        }
++        // Cancel any pending address lookup, just as a manual tax edit would.
++        if(getCurrentTaxRateValue()!=='')dom.taxRateCustom.dispatchEvent(new Event('input'));
++      }
++      const boardInvoice=docType==='invoice'?ctx.batchDraft?.row:null;
++      let independentChoice=false,saveBoardDraft=null;
+@@ -20520,0 +20530,7 @@
++        if(boardInvoice){
++          // Keep the previously edited lines. Fetch remaining lines only on a new selection.
++          const number=restored.source_estimate_number;
++          if(number)invoiceSource={number,filename:number+'.pdf'};
++          if(restored.service_address)dom.address.value=restored.service_address;
++          preserveInvoiceTax(restored.tax_exemption);
++        }
+@@ -20523 +20539 @@
+-        const {row,packet}=ctx.batchDraft;
++        const {row}=ctx.batchDraft;
+@@ -20533,0 +20550,7 @@
++        const persistBoard=async()=>{
++          const editor=buildCurrentDocPayloadForExport();
++          editor.tax_rate=getCurrentTaxRateValue()===''?null:Number(getCurrentTaxRateValue());
++          if(boardInvoice && !invoiceSource && independentChoice)editor.source_estimate_number='';
++          await window.PDSBillingBoard.api(window.PDSBillingBoard.url(row)+(row.personal?'?personal=true':''),{revision:row.revision,editor,reviewed:checked.checked},'PUT');
++        };
++        if(boardInvoice)saveBoardDraft=persistBoard;
+@@ -20537,3 +20560 @@
+-            const editor=buildCurrentDocPayloadForExport();editor.tax_rate=getCurrentTaxRateValue()===''?null:Number(getCurrentTaxRateValue());
+-            if(!invoiceSource && packet.editor.source_estimate_number)editor.source_estimate_number=packet.editor.source_estimate_number;
+-            await window.PDSBillingBoard.api(window.PDSBillingBoard.url(row)+(row.personal?'?personal=true':''),{revision:row.revision,editor,reviewed:checked.checked},'PUT');
++            await persistBoard();
+@@ -20571 +20592 @@
+-      let waitForBilling=null;
++      let waitForBilling=null, startOfficeInvoice=null;
+@@ -20573 +20594 @@
+-         !ctx.mosesOfficeDraft && !ctx.mosesDraft && !ctx.externalEstimate && !ctx.queueDraft){
++         (!ctx.mosesOfficeDraft || docType==='invoice') && !ctx.mosesDraft && !ctx.externalEstimate && !ctx.queueDraft){
+@@ -20587 +20608 @@
+-        let manualBilling=Boolean(ctx.batchDraft), automatic=new Map(), initialIndependent=null;
++        let manualBilling=Boolean(ctx.batchDraft || ctx.mosesOfficeDraft), automatic=new Map(), initialIndependent=null;
+@@ -20643,2 +20664,7 @@
+-          window.PdsDocumentWorkspace.linkedChoices(linkHost,{job,api:apiListDocuments,linked:pdsLinkedEstimateCandidates,current:invoiceSource,jobApproved:isApprovedEstimateJob(job),approval:()=>fetchJSON('/document-approvals'),offer:()=>{
+-            if(offeredSource||editorChanged||ctx.helperPrefill?.scopeText||ctx.sourceFormId||ctx.spokenInvoice||ctx.batchDraft)return false;
++          const keepDraft=()=>{
++            invoiceSource=null;independentChoice=true;
++            linkedState.value='';linkedState.dispatchEvent(new Event('change'));
++          };
++          window.PdsDocumentWorkspace.linkedChoices(linkHost,{job,board:boardInvoice,
++            keep:boardInvoice||ctx.mosesOfficeDraft?keepDraft:undefined,api:apiListDocuments,linked:pdsLinkedEstimateCandidates,current:invoiceSource,jobApproved:isApprovedEstimateJob(job),approval:()=>fetchJSON('/document-approvals'),offer:()=>{
++            if(offeredSource||editorChanged||ctx.helperPrefill?.scopeText||ctx.sourceFormId||ctx.spokenInvoice)return false;
+@@ -20646 +20672 @@
+-          },blank:()=>{++generation;manualBilling=true;automatic.clear();items=[createDocLineItem({})];dom.work.value='';generatedWork=null;renderItems();},apply:async doc=>{
++          },blank:()=>{if(boardInvoice)keepDraft();++generation;manualBilling=true;automatic.clear();items=[createDocLineItem({})];dom.work.value='';generatedWork=null;renderItems();},apply:async doc=>{
+@@ -20655 +20681 @@
+-            invoiceSource=doc;linkedState.value='estimate';linkedState.dispatchEvent(new Event('change'));
++            invoiceSource=doc;independentChoice=false;linkedState.value='estimate';linkedState.dispatchEvent(new Event('change'));
+@@ -20658,2 +20684,4 @@
+-            if(doc.po_number&&!/^PO-\d{5,}$/i.test(doc.po_number))dom.po.value=doc.po_number;
+-            if(doc.ship_to)dom.ship.value=doc.ship_to;
++            // Do not carry fields from a different estimate when switching sources.
++            dom.po.value=doc.po_number&&!/^PO-\d{5,}$/i.test(doc.po_number)?doc.po_number:(initialIndependent?.po??pdsCustomerPO(job));
++            dom.ship.value=doc.ship_to||(initialIndependent?.ship??billingOf(billingCustomer()));
++            syncBill(false);
+@@ -20661 +20689 @@
+-            window.PdsEstimateDefaults.setTerms(dom.terms,quotedTerms||initialIndependent.terms||account.terms());
++            window.PdsEstimateDefaults.setTerms(dom.terms,quotedTerms||initialIndependent?.terms||account.terms());
+@@ -20663 +20691,5 @@
+-            if(['tribal','government'].includes(doc.tax_exemption))dom.taxRateSelect.value=doc.tax_exemption;
++            else if(initialIndependent){
++              dom.taxRateSelect.value=initialIndependent.tax;dom.taxRateCustom.value=initialIndependent.custom;
++              dom.taxRateCustom.style.display=initialIndependent.tax==='__custom__'?'block':'none';
++            }else setTaxRateValue(job.tax_rate??'');
++            preserveInvoiceTax(doc.tax_exemption);
+@@ -20673 +20705 @@
+-            dom.type.disabled=false;linkedState.value='';linkedState.dispatchEvent(new Event('change'));renderItems();drawOptions();
++            dom.type.disabled=!!boardInvoice;keepDraft();renderItems();drawOptions();
+@@ -20676 +20708 @@
+-        drawOptions();
++        if(ctx.mosesOfficeDraft)startOfficeInvoice=drawOptions;else drawOptions();
+@@ -20686 +20718 @@
+-        if(!ctx.helperPrefill?.autoFill && !ctx.spokenInvoice?.completed_work &&
++        if(!boardInvoice && !ctx.mosesOfficeDraft && !ctx.helperPrefill?.autoFill && !ctx.spokenInvoice?.completed_work &&
+@@ -20854 +20886,5 @@
+-        const snapshot=()=>({type:dom.type.value,saveKey,values:Object.fromEntries(fields().map(n=>[n.id,n.value])),items,customerId:account.id(),tax:getCurrentTaxRateValue()});
++        const snapshot=()=>({type:dom.type.value,saveKey,
++          ...(boardInvoice?{source:invoiceSource?.number??(independentChoice?'':null)}:{}),
++          ...(startOfficeInvoice && invoiceSource?{estimate:{number:invoiceSource.number,filename:invoiceSource.filename,
++            items:invoiceSource.items,work:invoiceSource.work,reference:invoiceSource.reference}}:{}),
++          values:Object.fromEntries(fields().map(n=>[n.id,n.value])),items,customerId:account.id(),tax:getCurrentTaxRateValue()});
+@@ -20857 +20893,7 @@
+-          setTaxRateValue(d.tax);items=d.items;renderItems();};
++          const exemption=dom.taxRateSelect.selectedOptions[0]?.dataset.exemption;
++          setTaxRateValue(d.tax);
++          if(startOfficeInvoice){
++            if(d.estimate){invoiceSource=d.estimate;dom.type.disabled=true;}
++            preserveInvoiceTax(exemption);
++          }
++          items=d.items;renderItems();};
+@@ -20860 +20902 @@
+-        const guard=window.pdsEditorExit(card,ctx.editorContext||JSON.stringify(parts),snapshot,restore,fetchJSON,!!ctx.editorContext);
++        const guard=window.pdsEditorExit(card,ctx.editorContext||JSON.stringify(parts),snapshot,restore,fetchJSON,!!ctx.editorContext,saveBoardDraft);
+@@ -20861,0 +20904,5 @@
++        if(startOfficeInvoice){
++          await guard.ready;
++          if(!card.isConnected)return;
++          startOfficeInvoice();
++        }

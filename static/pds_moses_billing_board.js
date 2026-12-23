@@ -340,6 +340,10 @@
           row.prepared_by && row.prepared_by!==row.created_by && 'Prepared by '+row.prepared_by,
           row.updated_by && row.updated_by!==row.created_by && 'Updated by '+row.updated_by,stamp(row.updated_at)].filter(Boolean);
         if(metadata.length)card.append(el('small',metadata.join(' · '),'hint'));
+        if(row.estimate_pending && !row.deferred){
+          const quotes=row.approved_estimates.length?row.approved_estimates:row.estimate_choices;
+          card.append(el('p','Open invoice to review '+quotes.join(', ')+' or keep the current draft.','billing-board-flag'));
+        }
         if(dates.length>1){
           const history=el('details');history.append(el('summary','Field form dates'),el('small',dates.map(dateLabel).join(' · ')));card.append(history);
         }

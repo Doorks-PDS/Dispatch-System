@@ -1,7 +1,9 @@
-window.pdsEditorExit=function(host,context,serialize,restore,api,resume=false){
+window.pdsEditorExit=function(host,context,serialize,restore,api,resume=false,saveBoardDraft=null){
   const url='/pds-purchase-orders/editor-drafts/'+encodeURIComponent(context);
   let baseline=JSON.stringify(serialize()),version='',finished=false;
-  const init=api(url).then(saved=>{
+  // A board invoice has one shared draft. Never load or save the separate
+  // Dispatch recovery copy against it, even when both reference the same job.
+  const init=saveBoardDraft?Promise.resolve(true):api(url).then(saved=>{
     version=saved.version||'';
     if(saved.content&&host.isConnected&&!host.hidden&&!finished&&(resume||window.confirm('Resume your saved draft for this editor?'))){
       restore(saved.content);baseline=JSON.stringify(serialize());
@@ -16,8 +18,8 @@ window.pdsEditorExit=function(host,context,serialize,restore,api,resume=false){
     if(!await init)throw Error('Draft storage could not be loaded. Keep editing and retry.');
     if(finished)throw Error('This editor has already closed.');
     const content=serialize(), snapshot=JSON.stringify(content);
-    const saved=await write(content);
-    version=saved.version;
+    if(saveBoardDraft)await saveBoardDraft();
+    else version=(await write(content)).version;
     baseline=snapshot;
     document.dispatchEvent(new Event('pds-job-work-changed'));
   }
