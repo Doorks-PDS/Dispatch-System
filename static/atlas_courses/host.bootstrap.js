@@ -16,6 +16,6 @@
   const version=initial.course.version;
   window.AtlasBundle={release:D.release,locales:D.locales,ui:D.ui,courses:{[locale]:initial.course},initial};
   window.AtlasHost={getCourse:loc=>api('courses/'+encodeURIComponent(id)+'?locale='+encodeURIComponent(loc)),saveModule:(mid,answer,practiceReviewed)=>api('courses/'+encodeURIComponent(id)+'/modules/'+encodeURIComponent(mid),{version,answer,practiceReviewed}),submitFinal:(responses,requestId)=>api('courses/'+encodeURIComponent(id)+'/assessment',{version,responses,requestId})};
-  const script=document.createElement('script');script.src='/static/atlas_courses/player.i18n.js';script.onerror=()=>{view.textContent=ui.hostError;};document.body.append(script);
+  const script=document.createElement('script');script.src='/static/atlas_courses/player.i18n.js?v=business1';script.onerror=()=>{view.textContent=ui.hostError;};document.body.append(script);
  }catch(e){view.replaceChildren();const h=document.createElement('h1');h.id='view-title';h.textContent=ui.hostError;view.append(h);const a=document.createElement('a');a.href='/learning';a.textContent=ui.account;view.append(a);}
 })();

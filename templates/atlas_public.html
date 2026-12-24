@@ -14,9 +14,13 @@
   <meta property="og:image" content="https://dispatch-system-pl8q.onrender.com{{ '/static/atlas_courses/workshop.webp' if page == 'learning' else '/static/atlas_hero_mountains.webp' }}">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="stylesheet" href="/static/atlas_storefront_612.css?v=806">
-  {% if page == 'learning' %}<link rel="stylesheet" href="/static/atlas_courses/catalog.css?v=806">{% endif %}
+  {% if page == 'learning' %}<link rel="stylesheet" href="/static/atlas_courses/catalog.css?v=business1">{% endif %}
   <link rel="stylesheet" href="/static/atlas_moses_public.css">
+  {% if page == 'learning' %}
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"CollectionPage","name":"Atlas Learning Center","description":"Business AI workshops, self-paced courses and instructor-led training.","publisher":{"@type":"Organization","name":"Saddleback Design Co."}}</script>
+  {% else %}
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Atlas","applicationCategory":"BusinessApplication","operatingSystem":"Web","description":"Custom business software built around service workflows, existing records, scheduling, documents, inventory and reporting.","publisher":{"@type":"Organization","name":"Saddleback Design Co."}}</script>
+  {% endif %}
   <script defer src="/static/atlas_storefront_612.js?v=806"></script>
   <script defer src="/static/atlas_moses_public.js?v=788"></script>
 <link rel="stylesheet" href="/static/sdc_navigation.css?v=711"><script defer src="/static/sdc_navigation.js?v=784"></script></head>

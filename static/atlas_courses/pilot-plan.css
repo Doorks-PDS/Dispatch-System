@@ -1,0 +1,62 @@
+.pilot-plan { margin: 1.3rem 0; color: #193c30; line-height: 1.45; }
+.pilot-plan *, .pilot-plan *::before, .pilot-plan *::after { box-sizing: border-box; min-width: 0; }
+.pilot-plan #pilot-print, .pilot-plan [hidden], .pilot-plan [data-value]:empty:not(dd) { display: none; }
+.pilot-toolbar, .pilot-toolbar [role="group"] { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+.pilot-toolbar [role="group"] { margin-right: auto; }
+.pilot-plan button {
+  padding: .6rem .85rem; min-height: 44px; border-radius: .55rem; cursor: pointer;
+  border: 1px solid #98aa9e; background: white; color: inherit; font: inherit;
+  font-size: .94rem; font-weight: 680; line-height: 1.3;
+}
+.pilot-plan button:hover { border-color: currentColor; text-decoration: underline; }
+.pilot-plan button[aria-pressed="true"] { background: #193c30; color: white; border-color: #193c30; }
+.pilot-plan button[data-print] { background: #f2e7d6; border-color: #ad9163; color: #52390f; }
+.pilot-plan button:focus-visible, .pilot-plan :is(textarea, input, select):focus { outline: 3px solid #ad560d; outline-offset: 2px; }
+.pilot-plan .pilot-help, .pilot-box p, .pilot-plan small { color: #425b50; font-size: .94rem; line-height: 1.5; margin: .5rem 0 1rem; }
+.pilot-box { padding: clamp(.95rem, 2vw, 1.5rem); background: white; border: 1px solid #cad5cb; border-radius: 1rem; }
+.pilot-box h2 { margin: 0; line-height: 1.22; font-size: clamp(1.25rem, 2vw, 1.55rem); letter-spacing: -.025em; }
+.pilot-box h2:not(:first-child) { margin-top: 1.4rem; }
+.pilot-fields, .pilot-columns { display: grid; gap: 1rem; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.pilot-columns { grid-template-columns: 1.5fr 1fr; margin-top: 1rem; }
+.pilot-plan label { display: flex; flex-direction: column; gap: .36rem; font-weight: 650; font-size: .91rem; }
+.pilot-plan :is(textarea, input, select) {
+  background: #fafbf8; margin: auto 0 0; color: #193c30; padding: .55rem .65rem; width: 100%;
+  border: 1px solid #94aa9c; border-radius: .44rem; font: 400 1rem/1.36 system-ui, sans-serif; min-height: 44px;
+}
+.pilot-plan textarea { resize: vertical; min-height: 5.5rem; }
+.pilot-plan textarea::placeholder { color: #566a60; opacity: 1; }
+.pilot-plan [aria-invalid="true"] { border: 2px solid #9c3610; background: #fff7ee; }
+.pilot-stop { margin-top: 1rem; }
+.pilot-result { background: #e6efdf; border-color: #c0d2b9; }
+.pilot-result [data-value="delta"] { font-size: 1.3rem; font-weight: 690; color: #193c30; font-variant-numeric: tabular-nums; }
+.pilot-result [data-value="math"] { border-block: 1px solid #b9cbb3; padding: .8rem 0; font-variant-numeric: tabular-nums; white-space: pre-line; }
+.pilot-result [data-value="message"] { font-size: 1rem; color: #193c30; }
+.pilot-result textarea { background: white; }
+.pilot-result small { display: block; margin: 1rem 0 0; }
+@media (max-width: 880px) {
+  .pilot-columns { grid-template-columns: 1fr; }
+  .pilot-plan form > .pilot-box > .pilot-fields { grid-template-columns: 1fr 1fr; }
+}
+@media (max-width: 560px) {
+  .pilot-plan form > .pilot-box > .pilot-fields { grid-template-columns: 1fr; }
+  .pilot-fields { grid-template-columns: 1fr 1fr; gap: .75rem; }
+  .pilot-toolbar button { flex: 1; font-size: .88rem; padding-inline: .4rem; }
+  .pilot-toolbar [role="group"] { flex-basis: 100%; }
+}
+@media print {
+  .pilot-plan .pilot-screen { display: none !important; }
+  .pilot-plan { margin: 0; }
+  .pilot-plan #pilot-print { display: block !important; color: #163b30; font: 10pt/1.28 system-ui, sans-serif; }
+  #pilot-print strong { letter-spacing: .12em; font-size: 8pt; }
+  #pilot-print h2 { font-size: 19pt; line-height: 1.1; margin: 4pt 0 10pt; }
+  #pilot-print h3 { font-size: 12pt; margin: 0 0 5pt; }
+  #pilot-print dl { display: grid; grid-template-columns: repeat(2, 1fr); gap: 5pt 13pt; margin: 0 0 10pt; }
+  #pilot-print dl.pilot-totals { grid-template-columns: repeat(3, 1fr); }
+  #pilot-print dt { font-size: 9pt; font-weight: 700; }
+  #pilot-print dd { margin: 2pt 0 0; min-height: 15pt; padding-bottom: 2pt; border-bottom: .6pt solid #8d9f99; overflow-wrap: anywhere; }
+  #pilot-print dd:empty { min-height: 23pt; }
+  #pilot-print p { margin: 2pt 0; font: inherit; }
+  #pilot-print .pilot-verdict { border: .9pt solid #789287; padding: 8pt; margin-bottom: 10pt; }
+  #pilot-print [data-value="delta"] { font-weight: bold; }
+  #pilot-print [data-value="math"] { white-space: pre-line; }
+}

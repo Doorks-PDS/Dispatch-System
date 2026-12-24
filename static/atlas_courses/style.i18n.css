@@ -22,3 +22,10 @@ button,select,textarea{max-width:100%}button,.choice span,.objective,.step-panel
 #english-reference{margin-top:24px;border:1px solid var(--line);border-radius:10px;padding:22px;background:#f5f7f5}.worksheet-answer{white-space:pre-wrap;min-height:110px;border:1px solid #8b9f9b;padding:15px;border-radius:6px;overflow-wrap:anywhere}.workbook-module{break-before:auto}.comparison strong{font-size:1.1rem}.comparison>div:first-child strong{color:var(--teal)}
 @media(max-width:690px){.top-controls{width:100%;justify-content:space-between;gap:8px}.language-control{flex-wrap:wrap}.language-control select{max-width:190px}.rail{border-inline-end:0}.duration{white-space:normal}.brand-name{letter-spacing:.08em}}
 @media print{html{font-size:11pt}.main{max-width:none}.workbook-module{break-before:page}h2,h3,h4{break-after:avoid}.source-box{white-space:pre-wrap}.worksheet-answer{min-height:90px}.brand,.top-controls{display:none}}
+
+.transfer-lab {margin-block:1.5rem 1rem;padding:.65rem 1.15rem;border:1px solid var(--line);border-left:4px solid var(--teal);border-radius:.55rem;background:#f4f9f6}
+.transfer-lab>summary {color:var(--teal)}
+.transfer-lab summary span {font-size:.83rem;font-weight:500;color:var(--muted);display:inline-block;margin-inline-start:.6rem}
+.transfer-lab details {background:white;border:1px solid var(--line);border-radius:.4rem;padding:.35rem .95rem}
+.transfer-lab p {max-width:67ch;margin:.65rem 0}
+.transfer-lab summary {min-height:44px}

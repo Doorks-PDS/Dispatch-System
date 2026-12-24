@@ -15,7 +15,8 @@ def test_public_pages_do_not_use_or_renew_employee_identity(site,monkeypatch,tmp
     get_user=Mock(wraps=users.get_by_id)
     monkeypatch.setattr(users,'get_by_id',get_user)
     for route in ('/saddleback/doors','/software','/software/learning','/software/custom',
-                  '/software/contact','/learning','/pds-parts','/pds-parts/residential'):
+                  '/software/contact','/learning','/learning/business','/static/atlas_courses/business.html',
+                  '/pds-parts','/pds-parts/residential'):
         response=browser.get(route,headers={'Sec-Fetch-Mode':'navigate'})
         assert response.is_success and not response.headers.get('set-cookie')
         policy=response.headers['content-security-policy']

@@ -201,6 +201,10 @@
       if(locale!=='en'&&!catalog.translatedCourses)node('p','Full courses currently open in English.');
       for(const id of user.courses)translated(button(byId(id).title,()=>launch(id)));
     }
+    const practice=node('article');
+    node('h2','Bring a case to your team',practice);
+    node('p','Work through four business decisions with a printable worksheet and a presentation mode. Free practice in English, separate from your course record.',practice);
+    link('Business AI workshop ↗','/learning/business?locale='+encodeURIComponent(locale),practice).target='_blank';
     if(user.orders.length){
       node('h2','Orders and team seats');
       for(const o of user.orders)drawOrder(o);

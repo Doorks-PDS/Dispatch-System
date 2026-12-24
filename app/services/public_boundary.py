@@ -12,6 +12,7 @@ from starlette.responses import JSONResponse
 _PAGES = {
     '/software', '/software/learning', '/software/custom', '/software/contact',
     '/saddleback/doors', '/learning', '/pds-parts', '/pds-parts/commercial', '/pds-parts/residential',
+    '/learning/business', '/static/atlas_courses/business.html',
     '/static/atlas_courses/index.html', '/static/atlas_courses/course.i18n.html',
     '/static/sdc_doors.html', '/static/pds_parts_store.html', '/static/pds_parts_residential.html',
 }

@@ -59,8 +59,20 @@ function activityFrame(m){
  $('stages').querySelectorAll('button').forEach(b=>b.onclick=()=>go(S.page,Number(b.dataset.stage)));
 }
 function sourcesFor(m){return '<details class="module-sources"><summary>'+txt('lessonSources')+'</summary><p class="small">'+txt('sourceLanguage')+'</p><ul>'+C.sources.filter(s=>m.sources.includes(s.id)).map(s=>'<li><a href="'+esc(/^https:\/\//.test(s.url)?s.url:'#')+'" rel="noopener noreferrer" target="_blank" lang="en" dir="ltr">'+esc(s.title)+'</a> — <bdi>'+esc(s.organization)+'</bdi></li>').join('')+'</ul></details>';}
+// This optional exercise never reads or alters the graded activity or progress.
+function transferExercise(m){
+ if(!H || locale!=='en')return '';
+ const item=window.ATLAS_PRACTICE?.[C.id]?.[m.id];
+ if(!item)return '';
+ return `<details class="transfer-lab">
+  <summary>Try a second case <span>Optional · 2 minutes</span></summary>
+  <p>${esc(item.exercise)}</p>
+  <details><summary>Compare your reasoning</summary><p>${esc(item.model)}</p></details>
+  <p><strong>Discuss with your team</strong> ${esc(item.transfer)}</p>
+ </details>`;
+}
 function lesson(m){
- $('activity').innerHTML='<h3>'+txt('objectives')+'</h3><ul>'+m.objectives.map(o=>'<li>'+esc(o)+'</li>').join('')+'</ul><div class="reading">'+m.sections.map(s=>'<section><h3>'+esc(s.heading)+'</h3>'+p(s.paragraphs)+'</section>').join('')+'</div><h3>'+txt('keep')+'</h3><div class="takeaways">'+m.takeaways.map(x=>'<div>'+esc(x)+'</div>').join('')+'</div>'+sourcesFor(m)+(locale!=='en'?'<div class="lesson-actions">'+btn('original',showOriginal?'originalHide':'original',true)+'</div><section id="english-reference" lang="en" dir="ltr" '+(showOriginal?'':'hidden')+'></section>':'')+'<div class="lesson-actions">'+btn('next','example')+'</div>';
+ $('activity').innerHTML='<h3>'+txt('objectives')+'</h3><ul>'+m.objectives.map(o=>'<li>'+esc(o)+'</li>').join('')+'</ul><div class="reading">'+m.sections.map(s=>'<section><h3>'+esc(s.heading)+'</h3>'+p(s.paragraphs)+'</section>').join('')+'</div><h3>'+txt('keep')+'</h3><div class="takeaways">'+m.takeaways.map(x=>'<div>'+esc(x)+'</div>').join('')+'</div>'+transferExercise(m)+sourcesFor(m)+(locale!=='en'?'<div class="lesson-actions">'+btn('original',showOriginal?'originalHide':'original',true)+'</div><section id="english-reference" lang="en" dir="ltr" '+(showOriginal?'':'hidden')+'></section>':'')+'<div class="lesson-actions">'+btn('next','example')+'</div>';
  $('next').onclick=()=>{S.m[S.page]|=1;advance();};
  if($('original'))$('original').onclick=async event=>{
   const control=event.currentTarget,course=C,page=S.page;
@@ -122,6 +134,13 @@ function showExamResult(){
 }
 function resources(){
  $('view').innerHTML='<h2 id="view-title" tabindex="-1">'+txt('resources')+'</h2><section class="card"><h3>'+txt('workbook')+'</h3><p>'+txt('printHelp')+'</p>'+btn('open-workbook','workbook')+'</section><section class="card"><h3>'+txt('crossLanguage')+'</h3><p>'+txt('crossLanguageText')+'</p><h4>'+txt('labTitle')+'</h4><div class="comparison"><div><strong>'+txt('source')+'</strong><p>'+txt('labSource')+'</p></div><div><strong>'+txt('draft')+'</strong><p>'+txt('labDraft')+'</p></div></div>'+choices(t('labQuestion'),[t('labWrong'),t('labRight')],'lab',attempts.lab??-1)+btn('lab-check','checkAnswer')+'<div id="lab-feedback" role="status"></div></section><section class="card references"><h3>'+txt('sources')+'</h3><p class="small">'+txt('sourceLanguage')+'</p><ul>'+C.sources.map(s=>'<li><a href="'+esc(/^https:\/\//.test(s.url)?s.url:'#')+'" rel="noopener noreferrer" target="_blank" lang="en" dir="ltr">'+esc(s.title)+'</a> — <bdi>'+esc(s.organization)+'</bdi></li>').join('')+'</ul></section>';
+ if(H && locale==='en' && window.ATLAS_PRACTICE?.[C.id]){
+  const scenario={AI101:'sales',RAI101:'people',AI201:'sales',AI202:'market',AI203:'people',AI301:'pilot'}[C.id];
+  if(scenario)$('open-workbook').parentElement.insertAdjacentHTML('afterend',
+   `<section class="card"><h3>Business AI workshop</h3>
+   <p>Take a second look at an AI draft, write your own response and compare it with a worked example. This is ungraded practice.</p>
+   <a target="_blank" rel="noopener noreferrer" href="/learning/business#${scenario}">Open a related case in a new tab ↗</a></section>`);
+ }
  $('open-workbook').onclick=()=>go(-3);
  $('view').querySelectorAll('input[name="lab"]').forEach(el=>el.onchange=()=>{attempts.lab=Number(el.value);});
  $('lab-check').onclick=()=>{if(attempts.lab===undefined){say('choose',false);return;}$('lab-feedback').className='feedback '+(attempts.lab===1?'':'incorrect');$('lab-feedback').textContent=t(attempts.lab===1?'strongest':'consider')+' '+t('labFeedback');};

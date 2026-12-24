@@ -107,6 +107,12 @@ def learning():
     return FileResponse(STATIC/'index.html',headers={'Cache-Control':'no-cache','Referrer-Policy':'no-referrer'})
 
 
+@router.get('/learning/business')
+def business_workshop():
+    """Public practice cases, independent of course purchases and learner records."""
+    return FileResponse(STATIC/'business.html',headers={'Cache-Control':'no-cache','Referrer-Policy':'no-referrer'})
+
+
 @router.get('/learning/course/{course_id}')
 def localized_player(course_id:str):
     need(any(c['id']==course_id for c in REG['courses']),'not_found','Unknown course')
