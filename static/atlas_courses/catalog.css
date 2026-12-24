@@ -100,3 +100,7 @@
   .practice-feature li a{gap:10px}
   .practice-feature li:first-child{border-top:1px solid #466457}
 }
+.practice-feature[dir=rtl] .learn-icon{transform:scaleX(-1)}
+.practice-feature[dir=rtl] .button{margin-inline:0 18px}
+.practice-feature[dir=rtl] .eyebrow{letter-spacing:normal}
+.practice-feature :is(h2,p,a),.course-application{overflow-wrap:anywhere}

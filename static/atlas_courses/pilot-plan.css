@@ -60,3 +60,8 @@
   #pilot-print [data-value="delta"] { font-weight: bold; }
   #pilot-print [data-value="math"] { white-space: pre-line; }
 }
+[dir=rtl] .pilot-toolbar [role=group]{margin-right:0;margin-inline-end:auto}
+[dir=rtl] .pilot-result [data-value=math]{unicode-bidi:plaintext}
+.pilot-plan label,.pilot-plan button{overflow-wrap:anywhere}
+.pilot-plan [dir=auto]{text-align:start}
+@media(max-width:370px){.pilot-plan .pilot-fields{grid-template-columns:minmax(0,1fr)}}

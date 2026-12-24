@@ -14,7 +14,11 @@
   <meta property="og:image" content="https://dispatch-system-pl8q.onrender.com{{ '/static/atlas_courses/workshop.webp' if page == 'learning' else '/static/atlas_hero_mountains.webp' }}">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="stylesheet" href="/static/atlas_storefront_612.css?v=806">
-  {% if page == 'learning' %}<link rel="stylesheet" href="/static/atlas_courses/catalog.css?v=business1">{% endif %}
+  {% if page == 'learning' %}<link rel="stylesheet" href="/static/atlas_courses/catalog.css?v=lang1">{% endif %}
+  {% if page == 'learning' and locale != 'en' %}
+  <script defer src="/static/atlas_courses/workshop-i18n.js?v=1"></script>
+  <script defer src="/static/atlas_courses/workshop-catalog.js?v=1"></script>
+  {% endif %}
   <link rel="stylesheet" href="/static/atlas_moses_public.css">
   {% if page == 'learning' %}
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"CollectionPage","name":"Atlas Learning Center","description":"Business AI workshops, self-paced courses and instructor-led training.","publisher":{"@type":"Organization","name":"Saddleback Design Co."}}</script>

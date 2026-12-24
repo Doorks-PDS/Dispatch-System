@@ -202,9 +202,19 @@
       for(const id of user.courses)translated(button(byId(id).title,()=>launch(id)));
     }
     const practice=node('article');
-    node('h2','Bring a case to your team',practice);
-    node('p','Work through four business decisions with a printable worksheet and a presentation mode. Free practice in English, separate from your course record.',practice);
-    link('Business AI workshop ↗','/learning/business?locale='+encodeURIComponent(locale),practice).target='_blank';
+    const title=node('h2',null,practice), details=node('p',null,practice);
+    const action=link('','/learning/business?locale='+encodeURIComponent(locale),practice);
+    action.target='_blank';action.rel='noopener noreferrer';
+    const setPractice=(lang,words)=>{
+      practice.lang=lang;practice.dir=lang==='ar'?'rtl':'ltr';
+      title.textContent=words?.bring || 'Bring a case to your team';
+      details.textContent=words?.dashboard || 'Explore four business cases, worksheets and a pilot planner.';
+      action.textContent=(words?.workshop || 'Business AI workshop')+' ↗';
+    };
+    setPractice('en',window.AtlasLanguage?.ui('en')?.lesson);
+    if(locale!=='en' && window.AtlasLanguage)window.AtlasLanguage.load(locale).then(pack=>{
+      if(pack && visit===revision)setPractice(locale,pack.ui.lesson);
+    });
     if(user.orders.length){
       node('h2','Orders and team seats');
       for(const o of user.orders)drawOrder(o);

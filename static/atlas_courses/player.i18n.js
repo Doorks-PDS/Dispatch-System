@@ -61,14 +61,15 @@ function activityFrame(m){
 function sourcesFor(m){return '<details class="module-sources"><summary>'+txt('lessonSources')+'</summary><p class="small">'+txt('sourceLanguage')+'</p><ul>'+C.sources.filter(s=>m.sources.includes(s.id)).map(s=>'<li><a href="'+esc(/^https:\/\//.test(s.url)?s.url:'#')+'" rel="noopener noreferrer" target="_blank" lang="en" dir="ltr">'+esc(s.title)+'</a> — <bdi>'+esc(s.organization)+'</bdi></li>').join('')+'</ul></details>';}
 // This optional exercise never reads or alters the graded activity or progress.
 function transferExercise(m){
- if(!H || locale!=='en')return '';
- const item=window.ATLAS_PRACTICE?.[C.id]?.[m.id];
- if(!item)return '';
+ const extra=window.AtlasLanguage;
+ const item=H && extra?.practice(locale)?.[C.id]?.[m.id];
+ if(!item || !extra.ui(locale))return '';
+ const strings=extra.labels(extra.ui(locale),'lesson');
  return `<details class="transfer-lab">
-  <summary>Try a second case <span>Optional · 2 minutes</span></summary>
-  <p>${esc(item.exercise)}</p>
-  <details><summary>Compare your reasoning</summary><p>${esc(item.model)}</p></details>
-  <p><strong>Discuss with your team</strong> ${esc(item.transfer)}</p>
+  <summary>${strings.more} <span>${strings.optional}</span></summary>
+  <p>${mathText(item.exercise)}</p>
+  <details><summary>${strings.compareReason}</summary><p>${mathText(item.model)}</p></details>
+  <p><strong>${strings.team}</strong> ${esc(item.transfer)}</p>
  </details>`;
 }
 function lesson(m){
@@ -134,12 +135,14 @@ function showExamResult(){
 }
 function resources(){
  $('view').innerHTML='<h2 id="view-title" tabindex="-1">'+txt('resources')+'</h2><section class="card"><h3>'+txt('workbook')+'</h3><p>'+txt('printHelp')+'</p>'+btn('open-workbook','workbook')+'</section><section class="card"><h3>'+txt('crossLanguage')+'</h3><p>'+txt('crossLanguageText')+'</p><h4>'+txt('labTitle')+'</h4><div class="comparison"><div><strong>'+txt('source')+'</strong><p>'+txt('labSource')+'</p></div><div><strong>'+txt('draft')+'</strong><p>'+txt('labDraft')+'</p></div></div>'+choices(t('labQuestion'),[t('labWrong'),t('labRight')],'lab',attempts.lab??-1)+btn('lab-check','checkAnswer')+'<div id="lab-feedback" role="status"></div></section><section class="card references"><h3>'+txt('sources')+'</h3><p class="small">'+txt('sourceLanguage')+'</p><ul>'+C.sources.map(s=>'<li><a href="'+esc(/^https:\/\//.test(s.url)?s.url:'#')+'" rel="noopener noreferrer" target="_blank" lang="en" dir="ltr">'+esc(s.title)+'</a> — <bdi>'+esc(s.organization)+'</bdi></li>').join('')+'</ul></section>';
- if(H && locale==='en' && window.ATLAS_PRACTICE?.[C.id]){
+ const extra=window.AtlasLanguage;
+ if(H && extra?.practice(locale)?.[C.id] && extra.ui(locale)){
+  const strings=extra.labels(extra.ui(locale),'lesson');
   const scenario={AI101:'sales',RAI101:'people',AI201:'sales',AI202:'market',AI203:'people',AI301:'pilot'}[C.id];
   if(scenario)$('open-workbook').parentElement.insertAdjacentHTML('afterend',
-   `<section class="card"><h3>Business AI workshop</h3>
-   <p>Take a second look at an AI draft, write your own response and compare it with a worked example. This is ungraded practice.</p>
-   <a target="_blank" rel="noopener noreferrer" href="/learning/business#${scenario}">Open a related case in a new tab ↗</a></section>`);
+   `<section class="card"><h3>${strings.workshop}</h3>
+   <p>${strings.practiceNote}</p>
+   <a target="_blank" rel="noopener noreferrer" href="/learning/business?locale=${encodeURIComponent(locale)}#${scenario}">${strings.relatedTab} ↗</a></section>`);
  }
  $('open-workbook').onclick=()=>go(-3);
  $('view').querySelectorAll('input[name="lab"]').forEach(el=>el.onchange=()=>{attempts.lab=Number(el.value);});
@@ -154,6 +157,7 @@ async function changeLanguage(value){
  if(!allowed.has(value)||value===locale||busy){$('language').value=locale;return;}busy=true;$('language').disabled=true;
  try{if(!cache[value]){if(!H)throw Error('missing locale');const result=await H.getCourse(value);if(result.locale!==value&&result.course.locale!==value)throw Error('unexpected locale');cache[value]=result.course;}
   const candidate=cache[value];if(candidate.id!==C.id||candidate.version!==C.version||candidate.modules.map(x=>x.id).join()!==C.modules.map(x=>x.id).join()||candidate.final.map(x=>x.id).join()!==C.final.map(x=>x.id).join())throw Error('incompatible locale');
+  if(H && !window.AtlasLanguage?.ui(value))await window.AtlasLanguage?.load(value);
   locale=value;C=candidate;S.locale=locale;showOriginal=false;try{localStorage.setItem('atlas-learning-locale',locale);}catch(_){}save(false);render(false);say('languageChanged');
  }catch(_){say('languageFailed',false);$('language').value=locale;}finally{busy=false;$('language').disabled=false;}
 }
@@ -166,6 +170,7 @@ async function boot(){
   if(!new URLSearchParams(location.search).has('locale')&&allowed.has(S.locale))preferred=S.locale;
   if(cache[preferred]){locale=preferred;C=cache[locale];}S.locale=locale;
  }
+ if(H && !window.AtlasLanguage?.ui(locale))await window.AtlasLanguage?.load(locale);
  $('language').innerHTML=locales.map(x=>'<option value="'+esc(x.id)+'" lang="'+esc(x.id)+'" dir="'+(x.id==='ar'?'rtl':'ltr')+'">'+esc(x.native)+'</option>').join('');
  $('language').onchange=e=>changeLanguage(e.target.value);$('overview').onclick=()=>go(-1);$('resources').onclick=()=>go(-2);$('save').onclick=()=>save();$('account').onclick=()=>{location.assign('/learning');};
  $('exit').onclick=()=>{if(busy)return;if(H){closed=true;render(true);say('closed');return;}if(readError){say('readFailed',false);return;}const r=lms.finish({...S,page:S.page===-3?-2:S.page});say(r.key,r.ok);if(r.ok){closed=true;render(true);}};

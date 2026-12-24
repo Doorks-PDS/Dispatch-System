@@ -175,3 +175,39 @@ legend{padding:0;font-weight:700;font-size:1.1rem;line-height:1.35}
   #handout article+article{break-before:page}
   .meeting button{display:none}
 }
+/* Workshop language is independent of the learner's paid course preference. */
+.mast .language{display:flex;align-items:center;gap:.45rem;font-size:.9rem}
+.mast .language select{border:1px solid #98aa9e;border-radius:8px;background:#fff;max-width:100%;min-height:44px;padding:.35rem .5rem}
+#language-notice{padding:1rem;border-left:3px solid var(--rust)}
+:lang(ar) :is(.tag,h1,h2,h3),:lang(hi) :is(.tag,h1,h2,h3){letter-spacing:normal;line-height:1.4}
+:lang(ar) .wordmark{direction:ltr}
+[dir=rtl] .wordmark {margin-right:0;margin-inline-end:auto}
+[dir=rtl] .draft{border-left:0;border-right:4px solid #b57538;border-radius:10px 0 0 10px}
+[dir=rtl] .case-link .tag{margin-right:0;margin-inline-end:auto}
+:lang(ko){word-break:keep-all}
+main,footer,.mast a,.mast label,button{overflow-wrap:anywhere}
+html:not([lang=en]) .opening h1 {font-size:clamp(2.15rem,4.8vw,4rem);line-height:1.15}
+html:is([lang=ar],[lang=hi]) .opening h1 {line-height:1.4;letter-spacing:normal}
+html:not([lang=en]) .slide{font-size:clamp(1.06rem,2.6vh,1.55rem)}
+html:not([lang=en]) .slide h1{font-size:clamp(1.7rem,4.7vh,3.2rem)}
+@media(max-width:900px){
+  .mast nav{flex-wrap:wrap;padding-block:.7rem;gap:.5rem 1rem}
+  .mast .language{order:-1;max-width:70%}
+  .mast .wordmark{order:-2;margin-inline-end:auto}
+}
+@media(max-width:660px){
+  .mast .language{max-width:calc(100% - 92px)}
+  .mast .language select{min-width:0;width:100%}
+  .mast .language span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  .mast nav a:not(.wordmark){flex:1 1 40%;max-width:none}
+  .mast nav .wordmark{flex-basis:calc(100% - 208px)}
+  .mast .language{flex-basis:172px}
+  .mast #book{text-align:end}
+  .steps{grid-template-columns:repeat(2,minmax(0,1fr))}
+  [dir=rtl] .desk ul,[dir=rtl] .slide :is(ul,ol){padding:0;padding-inline-start:1.5rem}
+}
+@media print{
+  #handout article{overflow-wrap:anywhere}
+  #language-notice{display:none}
+  html:not([lang=en]) #handout{font-size:9.4pt}
+}
