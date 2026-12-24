@@ -1,5 +1,7 @@
 """Moses 5.90 SDC custom doors: public intake, private queue, durable attachments."""
+from hashlib import sha256
 from pathlib import Path
+import re
 
 import pytest
 from fastapi import FastAPI
@@ -111,4 +113,26 @@ def test_bad_status_cannot_modify_and_links_visible(tmp_path):
     assert 'href="/saddleback/doors"' in marketing
     assert "Copy door quote campaign link" in marketing
     assert "sdc_custom_doors_intro" in marketing
-    assert "/static/sdc_project_hero.webp" in (ROOT / "static/sdc_doors.html").read_text()
+    assert "/static/sdc_projects/hero.jpeg" in (ROOT / "static/sdc_doors.html").read_text()
+
+
+def test_door_photos_are_unmodified_originals():
+    # Pin the uploaded JPEG bytes. Thumbnails and the viewer must use the same files.
+    originals = {
+        "hero": "fb00c1f1647d3d807af459c48fd9801a02b5dc34e6de0d7ba310a2940cc3062b",
+        "charcoal": "b99310c36e5f0f8dd1ecf73fe89e3b6f383bcfc4eb0b95f044d6b03e533c85df",
+        "detail": "9477e006b7176ab16d80c15cd1b73922496844d486a7fe5c31ac0733fc3dec9b",
+        "sliding": "7910b434ef9be02469ed8bdf2d1bb693b3c611f499360f48475cfc704f11119a",
+        "cane": "f1d2a92d5c4e91f4b1fa1ed4992732b60b59850d34fd69763b40a4becfe58bb9",
+        "panels": "0898ccc697262512c786230e23f988fc12b5d1309b17cfd966bfcb83569b4188",
+        "walnut": "14d5dc25ff77e12be173b55ff2d8a41c8e9bac2167f5f98f4407aff45aee258a",
+        "finishes": "0b8ad04e7d28881c023cbbedd286a038ef5245748f01559a60f8c826d47b4154",
+    }
+    page = (ROOT / "static/sdc_doors.html").read_text()
+    images = re.findall(r'<img [^>]*?src="([^"]+)"', page)
+    targets = re.findall(r'<a class="photo" href="([^"]+)"', page)
+    assert images == targets
+    assert set(images) == {f"/static/sdc_projects/{name}.jpeg" for name in originals}
+    for name, digest in originals.items():
+        image = ROOT / "static" / "sdc_projects" / f"{name}.jpeg"
+        assert sha256(image.read_bytes()).hexdigest() == digest

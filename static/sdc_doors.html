@@ -22,7 +22,7 @@ header{background:#fdfcf9;border-bottom:1px solid #e8e1d8}
 .top nav a:hover{color:#456749}
 main{padding:36px 0 56px}
 .hero{display:grid;grid-template-columns:1fr 1.06fr;grid-template-areas:"intro photos" "quote photos";gap:0 44px;align-items:start}
-.hero>div:first-child{grid-area:intro}.hero>#quote{grid-area:quote}.hero>.project-collage{grid-area:photos}
+.hero>div:first-child{grid-area:intro}.hero>#quote{grid-area:quote}.hero>.featured-project{grid-area:photos}
 .kicker{font-size:12px;letter-spacing:.14em;font-weight:750;color:#806343;text-transform:uppercase;margin:0 0 12px}
 h1{font-family:Georgia,'Times New Roman',serif;font-size:clamp(40px,4.6vw,60px);font-weight:400;line-height:1.06;letter-spacing:-.035em;margin:0 0 16px;max-width:520px}
 .lede{font-size:16px;line-height:1.6;color:#625f56;margin:0 0 24px;max-width:450px}
@@ -57,9 +57,12 @@ button.primary:disabled{opacity:.65;cursor:wait}
 .gallery h2{font-family:Georgia,serif;font-size:30px;font-weight:400;letter-spacing:-.02em;margin:0 0 7px}
 .gallery-heading p{font-size:14px;line-height:1.5;color:#6b645b;margin:0}
 .gallery-heading a{font-size:14px;line-height:1.5;font-weight:650;text-underline-offset:4px;white-space:nowrap}
-.gallery-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:16px}
-.gallery figure{margin:0;min-width:0}
-.gallery img{display:block;width:100%;height:auto;aspect-ratio:4/3;object-fit:cover;border-radius:9px}
+/* Size each row by the source proportions so every full frame stays visible. */
+.gallery-grid{display:flex;flex-wrap:wrap;gap:20px 16px}
+.gallery-grid figure{flex:var(--ratio,.75) 0 0;min-width:20%;margin:0}
+.gallery-grid figure:has([data-photo="1"]){--ratio:0.63955}
+.gallery-grid figure:has([data-photo="7"]){--ratio:1.19146}
+.photo img{display:block;width:100%;height:auto;object-fit:contain}
 .gallery figcaption{font-size:13px;line-height:1.4;color:#625c53;margin-top:9px}
 footer{border-top:1px solid #e5dfd8;padding:23px;text-align:center;font-size:12px;color:#6f695f}
 @media(max-width:900px){
@@ -70,7 +73,7 @@ footer{border-top:1px solid #e5dfd8;padding:23px;text-align:center;font-size:12p
   .lede{max-width:520px}
 
   .gallery{margin-top:32px}
-  .gallery-grid{grid-template-columns:repeat(2,1fr)}
+  .gallery-grid figure{min-width:34%}
 }
 @media(max-width:540px){
   .top{min-height:70px;gap:10px}
@@ -84,22 +87,21 @@ footer{border-top:1px solid #e5dfd8;padding:23px;text-align:center;font-size:12p
   .form-card h2{font-size:20px}
   .gallery-heading{align-items:start;flex-direction:column;gap:12px}
   .gallery-grid{gap:16px 12px}
-  .gallery figcaption{font-size:12px}
+  .gallery-grid figure{min-width:100%}
+  .gallery figcaption{font-size:14px}
 }
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
 
-.project-collage{display:grid;grid-template-columns:1.7fr 1fr;grid-template-rows:1fr 1fr;gap:8px;height:clamp(290px,36vw,445px);align-self:start}
-.photo{display:block;min-width:0;min-height:0;overflow:hidden;border-radius:9px;cursor:zoom-in}
-.project-collage .photo:first-child{grid-row:span 2}
-.project-collage img{display:block;width:100%;height:100%;object-fit:cover}
-.gallery .photo img{aspect-ratio:1/1;object-fit:cover}
+.featured-project{margin:0;min-width:0;align-self:start}
+.photo{display:block;min-width:0;cursor:zoom-in}
 #project-viewer{box-sizing:border-box;width:min(880px,96vw);max-width:96vw;max-height:94dvh;border:0;border-radius:12px;background:#fdfcf9;padding:12px;color:#30362f}
 #project-viewer::backdrop{background:rgba(20,24,19,.86)}
-#project-viewer img{display:block;width:100%;height:min(68vh,680px);object-fit:contain;background:#f1eee8}
+#project-viewer img{display:block;width:100%;height:min(64dvh,720px);object-fit:contain;background:#f1eee8}
+#photo-original{display:block;cursor:zoom-in;font-size:13px;color:#344b3b;text-align:center;text-underline-offset:3px}
+#photo-original span{display:inline-block;padding:8px 6px 3px}
 .viewer-bar,.viewer-controls{display:flex;align-items:center;gap:8px;justify-content:space-between}
 .viewer-bar{margin-bottom:9px}.viewer-controls{margin-top:9px}
 #project-viewer button{font:inherit;font-size:14px;border:1px solid #c7c5b9;background:#fff;border-radius:7px;padding:9px 12px;cursor:pointer;min-height:42px}
-@media(max-width:900px){.project-collage{height:clamp(235px,56vw,365px)}}
 .viewer-controls{flex-wrap:wrap}#project-viewer #photo-quote{margin-right:auto;background:#344b3b;border-color:#344b3b;color:#fff}
 @media(max-width:440px){.viewer-controls{display:grid;grid-template-columns:1fr auto 1fr}.viewer-controls #photo-quote{grid-column:1/-1;width:100%}}
 </style>
@@ -121,10 +123,8 @@ footer{border-top:1px solid #e5dfd8;padding:23px;text-align:center;font-size:12p
       <h1 id="page-title">Doors made for<br>your space.</h1>
       <p class="lede">Have a style in mind or need a little direction? Share your idea. We’ll help with options, measurements and a custom quote.</p>
     </div>
-    <div class="project-collage" aria-label="Featured door projects">
-      <a class="photo" href="/static/sdc_project_hero.webp" data-photo="0" aria-label="View installed double doors"><img src="/static/sdc_project_hero.webp" alt="Wood and woven cane double doors installed beside a window" fetchpriority="high"></a>
-      <a class="photo" href="/static/sdc_project_charcoal.webp" data-photo="1" aria-label="View charcoal finish"><img src="/static/sdc_project_charcoal.webp" alt="Pair of charcoal doors with natural woven panels" loading="lazy"></a>
-      <a class="photo" href="/static/sdc_project_detail.webp" data-photo="2" aria-label="View frame and weave detail"><img src="/static/sdc_project_detail.webp" alt="Side view of the solid wood frame and the edge of the cane panel" loading="lazy"></a>
+    <div class="featured-project">
+      <a class="photo" href="/static/sdc_projects/hero.jpeg" data-photo="0" aria-label="View installed double doors"><img src="/static/sdc_projects/hero.jpeg" width="1152" height="1536" alt="Wood and woven cane double doors installed beside a window" fetchpriority="high"></a>
     </div>
       <div class="form-card" id="quote">
         <h2>Tell us about your project</h2>
@@ -180,20 +180,20 @@ footer{border-top:1px solid #e5dfd8;padding:23px;text-align:center;font-size:12p
       <a href="#quote">Let’s talk about your doors</a>
     </div>
     <div class="gallery-grid">
-      <figure><a class="photo" href="/static/sdc_project_hero.webp" data-photo="0" aria-label="View installed double doors"><img src="/static/sdc_project_hero.webp" alt="Wood and woven cane double doors installed beside a window" loading="lazy"></a><figcaption>Installed double doors</figcaption></figure>
-      <figure><a class="photo" href="/static/sdc_project_charcoal.webp" data-photo="1" aria-label="View charcoal finish"><img src="/static/sdc_project_charcoal.webp" alt="Pair of charcoal doors with natural woven panels" loading="lazy"></a><figcaption>Charcoal finish</figcaption></figure>
-      <figure><a class="photo" href="/static/sdc_project_detail.webp" data-photo="2" aria-label="View frame and weave detail"><img src="/static/sdc_project_detail.webp" alt="Side view of the solid wood frame and the edge of the cane panel" loading="lazy"></a><figcaption>Frame and weave detail</figcaption></figure>
-      <figure><a class="photo" href="/static/sdc_project_sliding.webp" data-photo="3" aria-label="View sliding door pair"><img src="/static/sdc_project_sliding.webp" alt="Pair of wood and cane sliding doors with black hanging hardware" loading="lazy"></a><figcaption>Sliding door pair</figcaption></figure>
-      <figure><a class="photo" href="/static/sdc_project_cane.webp" data-photo="4" aria-label="View dark wood finish"><img src="/static/sdc_project_cane.webp" alt="Matched pair with dark wood grain and woven upper panels" loading="lazy"></a><figcaption>Dark wood finish</figcaption></figure>
-      <figure><a class="photo" href="/static/sdc_project_panels.webp" data-photo="5" aria-label="View narrow panels"><img src="/static/sdc_project_panels.webp" alt="Three narrow wood-framed woven panels in the workshop yard" loading="lazy"></a><figcaption>Narrow panels</figcaption></figure>
-      <figure><a class="photo" href="/static/sdc_project_walnut.webp" data-photo="6" aria-label="View warm brown finish"><img src="/static/sdc_project_walnut.webp" alt="Warm brown wood doors photographed outside in daylight" loading="lazy"></a><figcaption>Warm brown finish</figcaption></figure>
-      <figure><a class="photo" href="/static/sdc_project_finishes.webp" data-photo="7" aria-label="View finish comparison"><img src="/static/sdc_project_finishes.webp" alt="Four pairs of wood and woven doors with different finishes lined up at the shop" loading="lazy"></a><figcaption>Finish comparison</figcaption></figure>
+      <figure><a class="photo" href="/static/sdc_projects/hero.jpeg" data-photo="0" aria-label="View installed double doors"><img src="/static/sdc_projects/hero.jpeg" width="1152" height="1536" alt="Wood and woven cane double doors installed beside a window" loading="lazy"></a><figcaption>Installed double doors</figcaption></figure>
+      <figure><a class="photo" href="/static/sdc_projects/charcoal.jpeg" data-photo="1" aria-label="View charcoal finish"><img src="/static/sdc_projects/charcoal.jpeg" width="676" height="1057" alt="Pair of charcoal doors with natural woven panels" loading="lazy"></a><figcaption>Charcoal finish</figcaption></figure>
+      <figure><a class="photo" href="/static/sdc_projects/detail.jpeg" data-photo="2" aria-label="View frame and weave detail"><img src="/static/sdc_projects/detail.jpeg" width="1152" height="1536" alt="Side view of the solid wood frame and the edge of the cane panel" loading="lazy"></a><figcaption>Frame and weave detail</figcaption></figure>
+      <figure><a class="photo" href="/static/sdc_projects/sliding.jpeg" data-photo="3" aria-label="View sliding door pair"><img src="/static/sdc_projects/sliding.jpeg" width="1152" height="1536" alt="Pair of wood and cane sliding doors with black hanging hardware" loading="lazy"></a><figcaption>Sliding door pair</figcaption></figure>
+      <figure><a class="photo" href="/static/sdc_projects/cane.jpeg" data-photo="4" aria-label="View dark wood finish"><img src="/static/sdc_projects/cane.jpeg" width="1152" height="1536" alt="Matched pair with dark wood grain and woven upper panels" loading="lazy"></a><figcaption>Dark wood finish</figcaption></figure>
+      <figure><a class="photo" href="/static/sdc_projects/panels.jpeg" data-photo="5" aria-label="View narrow panels"><img src="/static/sdc_projects/panels.jpeg" width="1152" height="1536" alt="Three narrow wood-framed woven panels in the workshop yard" loading="lazy"></a><figcaption>Narrow panels</figcaption></figure>
+      <figure><a class="photo" href="/static/sdc_projects/walnut.jpeg" data-photo="6" aria-label="View warm brown finish"><img src="/static/sdc_projects/walnut.jpeg" width="1152" height="1536" alt="Warm brown wood doors photographed outside in daylight" loading="lazy"></a><figcaption>Warm brown finish</figcaption></figure>
+      <figure><a class="photo" href="/static/sdc_projects/finishes.jpeg" data-photo="7" aria-label="View finish comparison"><img src="/static/sdc_projects/finishes.jpeg" width="809" height="679" alt="Four pairs of wood and woven doors with different finishes lined up at the shop" loading="lazy"></a><figcaption>Finish comparison</figcaption></figure>
     </div>
   </section>
 </main>
 <dialog id="project-viewer" aria-labelledby="photo-caption">
   <div class="viewer-bar"><strong id="photo-caption" aria-live="polite"></strong><button type="button" id="photo-close" autofocus>Close</button></div>
-  <img id="photo-full" alt="">
+  <a id="photo-original" target="_blank" rel="noopener" aria-label="Open original photo in a new tab"><img id="photo-full" alt=""><span>Open original photo ↗</span></a>
   <div class="viewer-controls"><button type="button" id="photo-quote">Quote this style</button><button type="button" id="photo-prev">← Previous</button><span id="photo-count"></span><button type="button" id="photo-next">Next →</button></div>
 </dialog>
 <footer>Saddleback Design Co. · Custom doors made for your space</footer>
@@ -207,6 +207,7 @@ footer{border-top:1px solid #e5dfd8;padding:23px;text-align:center;font-size:12p
   function showPhoto(index) {
     shown = (index + images.length) % images.length;
     const link = images[shown];
+    document.getElementById('photo-original').href = link.href;
     full.src = link.href;
     full.alt = link.querySelector('img').alt;
     document.getElementById('photo-caption').textContent = link.nextElementSibling.textContent;
