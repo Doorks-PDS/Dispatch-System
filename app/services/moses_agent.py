@@ -23,6 +23,8 @@ def enabled(platform='sdc') -> bool:
 
 
 def web_enabled(platform):
+    if platform == 'pds' and 'DOORKS_PDS_PUBLIC_SEARCH_ENABLED' in os.environ:
+        return os.environ['DOORKS_PDS_PUBLIC_SEARCH_ENABLED'].strip().lower() == 'true'
     if platform == 'sdc' and setting("SDC_ATLAS_WEB_SEARCH_ENABLED") is not None:
         return required('SDC_ATLAS_WEB_SEARCH_ENABLED').strip().lower() == 'true'
     return os.getenv('DOORKS_MOSES_WEB_SEARCH_ENABLED', '').strip().lower() == 'true'

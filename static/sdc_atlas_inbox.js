@@ -2,7 +2,8 @@
 window.SdcAtlasInbox = function ({fetchJSON, reviewDocument, openBills, openExpenses, openAccounting, openKnowledge, openOrder, openPo, openStatement}) {
   const api = '/sdc/accounting/inbox';
   const kinds = ['Supplier bill','Expense receipt','Statement','Inquiry'];
-  const queueKinds = [...kinds,'Payment notice','PO updates','Draft replies'];
+  const adQueue='Meta receipts';
+  const queueKinds = [...kinds,adQueue,'Payment notice','PO updates','Draft replies'];
   function mailPreview(value) {
     // Keep the unabridged source separate from this reading view.
     const parts=[];
@@ -377,6 +378,7 @@ window.SdcAtlasInbox = function ({fetchJSON, reviewDocument, openBills, openExpe
       if(label==='Trash')return row.inbox_folder==='Trash';
       if(label==='Reviewed')return row.inbox_folder==='Reviewed'||!row.inbox_folder&&row.state==='Reviewed';
       if(row.inbox_folder==='Trash')return false;
+      if(label===adQueue)return row.state==='Review'&&row.inbox_folder!=='Reviewed'&&row.meta_ad_receipt===true;
       if(label==='Check delivery')return uncertain(row);
       if(label==='Draft replies')return row.reply_status==='Draft';
       if(label==='History')return row.state!=='Review';
@@ -390,10 +392,10 @@ window.SdcAtlasInbox = function ({fetchJSON, reviewDocument, openBills, openExpe
       const filters=el('details','','atlas-type-filters'),types=el('div','','atlas-mail-actions');filters.append(el('summary','Filter by type or history'),types);
       for(const label of ['Needs review','Filed by Atlas','Reviewed','Draft replies','Check delivery',...queueKinds.filter(v=>v!=='Draft replies'),'History','Trash']){
         const b=button(label,()=>{selected=label;finder.reset();draw();});const count=items.filter(row=>inQueue(row,label)).length;
-        if(label==='Check delivery'&&!count&&selected!==label)continue;
+        if((label==='Check delivery'||label===adQueue)&&!count&&selected!==label)continue;
         b.append(el('span',String(count),'atlas-queue-count'));b.setAttribute('aria-label',label);b.setAttribute('aria-description',count+' items');b.setAttribute('aria-pressed',String(!results.across&&label===selected));
         if(label==='Check delivery')b.classList.add('atlas-delivery-alert');
-        if(['Needs review','Filed by Atlas','Reviewed','Draft replies','Check delivery'].includes(label))nav.append(b);
+        if(['Needs review','Filed by Atlas','Reviewed','Draft replies','Check delivery',adQueue].includes(label))nav.append(b);
         else {types.append(b);if(selected===label)filters.open=true;}
       }
       nav.append(filters);
@@ -413,6 +415,10 @@ window.SdcAtlasInbox = function ({fetchJSON, reviewDocument, openBills, openExpe
         const info=el('small',[row.vendor||row.original_sender,row.po_number,row.reference,row.payment_method].filter(Boolean).join(' · '));
         if(row.amount)info.append(el('strong','$'+row.amount,'atlas-ticket-amount'));
         b.append(summary,el('strong',row.subject||'(No subject)'),info);
+        if(row.meta_ad_receipt&&row.state==='Review'&&!reviewed){
+          const missing=(row.meta_missing||[]).map(k=>({date:'date',reference:'transaction ID',amount:'amount'})[k]).filter(Boolean);
+          b.append(el('small',missing.length?'Check '+missing.join(', '):'Compare with original before filing'));
+        }
         const card=el('article','','atlas-inbox-card');card.append(b);list.append(card);
         card.dataset.attention=uncertain(row)?'delivery':reviewed?'reviewed':row.filed_in||row.purchase_link?'filed':
           row.expense_match_count>0||row.auto_reason?'check':row.reply_status==='Draft'?'draft':'';

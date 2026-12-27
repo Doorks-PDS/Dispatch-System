@@ -1180,6 +1180,9 @@ def receive(req,event):
     item=Input(lane='Accounting' if 'Accounting' in lanes else 'Reception',sender=(email.get('from') or '')[:320],
                subject=(email.get('subject') or '(No subject)')[:500],body=body[:100000])
     if atlas_delivery:
+        from app.services import center_checks
+        if not files and not warnings and center_checks.returned(req, item):
+            return {'tracked': True, 'internal_check': True}
         atlas_id = atlas.ingest(req,ident,item,files,warnings,automatic=mail_finance.atlas_automatic(req,email))
         mail_finance.process(req,'sdc',ident)
         probe = os.getenv('SDC_ATLAS_MAIL_CHECK')

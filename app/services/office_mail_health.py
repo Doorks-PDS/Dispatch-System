@@ -229,6 +229,12 @@ def _audit(app):
         output['role_audit_incomplete']=1
     output['events_configured'] = bool(os.getenv('RESEND_WEBHOOK_SECRET','').startswith('whsec_'))
     logging.getLogger('uvicorn.error').info('Office delivery totals %s', json.dumps(output, sort_keys=True))
+    if os.getenv('DOORKS_CENTER_CHECK_814'):
+        from app.services import center_checks
+        try:
+            center_checks.once(app)
+        except Exception:
+            logging.getLogger('uvicorn.error').warning('Center verification unavailable')
 
 
 def start(app):
@@ -249,7 +255,7 @@ def chat(req, payload, platform):
     if platform == 'pds':
         pds_center_access.require(req)
         links = [dict(target='receptionist',label='Open Moses Center'),
-                 dict(target='billing_board',kind='mail',label='Review document emails')]
+                 dict(target='email_activity',label='Open Email workspace')]
     else:
         sdc_spending.guard(req)
         links = [dict(target='atlas_inbox',kind='',label='Open Atlas Center')]
@@ -259,7 +265,11 @@ def chat(req, payload, platform):
         lines = ([f"Atlas found {counts['candidates']} possible ad receipts. {counts['expenses']} linked to expenses and {counts['review']} awaiting review."]
                  if counts.get('available') else ["I couldn’t verify the Atlas receipt records."])
         if counts.get('review'):
-            lines += ['Check the original receipt, date, payment ID and amount before filing.']
+            links[0].update(kind='Meta receipts',label='Review Meta receipts')
+            lines.append('Compare the date, payment ID and paid amount against the original before filing. Earlier receipts stay in review.')
+            if counts.get('ready_for_review'):
+                lines.append(f"{counts['ready_for_review']} have details ready to check.")
+            lines.append('Other possible matches may be in the main inbox or already under review.')
         links.append(dict(target='sdc_expenses',label='Check expenses'))
     else:
         data = report(req.app, platform)
@@ -275,6 +285,8 @@ def chat(req, payload, platform):
                 lines.append('Check before retrying · '+' · '.join(problems))
             if counts['unreadable'] or data.get('event_ledger_error'):
                 lines.append('Some records were unavailable. These counts may be incomplete.')
+        if data.get('documents',{}).get('uncertain'):
+            lines.append('For a held estimate or invoice, open Business Hub → Communications → Email workspace. In Email activity, include the original date and filter by “Check provider status”. Check Resend before clearing a hold.')
         lines.append("Delivery to a mail server doesn’t confirm that someone read the email.")
     return dict(workspace=platform, read_only=True, answer='\n'.join(lines), navigation=links, matches=[])
 

@@ -6,7 +6,7 @@ import os
 import re
 import uuid
 from collections import defaultdict
-from contextlib import closing
+from contextlib import closing, nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -46,7 +46,14 @@ def read_packet(path):
     return json.loads(path.read_text()) if path.is_file() else {}
 
 
-def snapshot(request):
+def _delivery_holds(deliveries):
+    # An earlier acceptance or later pending proposal does not clear an ambiguous attempt.
+    return {(snap.get("kind"), snap.get("number"))
+            for event in deliveries if event.get("state") in {"sending", "uncertain"}
+            and (snap := event.get("snapshot")) and snap.get("number")}
+
+
+def snapshot(request, *, include_holds=False):
     guard(request)
     jobs = queue.job_index(request)
     groups = defaultdict(list)
@@ -79,7 +86,8 @@ def snapshot(request):
             deposits[parent["id"]].append(number)
         elif parent:
             linked[parent["id"],kind].append(doc)
-    return jobs, work, linked, sent, deposits
+    result = jobs, work, linked, sent, deposits
+    return (*result, _delivery_holds(deliveries)) if include_holds else result
 
 
 def form_sources(job, kind):
@@ -172,7 +180,11 @@ def record_upload(request, kind, number, version, uploaded, method="upload"):
     guard(request, True)
     store = request.app.state.documents_store
     path = upload_log(request)
-    with file_transaction(store.index_path), file_transaction(path):
+    ledger = mail._file(request)
+    # A stale board cannot bypass the provider hold with "Mark already emailed".
+    with (mail._locked(ledger) if uploaded else nullcontext()), file_transaction(store.index_path), file_transaction(path):
+        if uploaded and (kind, number) in _delivery_holds(mail._load(ledger)):
+            raise HTTPException(409, "Check delivery history before marking this document as delivered.")
         status = upload_status(request, kind, number)
         if status["version"]!=version:
             raise HTTPException(409, "This document changed. Reopen the saved version.")
@@ -220,7 +232,7 @@ def invoice_estimates(job, estimates, approvals):
 
 def rows(request, saved=False, *, focus=None):
     guard(request)
-    jobs, work, links, sent, deposits = snapshot(request)
+    jobs, work, links, sent, deposits, holds = snapshot(request, include_holds=True)
     approvals = None
     uploads = read_packet(upload_log(request))
     def upload_fields(doc):
@@ -443,6 +455,12 @@ def rows(request, saved=False, *, focus=None):
                 customer_po=doc.get("po_number",""),created_by_id=doc.get("created_by_id",""),prepared_by=doc.get("completed_by",""),updated_at=doc.get("updated_at"),
                 upload=uses_portal(doc,kind),archive_only=True,bucket=handoff["receipt_bucket"] or "Saved document",scope=doc.get("work",""),parts=material_summary(doc),
                 issues=[],draft=False,email_ready=False,qb=False))
+    # Apply to linked and standalone documents, including unconfirmed repeat attempts.
+    for row in result:
+        if (row["kind"], row["number"]) in holds:
+            row.update(delivery_hold=True, delivery_lane="Check delivery", email_ready=False,
+                       bucket="Check delivery", can_stage=False)
+            row["issues"].insert(0, "Email outcome unconfirmed. Check delivery history in Resend before retrying.")
     return sorted(result,key=lambda r:(r["kind"],r["customer"] or "",r["job_number"] or "",r["number"]))
 
 

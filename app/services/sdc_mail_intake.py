@@ -250,6 +250,7 @@ def listing(req):
             COALESCE((SELECT folder FROM inbox_folders WHERE ticket=tickets.id),'') AS inbox_folder,
             json_extract(fields,'$.auto_filing.collection') AS filed_in,json_extract(fields,'$.po_number') AS po_number,json_extract(fields,'$.reference') AS reference,json_extract(fields,'$.vendor') AS vendor,json_extract(fields,'$.amount') AS amount,
             json_extract(fields,'$.payment_method') AS payment_method,json_extract(fields,'$.auto_reason') AS auto_reason,
+            json_extract(fields,'$.meta_ad_receipt') AS meta_ad_receipt,
             json_extract(fields,'$.date') AS date,json_extract(fields,'$.purchase_notice') AS purchase_notice,
             (SELECT json_extract(r.data,'$.status') FROM replies r WHERE r.ticket=tickets.id) AS reply_status
             FROM tickets ORDER BY received DESC""")]
@@ -258,6 +259,10 @@ def listing(req):
         for row in rows:
             if row['id'] in suggestions:
                 row.update(kind='Expense receipt', **suggestions[row['id']])
+            elif row.pop('meta_ad_receipt'):
+                row['meta_ad_receipt'] = True
+                if row['state']=='Review':
+                    row.update(meta_missing=meta_ad_receipts.missing_fields(row),meta_review_ready=False)
     for row in rows:
         raw=row.pop('link_json')
         if not raw or row['inbox_folder']=='Trash':

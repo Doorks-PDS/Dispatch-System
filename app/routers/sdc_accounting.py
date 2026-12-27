@@ -83,6 +83,9 @@ def mail_ticket(request: Request, ident: str):
         if suggestion:
             row['kind'] = 'Expense receipt'
             row['fields'].update(suggestion)
+        elif row['state']=='Review' and row['fields'].get('meta_ad_receipt'):
+            row['fields'].update(meta_missing=inbox.meta_ad_receipts.missing_fields(row['fields']),
+                                 meta_review_ready=False)
     customer_order=sdc_order_mail.linked_order(request,row)
     if customer_order:
         row['customer_order']=customer_order

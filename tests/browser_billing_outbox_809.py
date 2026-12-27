@@ -131,12 +131,28 @@ def check(base, chrome, screenshots):
         expect(board).not_to_contain_text('Batch approved')
         expect(board).to_contain_text('Batch skip')
         # Reopening leaves the unknown result on hold, never silently retries it.
+        held=board.locator('article').filter(has_text="Batch uncertain")
+        expect(held).to_contain_text('Email outcome unconfirmed')
+        expect(button(held,'Review delivery history')).to_be_visible()
+        expect(held.get_by_role('switch')).to_have_count(0)
+        expect(button(held,'Mark already emailed')).to_have_count(0)
+        page.evaluate('window.previews=[]')
         board.get_by_role('switch',name='Select all').check()
-        button(board,'Review emails (4)').click()
-        expect(dialog).to_contain_text('A send is already on file')
+        button(board,'Review emails (3)').click()
         expect(button(dialog,'Send 2 emails')).to_be_enabled()
+        assert sorted(page.evaluate('window.previews'))==['JS08094','JS08095','RE08091']
+        expect(dialog).not_to_contain_text('Batch uncertain')
         assert len(deliveries())==4
         button(dialog,'Back to drafts').click()
+        expect(dialog).not_to_be_visible()
+        with page.expect_response(lambda r:r.url.endswith('/moses-pds-email/invoice/JS08092/history')) as history:
+            button(held,'Review delivery history').click()
+        assert history.value.ok and history.value.request.method=='GET'
+        expect(page.get_by_text('Outcome unconfirmed',exact=True).last).to_be_visible()
+        page.get_by_text('Review send hold',exact=True).last.click()
+        expect(button(page,'Clear unsent hold')).to_be_disabled()
+        expect(page.get_by_role('dialog',name='Review PDS document email')).to_have_count(0)
+        assert len(deliveries())==4
         assert not errors,errors
         browser.close()
         print('Mixed draft and saved documents, preview-only cancellation, per-recipient approval, skipped row, stale AP and uncertain delivery passed.')
