@@ -897,16 +897,16 @@ def choose_followup(request, proposal_id, accept):
 
 
 def _delivery_events(request, provider_ids):
-    """Read only the existing, signature-verified Resend event ledger.
+    """Combine signed webhook events with stored authenticated provider checks.
 
-    This does NOT fetch customer data or send mail. Events are written by the
-    existing signed webhook. Absent events must never be called delivered.
+    This local read cannot send mail. Missing evidence never implies delivery.
     """
     if not provider_ids:
         return {}
+    from app.services.delivery_observations import merge
     path = Path(request.app.state.data_dir) / 'moses_resend_delivery_events.json'
     if not path.exists():
-        return {}
+        return merge(path.parent, provider_ids, {})
     # The webhook uses this exact flock path while updating its ledger. A
     # corrupt ledger fails closed instead of silently showing a false status.
     from app.services.moses_resend_events import _locked as events_locked
@@ -937,9 +937,9 @@ def _delivery_events(request, provider_ids):
         key = (occurred, event_id)
         if provider_id not in latest or key > latest[provider_id][0]:
             latest[provider_id] = (key, state)
-    return {provider_id: {'delivery_status': item[1],
-                          'delivery_event_at': item[0][0]}
-            for provider_id, item in latest.items()}
+    events = {provider_id: {'delivery_status': item[1], 'delivery_event_at': item[0][0]}
+              for provider_id, item in latest.items()}
+    return merge(path.parent, provider_ids, events)
 
 
 def history(request, kind, number):

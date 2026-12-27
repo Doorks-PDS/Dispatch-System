@@ -98,3 +98,12 @@
   .atlas-queue-sheet .atlas-inbox-card>.btn,.atlas-queue-sheet .atlas-inbox-card>.btn+.btn{margin:0 0 0 .6rem;padding:.4rem .65rem}
   .atlas-queue-sheet .atlas-queue-toolbar p{flex:1 1 9rem}
 }
+
+/* Keep the approval controls next to the reviewed recipient on narrow screens. */
+.atlas-mail-sheet .atlas-reply-review[open] {min-width:0;overflow-wrap:anywhere}
+.atlas-reply-review[open]>.atlas-mail-fields textarea {min-height:11rem}
+.atlas-reply-review>[aria-live] {margin:.7rem 0;line-height:1.45}
+.atlas-reply-review .atlas-mail-actions .btn {min-height:44px;white-space:normal;max-width:100%}
+@media(max-width:540px){
+  .atlas-reply-review .atlas-mail-actions .btn {flex:1 1 10rem}
+}

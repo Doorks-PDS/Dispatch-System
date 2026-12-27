@@ -13,7 +13,7 @@ from uuid import UUID
 
 import requests
 
-from app.services import moses_agent, pds_center_access, sdc_spending
+from app.services import delivery_observations, moses_agent, pds_center_access, sdc_spending
 
 # Restrict logs and answers to a fixed vocabulary. Never log message content or IDs.
 STATES = {
@@ -93,7 +93,7 @@ def _evidence(previous, observed):
 
 def _observations(root):
     rows = _rows(root / 'moses_resend_delivery_events.json')
-    events = {}
+    events = delivery_observations.load(root)
     for row in sorted(rows, key=lambda x:(x.get('occurred_at',''), x.get('event_id',''))):
         ref = row.get('provider_message_id')
         status = STATES.get(row.get('delivery_status'))
@@ -159,6 +159,7 @@ def report(app, platform, *, probe=False):
                         latest = _check(ref,key)
                         if latest:
                             observed = cache[name,ref] = _evidence(observed, latest)
+                            delivery_observations.remember(root,ref,observed)
                         else:
                             counts['lookup_unavailable'] += 1
                         time.sleep(.65)
@@ -229,6 +230,12 @@ def _audit(app):
         output['role_audit_incomplete']=1
     output['events_configured'] = bool(os.getenv('RESEND_WEBHOOK_SECRET','').startswith('whsec_'))
     logging.getLogger('uvicorn.error').info('Office delivery totals %s', json.dumps(output, sort_keys=True))
+    if os.getenv('DOORKS_CENTER_REVIEW_816'):
+        from app.services import center_checks
+        try:
+            center_checks.verify_review(app)
+        except Exception:
+            logging.getLogger('uvicorn.error').warning('Center review incomplete')
     if os.getenv('DOORKS_CENTER_CHECK_814'):
         from app.services import center_checks
         try:
@@ -291,7 +298,9 @@ def chat(req, payload, platform):
             if counts['unreadable'] or data.get('event_ledger_error'):
                 lines.append('Some records were unavailable. These counts may be incomplete.')
         if data.get('documents',{}).get('uncertain'):
-            lines.append('For a held estimate or invoice, open Business Hub → Communications → Email workspace. In Email activity, include the original date and filter by “Check provider status”. Check Resend before clearing a hold.')
+            lines.append('Check Resend before clearing a hold. In the Email workspace, include the original date and filter by “Check provider status”.')
+        if data.get('documents',{}).get('bounced'):
+            lines.append('Check the bounced address and any later sends in Email History. In the Email workspace, include the original date and filter by “Bounced”.')
         lines.append("Delivery to a mail server doesn’t confirm that someone read the email.")
     return dict(workspace=platform, read_only=True, answer='\n'.join(lines), navigation=links, matches=[])
 
@@ -330,6 +339,7 @@ def delivery(req, platform, case_id):
             if latest:
                 state = cache[name,ref] = _evidence(state, latest)
                 req.app.state.office_delivery_observations=cache
+                delivery_observations.remember(req.app.state.data_dir,ref,state)
     state=state or 'accepted'
     answer={'delivered':'Delivered to the recipient’s mail server. This does not confirm the message was read.',
             'accepted':'The provider accepted the message. Delivery is still unconfirmed.',
@@ -339,3 +349,47 @@ def delivery(req, platform, case_id):
             'failed':'Delivery failed. Check the provider for the reason.',
             'complaint':'A spam complaint was reported. Review it before contacting this recipient.'}
     return {'status':state,'answer':answer[state]}
+
+
+def document_checks(req):
+    """List affected sends only for Moses Center admins. All actions open history, never compose."""
+    pds_center_access.require(req)
+    root=Path(req.app.state.data_dir)
+    try:
+        rows=_rows(root/'moses_pds_document_delivery_actions.json')
+        events=_observations(root)
+    except (OSError,ValueError,TypeError,KeyError):
+        return []
+    cache=getattr(req.app.state,'office_delivery_observations',{})
+    items=[]
+    pending=[]
+    seen=set()
+    for row in reversed(rows):
+        snap=row.get('snapshot') or {}
+        if not isinstance(snap,dict):
+            continue
+        kind=snap.get('kind')
+        number=str(snap.get('number') or '').upper()
+        if kind not in ('estimate','invoice') or not re.fullmatch(('RE' if kind=='estimate' else 'JS')+r'\d{5,}',number):
+            continue
+        state=row.get('state')
+        ref=row.get('provider_message_id')
+        if not isinstance(ref,str):
+            ref=None
+        if state in ('uncertain','sending','needs_review') or state=='sent' and not ref:
+            status='uncertain'
+        elif state=='sent' and ref:
+            status=_evidence(cache.get(('documents',ref)),events.get(ref))
+        else:
+            continue
+        status=status or 'accepted'
+        if (number,status) in seen:
+            continue
+        item=dict(kind=kind,number=number,status=status)
+        if status in PROBLEM:
+            items.append(item)
+        elif status=='accepted' and len(pending)<5:
+            pending.append(item)
+        seen.add((number,status))
+    items.sort(key=lambda r:r['status'] not in delivery_observations.BAD)
+    return (items+pending)[:50]

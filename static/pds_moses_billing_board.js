@@ -70,7 +70,7 @@
     return control;
   }
   async function api(path,body,method='POST'){
-    const response=await fetch(path,{credentials:'same-origin',method,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    const response=await fetch(path,{credentials:'same-origin',cache:'no-store',method,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     const data=await response.json();
     if(!response.ok){
       const error=Error(typeof data.detail==='string'?data.detail:'Check the ticket and try again.');
@@ -226,6 +226,146 @@
       update();
     });
   }
+  // Opening a portal or downloading a PDF never counts as completing an upload.
+  // Only a receipt for this exact document version can change the review status.
+  const portalCandidate=r=>r.upload&&!r.delivery_hold&&!r.deferred&&!r.estimate_pending&&!r.issues.length&&
+    !r.upload_receipt?.uploaded&&(r.number?r.delivery_lane==='Ready to upload'&&!!r.upload_version:r.can_stage);
+  function reviewUploads(section,targets,done){
+    const token=window.MosesOffice613?.scopeToken();
+    const dialog=el('dialog',null,'billing-board billing-email-review billing-upload-review');
+    dialog.setAttribute('aria-label','Review selected uploads');
+    const heading=el('div'),list=el('div',null,'billing-emails-list'),footer=el('footer');
+    const status=el('p','Checking documents…');status.setAttribute('role','status');
+    heading.append(el('h3','Review selected uploads'),status,
+      el('small','Check each PDF, upload it in the customer portal, then mark it uploaded after the portal accepts it.'));
+    let waiting=false,stopping=false;
+    const current=()=>dialog.open&&section.isConnected&&document.body.dataset.platform==='pds'&&
+      token===window.MosesOffice613?.scopeToken();
+    const path=base+'?saved=true'+(targets[0].personal?'&personal=true':'');
+    const entries=targets.map(row=>{
+      const card=el('section'),header=el('header'),state=el('small','Checking…'),actions=el('div',null,'billing-email-total');
+      header.append(el('strong',[row.customer,row.job_number&&'#'+row.job_number].filter(Boolean).join(' · ')));
+      card.append(header,el('small',[row.address,row.customer_po&&'PO '+row.customer_po].filter(Boolean).join(' · ')),state,actions);
+      if(row.scope){
+        const detail=el('details');detail.append(el('summary','Document scope'),el('p',row.scope));card.append(detail);
+      }
+      list.append(card);
+      return {row,card,state,actions};
+    });
+    function close(){
+      if(waiting){stopping=true;back.disabled=true;back.textContent='Stopping…';return;}
+      const same=current();
+      dialog.close();dialog.remove();done(same);
+    }
+    const back=button('Back to drafts',close);
+    const refresh=button('Check status',()=>check());
+    footer.append(back,refresh);
+    dialog.oncancel=e=>{e.preventDefault();close();};
+    dialog.onkeydown=e=>{if(e.key==='Escape')e.stopPropagation();};
+    dialog.append(heading,list,footer);section.append(dialog);dialog.showModal();
+    function report(entry,result,text){
+      entry.card.dataset.result=result;entry.state.textContent=text;
+      if(result!=='ready')entry.actions.replaceChildren();
+    }
+    function summary(){
+      const count=type=>entries.filter(e=>e.card.dataset.result===type).length;
+      status.textContent=count('accepted')+' marked uploaded · '+count('ready')+' pending · '+count('held')+' held';
+    }
+    function lock(value){
+      waiting=value;refresh.disabled=value;list.inert=value;
+      if(!value){if(stopping||!current())close();else summary();}
+    }
+    function display(entry,row,accounts){
+      if(entry.issued&&row&&row.customer===entry.row.customer&&portalCandidate(row)){
+        entry.row=row;entry.issued=null;
+      }
+      const {actions}=entry;
+      if(!row||row.upload_version!==entry.row.upload_version||!row.upload_version||
+         row.customer!==entry.row.customer||row.delivery_hold||row.bucket==='Emailed'){
+        report(entry,'held','Document or delivery changed. Refresh the board before uploading.');return;
+      }
+      if(row.upload_receipt?.uploaded&&row.upload_receipt.method!=='email'){
+        report(entry,'accepted',row.number+' · Marked uploaded');return;
+      }
+      if(!portalCandidate(row)||row.revision!==entry.row.revision){
+        report(entry,'held',row.number+' · Review the current job and delivery settings.');return;
+      }
+      const matches=row.billing_id?accounts.filter(a=>a.id===row.billing_id):
+        accounts.filter(a=>a.name.trim().toLowerCase()===String(row.customer).trim().toLowerCase());
+      const account=matches[0];
+      if(matches.length>1||row.billing_id&&!account||account&&!account[row.kind]){
+        report(entry,'held',row.number+' · Verify the customer and portal settings.');return;
+      }
+      const destination=JSON.stringify([account?.id||'',account?.url||'']);
+      if(entry.destination&&entry.destination!==destination){
+        report(entry,'held',row.number+' · Portal address changed. Reopen the board to review.');return;
+      }
+      entry.destination=destination;
+      const pdf=el('a',row.number+'.pdf','moses-ticket-link');
+      pdf.href='/documents/download/'+encodeURIComponent(row.number+'.pdf')+'?inline=1';
+      pdf.target='_blank';pdf.rel='noopener noreferrer';
+      actions.replaceChildren(pdf);
+      const total=(row.invoice_summary||row.estimate_summary)?.amount;
+      if(total!=null)actions.append(el('strong',price(total)));
+      actions.append(button('Open portal',()=>openPortal(entry),'btn btn-orange'));
+      const host=account?.url?new URL(account.url).hostname:'Set portal address on open';
+      report(entry,'ready',(entry.opened?'Awaiting upload confirmation':'Ready for review')+' · '+host);
+    }
+    function openPortal(entry){
+      if(!current()||waiting)return;
+      // Reserve one tab within this click. Revalidate the destination and version
+      // before opening the portal. A closed handoff simply rechecks the receipts.
+      refresh.disabled=true;list.inert=true;status.textContent='Checking portal…';
+      fire('pds-billing-deliver',{row:entry.row,mode:'upload',reload:()=>check(),
+        beforeUpload:async(doc,account)=>{
+          await check();
+          if(!current()||entry.card.dataset.result!=='ready')return false;
+          if(entry.destination!==JSON.stringify([account?.id||'',account?.url||''])||
+            doc.number!==entry.row.number||doc.type!==entry.row.kind||doc.job_id!==entry.row.job_id||
+            doc.customer!==entry.row.customer||account&&!account[doc.type]){
+            report(entry,'held','Customer or destination changed. Refresh the board.');summary();return false;
+          }
+          entry.opened=true;return true;
+        }});
+    }
+    async function check(){
+      if(!current()||waiting)return;
+      lock(true);status.textContent='Checking current documents…';
+      try{
+        const [board,accounts]=await Promise.all([api(path,undefined,'GET'),api('/crm/document-delivery',undefined,'GET')]);
+        if(!current()||stopping)return;
+        if(!board.can_prepare)throw Error('Office access required.');
+        const byId=new Map(board.rows.map(r=>[key(r),r]));
+        for(const entry of entries){
+          if(!entry.error)display(entry,byId.get(key(entry.issued||entry.row)),accounts.items);
+        }
+      }catch(error){
+        for(const entry of entries)if(!entry.error)report(entry,'held',error.message||'Unable to check upload status.');
+      }finally{lock(false);}
+    }
+    async function prepare(){
+      lock(true);
+      for(const entry of entries){
+        const row=entry.row;
+        if(!current()||stopping)break;
+        if(row.number)continue;
+        try{
+          report(entry,'checking','Saving numbered PDF…');
+          const saved=await api(url(row,'/stage'),{revision:row.revision,number:''});
+          if(!current()||stopping)break;
+          if(!saved.upload||!saved.number||saved.kind!==row.kind||saved.job_id!==row.job_id)
+            throw Error('Check the saved document and delivery settings on the board.');
+          entry.issued=saved;
+        }catch(error){
+          entry.error=true;report(entry,'held',error.message||'Check the saved document before trying again.');
+          if([401,403].includes(error.requestStatus)){stopping=true;break;}
+        }
+      }
+      lock(false);
+      if(current())await check();
+    }
+    prepare();
+  }
   // A card always edits its current unnumbered packet, never a reconstructed
   // list of displayed parts. Identity, source estimate and deposit stay server-side.
   async function quickEdit(section,row,current){
@@ -361,8 +501,9 @@
       }
       const back=button('Cancel',cancel);
       const save=button('Save draft',()=>submit(false),'btn btn-orange');
-      const email=button('Save & review email',()=>submit(true),'btn btn-orange');
-      const canEmail=!row.upload&&!row.archive_only&&!row.supplier_holds.length;
+      const mode=row.upload?'upload':'email';
+      const review=button('Save & review '+mode,()=>submit(mode),'btn btn-orange');
+      const canReview=!row.archive_only&&!row.supplier_holds.length;
       const checked=()=>acknowledgments.filter(x=>x.box.checked).map(x=>x.note);
       function update(){
         let subtotal=0,basis=0,valid=!!items.length&&!!tax.value&&tax.checkValidity();
@@ -376,27 +517,29 @@
         });
         const amount=basis*(Number(tax.value)/100),count=checked().length,ready=count===checks.length;
         totals.textContent=valid?'Tax '+price(amount)+' · Total '+price(subtotal+amount):'Check charges and tax';
-        notice.textContent=ready?(canEmail?'Review opens a numbered PDF. Sending requires your approval.':'Saves an unnumbered draft.'):
+        const hint=row.upload?'Review saves a numbered PDF. Finish the upload in the customer portal.':
+          'Review opens a numbered PDF. Sending requires your approval.';
+        notice.textContent=ready?(canReview?hint:'Saves an unnumbered draft.'):
           count?'Confirm all review notes or clear the selections to save for later.':'Save for later or check all review notes to finish.';
-        email.disabled=saving||!ready||!valid;
+        review.disabled=saving||!ready||!valid;
         save.disabled=saving||(!ready&&count>0);
       }
-      async function submit(review){
+      async function submit(next){
         if(saving||!current()||!form.reportValidity())return;
         if(!items.length){notice.textContent='Add a charge before saving.';return;}
-        if(review&&(!canEmail||email.disabled))return;
+        if(next&&(!canReview||review.disabled))return;
         const data={revision:row.revision,acknowledged:checked(),editor:{items,
           work:work.value.trim(),terms:term.value.trim(),tax_rate:Number(tax.value)}};
-        saving=true;back.disabled=save.disabled=email.disabled=true;form.inert=true;notice.textContent='Saving draft…';
+        saving=true;back.disabled=save.disabled=review.disabled=true;form.inert=true;notice.textContent='Saving draft…';
         try{
           const result=await api(target,data,'PUT');
-          close({row:result.row,review});
+          close({row:result.row,review:next});
         }catch(error){
           saving=false;form.inert=false;back.disabled=false;update();
           notice.textContent=error.message;
         }
       }
-      footer.append(totals,notice,back,save);if(canEmail)footer.append(email);
+      footer.append(totals,notice,back,save);if(canReview)footer.append(review);
       dialog.append(header,form,footer);render();section.append(dialog);dialog.showModal();
     });
   }
@@ -429,12 +572,23 @@
       startReview(selection().filter(mailCandidate).map(row=>({row,verified:Boolean(confirmations.get(selectionKey(row))?.checked)})));
     },'btn btn-orange');
     emails.title='Save numbered PDFs and review the selected emails before sending.';
+    function startUpload(targets,confirmed=false){
+      if(busy||!targets.length)return;
+      const drafts=targets.filter(row=>!row.number).length;
+      if(drafts&&!confirmed&&!confirm('Save '+drafts+(drafts===1?' portal draft as a numbered PDF':' portal drafts as numbered PDFs')+' for review? No files will be uploaded.'))return;
+      busy=true;section.dataset.busy='true';controls();
+      reviewUploads(section,targets,async sameScope=>{
+        busy=false;delete section.dataset.busy;controls();
+        if(sameScope)await reload();
+      });
+    }
+    const uploads=button('Review uploads',()=>startUpload(selection().filter(portalCandidate)),'btn btn-orange');
     const all=switchInput('Select all',false), allLabel=el('label',null,'billing-select-all');
     allLabel.append(all,el('span','Select all'));
     if(board.can_prepare){
       head.append(allLabel);
       if(!draftsOnly)head.append(prepare);
-      head.append(emails);
+      head.append(emails,uploads);
       if(!mixed)head.append(review);
     }
     all.onchange=()=>{
@@ -451,12 +605,17 @@
         if(confirmations.has(id))confirmations.get(id).disabled=busy;
       }
       const count=[...choose.values()].filter(t=>!t.disabled&&visible(t)).length;
-      const messages=selection().filter(mailCandidate).length;
+      const selected=selection(),messages=selected.filter(mailCandidate).length,portals=selected.filter(portalCandidate).length;
+      uploads.hidden=!rows.some(portalCandidate);
+      uploads.disabled=busy||!portals;
+      uploads.textContent='Review uploads'+(portals?' ('+portals+')':'');
       emails.hidden=!rows.some(mailCandidate);
       review.hidden=!rows.some(r=>r.can_stage);
       emails.disabled=busy||!messages;
       emails.textContent='Review emails'+(messages?' ('+messages+')':'');
-      if(!busy && !msg.dataset.notice)msg.textContent=messages?'Saves selected PDFs. Review recipients before sending.':mixed?'Select invoices and estimates to review together.':'';
+      if(!busy && !msg.dataset.notice)msg.textContent=portals?
+        (messages?'Email and portal documents are reviewed separately.':'Review PDFs and confirm each upload in the customer portal.'):
+        messages?'Saves selected PDFs. Review recipients before sending.':mixed?'Select invoices and estimates to review together.':'';
       all.checked=count>0 && selection().length===count;
       all.indeterminate=selection().length>0 && selection().length<count;
       all.disabled=busy||!count;
@@ -531,7 +690,7 @@
           }catch(error){msg.textContent=error.message;}
         }
         const open=()=>row.deferred?change('resume'):fire('pds-billing-board-open',{row});
-        if(board.can_prepare && !row.deferred && (mailCandidate(row) || row.can_stage || (!draftsOnly && !row.number && !row.draft && !row.multi && row.bucket==='To prepare'))){
+        if(board.can_prepare && !row.deferred && (mailCandidate(row) || portalCandidate(row) || row.can_stage || (!draftsOnly && !row.number && !row.draft && !row.multi && row.bucket==='To prepare'))){
           const toggle=switchInput('Include '+identity,false);
           toggle.onchange=controls;
           title.append(toggle);choose.set(selectionKey(row),toggle);
@@ -633,13 +792,18 @@
               const message=el('small','Draft saved.'+(row.issues.length?' Review notes remain.':''),'billing-save-note');
               message.setAttribute('role','status');next.querySelector('header').after(message);
               next.querySelector('.billing-edit')?.focus({preventScroll:true});
-              reviewNext=result.review&&row.can_stage&&mailCandidate(row);
+              if(result.review&&row.can_stage){
+                if(result.review==='upload'&&portalCandidate(row))reviewNext='upload';
+                if(result.review==='email'&&mailCandidate(row))reviewNext='email';
+                if(!reviewNext)message.textContent='Draft saved. Check the delivery settings before continuing.';
+              }
             }catch(error){
               if(current())edit.after(el('small',error.message,'billing-board-flag'),button('Refresh board',reload));
             }finally{
               busy=false;delete section.dataset.busy;edit.disabled=false;controls();
             }
-            if(reviewNext)startReview([{row,verified:false}]);
+            if(reviewNext==='email')startReview([{row,verified:false}]);
+            if(reviewNext==='upload')startUpload([row],true);
           },'btn billing-edit');
           actions.append(edit);
         }

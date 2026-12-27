@@ -1,0 +1,40 @@
+diff --git a/static/app.js b/static/app.js
+index 814..816
+--- a/static/app.js
++++ b/static/app.js
+@@ -967,3 +967,7 @@
+         const followups=[];
+-        if(r.research_options)followups.push(['Check another source','Verify that online'],['Find documentation','Find the latest documentation online']);
++        if(r.research_options){
++          followups.push(['Check another source','Verify that online'],['Find documentation','Find the latest documentation online']);
++          if(workspace==='pds')followups.push(['Installation guide','Find the installation guide online'],['Compatible parts','Find compatible parts online']);
++          else if(workspace==='sdc')followups.push(['Practical examples','Find examples online'],['Implementation guide','Find the implementation guide online']);
++        }
+         if(workspace==='sdc'&&r.atlas_mail_context?.pending_ids?.length){
+@@ -8702,3 +8706,3 @@
+   });
+-  document.addEventListener('pds-billing-deliver',async({detail:{row,mode,reload}})=>{
++  document.addEventListener('pds-billing-deliver',async({detail:{row,mode,reload,beforeUpload}})=>{
+     if(!pdsDocumentOffice())return;
+@@ -8723,2 +8727,4 @@
+         const c=await documentDelivery.find(doc,row.kind,true);
++        const current=()=>activePlatform==='pds' && pdsDocumentOffice() && scope===window.MosesOffice613?.scopeToken();
++        if(!current() || (beforeUpload && !(await beforeUpload(doc,c))) || !current()){tab?.close();return;}
+         await documentDelivery.handoff(doc,row.kind,c||{name:doc.customer,url:''},tab,reload);
+@@ -22241,3 +22247,3 @@
+     if(platform==='pds' && !mount && libraryScope==='accounting') accountingNav('vault');
+-    const q=id=>mount?vaultHost.querySelector('#'+id):el(id),form=q('dvForm');let records=[],sdcReceiptPreview604=null,sdcPreviewSource604=0;
++    const form=vaultHost.querySelector('#dvForm'),vaultCard=form.closest('.card'),q=id=>vaultCard.querySelector('#'+id);let records=[],sdcReceiptPreview604=null,sdcPreviewSource604=0;
+     const financialNames={total:'Document total',cost:'Our cost (if shown)',subtotal:'Subtotal',tax:'Tax',freight:'Freight',currency:'Currency',customer:'Customer',scope:'Scope'};
+@@ -22324,7 +22330,8 @@
+       for(const [key,value] of Object.entries(result.fields||{})){if(form.elements[key]&&value&&!form.elements[key].value)form.elements[key].value=value;}if(paste&&!form.elements.notes.value)form.elements.notes.value=paste.slice(0,4000);status.textContent=(result.source||'Suggestions')+' — '+(result.message||'Review before saving.');}catch(e){status.textContent=e.message||String(e);}finally{button.disabled=false;}};
+-    form.onsubmit=async e=>{e.preventDefault();const save=q('dvSave');save.disabled=true;q('dvStatus').textContent='Saving…';try{const fd=new FormData();for(const name of ['document_type','vendor','document_number','document_date','po_number','job_number'])fd.append(name,form.elements[name].value);fd.append('notes',form.elements.notes.value||form.elements.paste.value.slice(0,4000));fd.append('library_scope',libraryScope);if(financial())fd.append('extracted_json',JSON.stringify(Object.fromEntries(Object.keys(financialNames).map(k=>[k,form.elements[k].value]).filter(([,v])=>v!==''))));if(platform==='sdc'&&form.elements.document_type.value==='receipt'&&sdcReceiptPreview604)fd.append('extracted_json',JSON.stringify(sdcReceiptPreview604));if(platform==='sdc'&&libraryScope==='accounting'&&form.elements.document_type.value==='statement'){const convention=statementSign?.value||'';fd.append('extracted_json',JSON.stringify({transactions:convention?[]:(sdcReceiptPreview604?.transactions||[]),sign_convention:convention}));}if(form.elements.file.files[0])fd.append('file',form.elements.file.files[0]);const response=await fetch('/document-vault/'+platform,{method:'POST',body:fd,credentials:'same-origin'});const result=await response.json();if(!response.ok)throw new Error(result.detail||'Save failed');q('dvEditor').hidden=true;await refresh();if(platform==='sdc'&&!mount&&['receipt','statement'].includes(result.item?.document_type)){
++    form.onsubmit=async e=>{e.preventDefault();const save=q('dvSave');save.disabled=true;q('dvStatus').textContent='Saving…';try{const fd=new FormData();for(const name of ['document_type','vendor','document_number','document_date','po_number','job_number'])fd.append(name,form.elements[name].value);fd.append('notes',form.elements.notes.value||form.elements.paste.value.slice(0,4000));fd.append('library_scope',libraryScope);if(financial())fd.append('extracted_json',JSON.stringify(Object.fromEntries(Object.keys(financialNames).map(k=>[k,form.elements[k].value]).filter(([,v])=>v!==''))));if(platform==='sdc'&&form.elements.document_type.value==='receipt'&&sdcReceiptPreview604)fd.append('extracted_json',JSON.stringify(sdcReceiptPreview604));if(platform==='sdc'&&libraryScope==='accounting'&&form.elements.document_type.value==='statement'){const convention=statementSign?.value||'';fd.append('extracted_json',JSON.stringify({transactions:convention?[]:(sdcReceiptPreview604?.transactions||[]),sign_convention:convention}));}if(form.elements.file.files[0])fd.append('file',form.elements.file.files[0]);const response=await fetch('/document-vault/'+platform,{method:'POST',body:fd,credentials:'same-origin'});const result=await response.json();if(!response.ok)throw new Error(result.detail||'Save failed');if(!form.isConnected)return; q('dvEditor').hidden=true;try{await refresh();}catch(err){return {...result,refreshFailed:true};}if(!form.isConnected)return; if(platform==='sdc'&&!mount&&['receipt','statement'].includes(result.item?.document_type)){
+         const notice=document.createElement('div');notice.className='card';notice.style.cssText='padding:18px;background:#fff5eb;border:1px solid #f0d4bb';notice.setAttribute('role','status');const heading=document.createElement('strong');heading.textContent=(result.item.document_type==='statement'?'Statement':'Receipt')+' saved';const text=document.createElement('p');text.className='hint';text.textContent=result.item.document_type==='receipt'?(result.item.receipt_read_error||result.item.receipt_read_status||'Receipt saved'):'Review charges against your receipts.';const actions=document.createElement('div');actions.style.cssText='display:flex;gap:9px;flex-wrap:wrap';for(const [name,linkExisting]of [[result.item.document_type==='statement'?'Review a transaction':'Review expense',false],['Link existing expense',true]]){const b=document.createElement('button');b.type='button';b.className='btn'+(!linkExisting?' btn-orange':'');b.textContent=name;b.onclick=()=>renderSdcSpending604({document:result.item,linkExisting});actions.append(b);}if(result.item.document_type==='receipt'){const details=document.createElement('button');details.className='btn';details.textContent='Receipt details and matches';details.onclick=()=>window.atlasInbox.evidence(result.item.id,refresh);actions.prepend(details);}if(result.item.document_type==='statement'){const review=document.createElement('button');review.type='button';review.className='btn btn-orange';review.textContent='Review statement charges';review.onclick=()=>window.atlasInbox.statementReview(result.item.id);actions.prepend(review);}notice.append(heading,text,actions);q('dvList').prepend(notice);notice.scrollIntoView({behavior:'smooth',block:'nearest'});
+-      }}catch(err){q('dvStatus').textContent=err.message||String(err);}finally{save.disabled=false;}};
++      }return result;}catch(err){if(form.isConnected)q('dvStatus').textContent=err.message||String(err);}finally{save.disabled=false;}};
+     async function refresh(){const result=await fetchJSON('/document-vault/'+platform+'?library_scope='+encodeURIComponent(libraryScope));records=result.items||[];draw();}
+-    try{await refresh();}catch(err){q('dvList').textContent='Unable to load document library: '+(err.message||err);}
++    window.DoorksVaultReview?.({platform,form,q,mount,libraryScope});
++    try{await refresh();}catch(err){if(form.isConnected)q('dvList').textContent='Unable to load document library: '+(err.message||err);}
+   }

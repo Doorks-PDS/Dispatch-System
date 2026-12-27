@@ -65,12 +65,30 @@ window.CenterReview=(()=>{
     host.style.cssText='display:inline-block;max-width:100%;min-width:0;grid-column:1/-1';
     button.style.cssText='max-width:100%;white-space:normal;overflow-wrap:anywhere';
     button.onclick=async()=>{
-      if(document.body.dataset.platform!==platform)return;
+      if(button.disabled||document.body.dataset.platform!==platform)return;
       const scope=window.MosesOffice613?.scopeToken();
       button.disabled=true;output.textContent='Checking delivery…';
       try{
         const data=await fetchJSON('/doorks-assistant/'+platform+'/center-delivery'+(caseId?'?case_id='+encodeURIComponent(caseId):''));
-        if(host.isConnected&&document.body.dataset.platform===platform&&scope===window.MosesOffice613?.scopeToken())output.textContent=data.answer;
+        const current=()=>host.isConnected&&document.body.dataset.platform===platform&&scope===window.MosesOffice613?.scopeToken();
+        if(!current())return;
+        output.textContent=data.answer;
+        if(!caseId&&platform==='pds'&&data.document_checks?.length){
+          const group=document.createElement('span');
+          group.style.cssText='display:flex;flex-wrap:wrap;gap:6px;margin-top:8px';
+          const labels={bounced:'Bounced',accepted:'Awaiting confirmation',uncertain:'Check delivery',failed:'Failed',complaint:'Complaint',delayed:'Delayed',suppressed:'Suppressed'};
+          for(const row of data.document_checks){
+            if(!labels[row.status]||!['invoice','estimate'].includes(row.kind))continue;
+            const open=document.createElement('button');
+            open.type='button';open.className='btn';open.textContent=labels[row.status]+' · '+row.number+' · History';
+            open.style.cssText='max-width:100%;white-space:normal;overflow-wrap:anywhere';
+            open.onclick=()=>{
+              if(current())document.dispatchEvent(new CustomEvent('pds-billing-deliver',{detail:{mode:'history',row}}));
+            };
+            group.append(open);
+          }
+          output.append(group);
+        }
       }catch(e){output.textContent=e.message||'Unable to verify delivery.';}
       finally{button.disabled=false;}
     };

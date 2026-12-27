@@ -871,7 +871,9 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
         showTicket();
       });
       showTicket();
-      const form=el('div','','moses-review-fields');box.append(form);
+      const form=el('div','','moses-review-fields');
+      // Don't accept edits until the initial attachment and saved recipients are loaded.
+      form.inert=true;box.append(form);
       const to=field(form,'To',draft.to.join('; ')),cc=field(form,'CC',draft.cc.join('; ')),subject=field(form,'Subject',draft.subject),body=field(form,'Reply',draft.body,'area');
       body.closest('label').classList.add('moses-reply-body');
       if(['schedule','status','parts'].includes(replyTopic(row))||['Schedule inquiry','Job status inquiry'].includes(row.kind)){
@@ -890,7 +892,7 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
       const select=field(form,'Saved estimate','','',['Select an estimate',...docs.map(d=>d.filename)]);
       const preview=el('a','View selected PDF','btn');preview.target='_blank';preview.rel='noopener';form.append(preview);
       const controls=el('div','','moses-case-actions'),approval=el('div','','moses-reply-origin');
-      approval.hidden=true;approval.setAttribute('role','status');box.append(approval,controls);
+      controls.inert=true;approval.hidden=true;approval.setAttribute('role','status');box.append(approval,controls);
       let reviewed=false;
       if(draft.status==='draft'){
         const use=text=>{
@@ -915,8 +917,13 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
           version:draft.version,to:to.value,cc:cc.value,subject:subject.value,body:body.value,attachment_ids:ids})});
         filePicker.value='';uploaded.clear();removed.clear();
       };
-      const act=(label,fn)=>{const b=button(label,async()=>{controls.inert=form.inert=true;
-        try{await fn();await reload();}catch(err){feedback.textContent=err.message;reviewed=false;}
+      const act=(label,fn)=>{const b=button(label,async()=>{
+        if(!box.isConnected||controls.inert||document.body.dataset.platform!=='pds')return;
+        controls.inert=form.inert=true;
+        try{await fn();await reload();}catch(err){
+          feedback.textContent=err.message;reviewed=false;
+          if(box.isConnected)feedback.scrollIntoView({block:'nearest'});
+        }
         finally{controls.inert=form.inert=false;update();}});controls.append(b);return b;};
       const reset=act('Use original thread recipients',async()=>{
         const defaults=await fetchJSON(base+'/cases/'+row.id+'/reply-defaults');
@@ -969,7 +976,11 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
         to.value=draft.to.join('; ');cc.value=draft.cc.join('; ');body.value=draft.body;subject.value=draft.subject;
         reviewed=true;feedback.textContent='Saved. Check the recipients, message and attachment before approving.';
       });
+      const ready=()=>Boolean(reviewed && draft.status==='draft' && !dirty() &&
+        draft.to.length && draft.subject.trim() && draft.body.trim() &&
+        (select.selectedIndex<=0||draft.estimate_file===select.value));
       const send=act('Approve and send',async()=>{
+        if(!ready()){reviewed=false;feedback.textContent='Review the latest changes and save again.';return;}
         // Recheck before submitting, including when the office leaves a draft open overnight.
         if(!await history.checkLatest()){
           reviewed=false;
@@ -977,7 +988,8 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
           if(history.parentElement.tagName==='DETAILS')history.parentElement.open=true;
           feedback.scrollIntoView({block:'nearest'});return;
         }
-        if(!box.isConnected || !reviewed || document.body.dataset.platform!=='pds')return;
+        if(!box.isConnected||document.body.dataset.platform!=='pds')return;
+        if(!ready()){reviewed=false;feedback.textContent='The reply changed. Save it again before sending.';return;}
         try{draft=await post(url+'/send',{version:draft.version,approve:true});}
         catch(error){
           // A response can be lost after acceptance. Reload only the existing receipt.
@@ -1008,11 +1020,17 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
             removed.add(file.id);reviewed=false;update();
           }));
         }
-        preview.hidden=!select.selectedIndex;preview.href=select.selectedIndex?'/documents/download/'+encodeURIComponent(select.value)+'?inline=1':'';
-        saveButton.disabled=!editable;send.disabled=!editable||!reviewed||Boolean(pendingFile);
+        // An estimate linked by the server must stay attached or be replaced by a linked PDF.
+        select.options[0].disabled=Boolean(draft.estimate_file);
+        preview.hidden=select.selectedIndex<=0;preview.href=select.selectedIndex>0?'/documents/download/'+encodeURIComponent(select.value)+'?inline=1':'';
+        saveButton.disabled=!editable;send.disabled=!ready();
+        send.classList.toggle('btn-orange',!send.disabled);
+        saveButton.classList.toggle('btn-orange',editable&&send.disabled);
         approval.hidden=!reviewed||!editable;
-        if(!approval.hidden){
-          approval.replaceChildren(el('strong','Ready for '+draft.to.join(', ')));
+        if(!approval.hidden && send.disabled){
+          approval.textContent='Check the recipient, subject and reply. Save again before sending.';
+        }else if(!approval.hidden){
+          approval.replaceChildren(el('strong','Ready for '+draft.to.join(', ')),el('small','Subject · '+draft.subject));
           if(draft.cc.length)approval.append(el('small','CC '+draft.cc.join(', ')));
           approval.append(el('small',draft.attachments.length?'Files · '+draft.attachments.map(f=>f.filename).join(', '):'No files to send'));
         }
@@ -1028,7 +1046,7 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
         finally{form.inert=controls.inert=false;}
       }
       if(!docs.length)select.closest('label').hidden=true;
-      update();
+      form.inert=controls.inert=false;update();
     }catch(err){feedback.textContent=err.message;}
   });}
   const orderPath='/pds-purchase-orders?payables=true&case_link=true';

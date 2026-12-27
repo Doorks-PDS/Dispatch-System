@@ -3226,4 +3226,6 @@ def center_delivery(platform: Literal['pds','sdc'], request: Request, case_id: s
         raise HTTPException(403,'Open the correct workspace to check delivery.')
     result = (office_mail_health.delivery(request,platform,case_id) if case_id else
               office_mail_health.chat(request,Message(message="Check email delivery"),platform))
+    if platform=='pds' and not case_id:
+        result['document_checks']=office_mail_health.document_checks(request)
     return JSONResponse(result,headers={"Cache-Control":"no-store"})

@@ -276,7 +276,7 @@ window.SdcAtlasInbox = function ({fetchJSON, reviewDocument, openBills, openExpe
       }
       body.append(comparisons,editor,controls);
       if(!row.meta_check)body.append(source);
-      const reply=el('details'),saved=row.reply||{};reply.append(el('summary',saved.status?'Reply · '+saved.status:'Reply by email'));
+      const reply=el('details','','atlas-reply-review'),saved=row.reply||{};reply.append(el('summary',saved.status?'Reply · '+saved.status:'Reply by email'));
       const locked=['Accepted','Sending','Check delivery'].includes(saved.status);
       if(saved.status==='Accepted')reply.append(CenterReview.delivery(fetchJSON,'sdc',id));
       if(['Sending','Check delivery'].includes(saved.status)){
@@ -290,22 +290,66 @@ window.SdcAtlasInbox = function ({fetchJSON, reviewDocument, openBills, openExpe
       if(!locked){
         const actions=el('div','','atlas-mail-actions');
         const saveReply=button('Save reply draft',()=>replyAction('save')),send=button('Approve and send',()=>replyAction('send'),true);
-        const dirty=()=>{send.disabled=!(saved.status==='Draft'&&Object.entries(entries).every(([k,v])=>v.value===saved[k]));};
-        for(const e of Object.values(entries))e.oninput=dirty;dirty();actions.append(saveReply,send);reply.append(actions);
+        const reviewLine=el('div','','atlas-filed');
+        reviewLine.setAttribute('aria-live','polite');
+        const original=row.reply_recipient||'';
+        const restore=button('Use original recipient',()=>{
+          entries.to.value=original;
+          entries.to.dispatchEvent(new Event('input',{bubbles:true}));
+          entries.to.focus();
+        });
+        const matches=()=>saved.status==='Draft'&&Object.entries(entries).every(([k,v])=>v.value===saved[k]);
+        const dirty=()=>{
+          const changed=original && entries.to.value.trim().toLowerCase()!==original.toLowerCase();
+          restore.hidden=!changed;
+          send.disabled=!matches();
+          send.classList.toggle('btn-orange',!send.disabled);
+          saveReply.classList.toggle('btn-orange',send.disabled);
+          reviewLine.className=changed?'atlas-mail-warning':send.disabled?'hint':'atlas-filed';
+          reviewLine.replaceChildren();
+          if(changed)reviewLine.append(el('div','Recipient changed. The original was '+original+'.'));
+          if(!send.disabled){
+            reviewLine.append(el('strong','Ready for '+saved.to),el('div','Subject · '+saved.subject));
+          }else{
+            const missing=Object.values(entries).find(field=>!field.value.trim());
+            reviewLine.append(missing?'Enter the recipient, subject and reply.':'Save the reply to review it before sending.');
+          }
+        };
+        for(const e of Object.values(entries))e.oninput=dirty;
+        dirty();actions.append(restore,saveReply,send);reply.append(reviewLine,actions);
         async function replyAction(action){
+          if(body.inert||!d.open||!active()||!reply.isConnected)return;
+          if(action==='send'&&!matches()){dirty();return;}
           if(ticketChanged&&!confirm('Discard unsaved ticket details and continue with this reply?'))return;
-          if(body.inert)return;
           body.inert=true;
           saveReply.disabled=send.disabled=true;
-          try{
-            const data=await fetchJSON(api+'/'+id+'/reply',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
-              version:row.version,action,...Object.fromEntries(Object.entries(entries).map(([k,v])=>[k,v.value]))})});
+          const submitted=Object.fromEntries(Object.entries(entries).map(([k,v])=>[k,v.value]));
+          async function showResult(data){
+            if(!d.open||!active()||!reply.isConnected)return;
             await load({...data,customer_order:row.customer_order,purchase_order:row.purchase_order});
-            if(d.open){body.lastElementChild.open=true;status.textContent=action==='save'?'Reply saved. Review the recipient and wording before sending.':'Resend accepted the reply.';}
+            if(d.open&&active()){
+              body.lastElementChild.open=true;
+              status.textContent=data.reply?.status==='Accepted'?'Resend accepted the reply.':'Reply saved. Review the recipient and wording before sending.';
+              body.lastElementChild.scrollIntoView({block:'nearest'});
+            }
             await refresh();
+          }
+          try{
+            const data=await fetchJSON(api+'/'+id+'/reply',{method:'POST',headers:{'Content-Type':'application/json'},
+              body:JSON.stringify({version:row.version,action,...submitted})});
+            await showResult(data);
           }catch(error){
-            if(!d.open||!active())return;
-            if(action!=='send'){status.textContent=error.message;saveReply.disabled=false;dirty();return;}
+            if(!d.open||!active()||!reply.isConnected)return;
+            if(action!=='send'){
+              // A lost save response can leave the UI one revision behind. Recover only our exact draft.
+              const latest=await fetchJSON(api+'/'+encodeURIComponent(id)).catch(()=>null);
+              if(!d.open||!active()||!reply.isConnected)return;
+              if(latest?.version===row.version+1&&latest.reply?.status==='Draft'&&
+                  Object.entries(submitted).every(([k,v])=>v.trim()===latest.reply[k])){
+                await showResult(latest);return;
+              }
+              status.textContent=error.message;saveReply.disabled=false;dirty();return;
+            }
             // The provider may have accepted a message even if the response was lost.
             // Re-read the server status before enabling any further submission.
             for(const field of Object.values(entries))field.readOnly=true;
@@ -334,7 +378,10 @@ window.SdcAtlasInbox = function ({fetchJSON, reviewDocument, openBills, openExpe
           try{
             const data=await fetchJSON(api+'/'+id+'/reply-preview'+(options.omit_tracking?'?omit_tracking=true':''));
             if(!d.open || !review.isConnected || !active())return;
-            if(entries.body.value===initial)entries.body.value=data.body;
+            if(entries.body.value===initial){
+              entries.body.value=data.body;
+              entries.body.oninput?.();
+            }
             evidence.textContent=data.evidence;
             if(data.order_id && openOrder && !row.customer_order){
               evidence.append(' ',button('Open related order',()=>{if(mayLeave()){closeAll();openOrder(data.order_id);}}));
@@ -342,7 +389,10 @@ window.SdcAtlasInbox = function ({fetchJSON, reviewDocument, openBills, openExpe
             entries.body.focus();
           }catch(error){if(d.open){evidence.textContent='';status.textContent=error.message;}}finally{review.disabled=false;}
         }
-        reply.addEventListener('input',()=>{replyChanged=true;});
+        const initialValues=Object.values(entries).map(field=>field.value);
+        reply.addEventListener('input',()=>{
+          replyChanged=Object.values(entries).some((field,i)=>field.value!==initialValues[i]);
+        });
         window.OfficePreferences?.correction(review,'sdc',row,fetchJSON,text=>{
           if(entries.body.value && entries.body.value!==text && !confirm('Use the confirmation in place of the current draft?'))return;
           reply.open=true;entries.body.value=text;entries.body.dispatchEvent(new Event('input',{bubbles:true}));

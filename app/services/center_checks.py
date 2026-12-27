@@ -19,8 +19,8 @@ PREFIX = 'Atlas internal delivery check '
 BODY = 'Internal delivery verification only. No reply or accounting action is needed.'
 
 
-def _key():
-    value = os.getenv('DOORKS_CENTER_CHECK_814', '')
+def _key(name='DOORKS_CENTER_CHECK_814'):
+    value = os.getenv(name, '')
     try:
         return value if str(UUID(value)) == value else ''
     except ValueError:
@@ -61,7 +61,7 @@ def _web(platform):
     # No actor, conversation, attachment, data directory or record stores.
     req = SimpleNamespace(session={'active_platform':platform},state=SimpleNamespace())
     reply = public_search(req, 'Search the web for the official W3C HTML standard', platform)
-    return bool(reply.get('research_sources'))
+    return bool(reply.get('research_sources')) and reply.get('lookup_status') != 'sources_only'
 
 
 def _history(app):
@@ -89,6 +89,7 @@ def _history(app):
             observed = mail._check(ref, key)
             if observed:
                 cache[name,ref] = observed
+                mail.delivery_observations.remember(root,ref,observed)
                 unavailable = 0
             else:
                 unavailable += 1
@@ -126,3 +127,22 @@ def once(app):
         log.info('Extended delivery totals %s',json.dumps(counts,sort_keys=True))
     except Exception:
         log.warning('Extended delivery totals incomplete')
+
+
+def verify_review(app):
+    """Explicitly requested second pass. No email submission or creation of office records."""
+    from app.services.assistant_dialogue import public_search
+    key=_key('DOORKS_CENTER_REVIEW_816')
+    if not key or not _claim(SimpleNamespace(app=app),'review-'+key):
+        return
+    results={}
+    for platform in ('pds','sdc'):
+        req=SimpleNamespace(session={'active_platform':platform}, state=SimpleNamespace(web_probe=True))
+        try:
+            reply=public_search(req,'Search the web for the official W3C HTML standard',platform)
+            results[platform]=dict(status=getattr(req.state,'web_result','unavailable'),
+                                   references=len(reply.get('research_sources',[])))
+        except Exception:
+            results[platform]=dict(status='unavailable')
+    log.info('Public search review %s',json.dumps(results,sort_keys=True))
+    log.info('Extended delivery totals %s',json.dumps(_history(app),sort_keys=True))

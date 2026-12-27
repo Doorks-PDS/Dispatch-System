@@ -64,6 +64,41 @@ def public_url(value):
         return False
 
 
+# Responses can render a citation as [www.publisher.org](https://...).
+# A host inside a citation label is not a second link. Always take the
+# destination from a verified annotation, never from generated markup.
+_CITE_MARKUP = re.compile(r'\[([^\]\n]{1,180})\]\((https://[^()\s]{1,2048})\)',re.I)
+
+
+def _reference(value):
+    # Only normalize the provider's optional tracking parameter.
+    base,sep,anchor=value.partition('#')
+    path,sepq,query=base.partition('?')
+    if not sepq:
+        return value
+    params=[q for q in query.split('&') if q!='utm_source=chatgpt.com']
+    return path+('?'+'&'.join(params) if params else '')+sep+anchor
+
+
+def _check_links(text, urls):
+    verified={_reference(u):u for u in urls}
+    hosts={urlsplit(u).hostname for u in urls}
+    def markup(match):
+        url=verified.get(_reference(match[2]))
+        if url is None:
+            return match[0]
+        # Use the actual host for redirect-resistant, unambiguous link text.
+        return '['+urlsplit(url).hostname.removeprefix('www.')+']('+url+')'
+    text=_CITE_MARKUP.sub(markup,text)
+    for link in LINK.findall(text):
+        raw=link.rstrip('.,;:!?)')
+        if raw.casefold() in hosts or raw in urls or link in urls:
+            continue
+        if _reference(raw) not in verified:
+            return ''
+    return text
+
+
 def cited_answer(result):
     """Ignore tool commands, incomplete results, unverified links and uncited blocks."""
     output=getattr(result,"output",None)
@@ -90,9 +125,10 @@ def cited_answer(result):
             if not annotations or any(not public_url(getattr(a,"url",None)) for a in annotations):
                 continue
             urls={a.url for a in annotations}
-            if any(link.rstrip('.,;:!?)') not in urls and link not in urls for link in LINK.findall(text)):
+            checked = _check_links(text,urls)
+            if not checked or re.search(r'\]\(\s*(?!https://)',checked,re.I):
                 continue
-            paragraphs.append(text.strip())
+            paragraphs.append(checked.strip())
             for a in annotations:
                 title=getattr(a,"title",None)
                 clean=" ".join(CONTROL.sub(" ",title).split())[:180] if isinstance(title,str) else ""
@@ -100,3 +136,44 @@ def cited_answer(result):
                     clean=""
                 sources.setdefault(a.url,dict(title=clean or urlsplit(a.url).hostname,url=a.url))
     return "\n\n".join(paragraphs),list(sources.values())
+
+
+def _search_calls(result):
+    rows=getattr(result,"output",None)
+    if not isinstance(rows,(list,tuple)) or getattr(result,"status","completed")!="completed":
+        return []
+    return [r for r in rows if getattr(r,'type',None)=='web_search_call' and getattr(r,'status',None)=='completed']
+
+
+def search_references(result):
+    """Separate consulted pages from cited answers. Never reuse uncited generated prose."""
+    urls={}
+    for call in _search_calls(result):
+        rows=getattr(getattr(call,"action",None),"sources",None)
+        if not isinstance(rows,(list,tuple)):
+            continue
+        for row in rows:
+            url=getattr(row,"url",None)
+            if getattr(row,"type",None)=="url" and public_url(url):
+                host=urlsplit(url).hostname
+                urls.setdefault(host,dict(title=host,url=url))
+                if len(urls)==4:
+                    break
+        if len(urls)==4:
+            break
+    return list(urls.values())
+
+
+def probe_status(result, cited):
+    """Only a fixed category may leave the isolated check. Exclude prompts and answers."""
+    if cited:
+        return 'cited'
+    if not _search_calls(result):
+        return 'no_completed_search'
+    for item in result.output:
+        if getattr(item,'type',None)!='message':
+            continue
+        for block in getattr(item,'content',None) or ():
+            if any(getattr(a,'type',None)=='url_citation' for a in getattr(block,'annotations',None) or ()):
+                return 'citation_rejected'
+    return 'no_annotations'

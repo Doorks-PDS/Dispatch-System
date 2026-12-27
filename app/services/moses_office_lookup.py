@@ -40,8 +40,8 @@ def accounting(request, message):
 
 
 def web_answer(product, topic):
-    from app.services.moses_agent import enabled
-    if not (enabled("pds") and os.getenv("OPENAI_API_KEY") and os.getenv("DOORKS_MOSES_WEB_SEARCH_ENABLED","").lower()=="true"):
+    from app.services.moses_agent import enabled, web_enabled
+    if not (enabled("pds") and os.getenv("OPENAI_API_KEY") and web_enabled("pds")):
         return "", []
     from openai import OpenAI
     try:
