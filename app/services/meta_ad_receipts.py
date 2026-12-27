@@ -59,6 +59,15 @@ def _amounts(matches):
             for prefix, dollar, number, suffix in matches}
 
 
+# A payment descriptor explains how a vendor appears on a card. The actual
+# statement, an unrelated descriptor or any conflicting text still requires review.
+_DESCRIPTOR = re.compile(
+    r"(?im)^(?:(?:this|the|your) (?:payment|transaction|charge)|it) (?:will |may )?appear(?:s)? on your "
+    r"(?:(?:credit|debit) )?(?:card|bank) statement as[: ]+[ \"'“”]*"
+    r"(?:facebk|facebook ads|meta ads) *\* *[a-z0-9]{4,30}[ \"'“”.]*$")
+_EXCLUSION = re.compile(r'\b(?:please (?:send|provide)|can you (?:send|resend)|receipt of|card statement|bank statement)\b',re.I)
+
+
 def read(subject, body, sender, attachment=''):
     """Return only labeled facts, with a blocking reason where evidence is incomplete."""
     if not is_sender(sender) and not re.search(r'\b(?:meta|facebook|instagram|ad account)\b', ' '.join((subject, sender, body, attachment)), re.I):
@@ -72,7 +81,8 @@ def read(subject, body, sender, attachment=''):
         return None
     if not re.search(r'\breceipts?\b', text, re.I) and not (REF.search(content) and CHARGE.search(content)):
         return None
-    if re.search(r'\b(?:please (?:send|provide)|can you (?:send|resend)|receipt of|card statement|bank statement)\b', text, re.I):
+    # Keep the entire text for the conflict and payment checks below.
+    if _EXCLUSION.search(_DESCRIPTOR.sub('',text) if is_sender(origin) else text):
         return None
 
     from app.services.mail_finance import instrument
@@ -235,7 +245,28 @@ def _preview(row, prior, db=None):
     return facts
 
 
-def suggestions(db, ident=None):
+_MANUAL_HINTS = {
+    'sender_check': 'Verify the original sender. Atlas could not confirm a direct Meta address.',
+    'question_check': 'This may be a request for a receipt. Check the original message before replying.',
+    'statement_check': 'Check whether this is a paid receipt or a statement notice.',
+    'evidence_check': 'Check the original for a Meta ads payment, transaction ID and payment date.',
+}
+
+
+def _review_check(row, prior):
+    """Keep a possible match visible without changing the type or proposing financial data."""
+    from app.services.sdc_inquiry_review import billing_question
+    text = row['subject']+'\n'+row['body']
+    if prior.get('direct_delivery') and not is_sender(row['sender']):
+        return 'sender_check'
+    if billing_question(text) or re.search(r'\b(?:please (?:send|provide)|can you (?:send|resend))\b',text,re.I):
+        return 'question_check'
+    if _EXCLUSION.search(text):
+        return 'statement_check'
+    return 'evidence_check'
+
+
+def suggestions(db, ident=None, *, checks=None):
     """Offer untouched historical tickets for explicit review only."""
     query = _SELECT + """t.state='Review' AND t.reviewed_by='' AND t.record_id='' AND """ + _CANDIDATE
     if ident is not None:
@@ -248,6 +279,8 @@ def suggestions(db, ident=None):
         preview = _preview(row,prior,db if ident is not None else None)
         if preview:
             results[row['id']] = preview
+        elif checks is not None and not _protected(row,prior) and not prior.get('meta_ad_receipt'):
+            checks[row['id']] = _MANUAL_HINTS[_review_check(row,prior)]
     return results
 
 
@@ -258,7 +291,8 @@ def diagnostics(data_dir):
         return {'available': 0}
     counts = dict.fromkeys(('candidates expenses review review_unverified review_not_queued review_flagged '
         'review_checked review_incomplete recognized ready_for_review missing_amount missing_date missing_reference '
-        'has_attachment multiple_attachments warnings protected unrecognized direct truncated').split(), 0)
+        'has_attachment multiple_attachments warnings protected unrecognized direct truncated '
+        'sender_check question_check statement_check evidence_check paid_label date_label transaction_label subject_receipt').split(), 0)
     try:
         with closing(sqlite3.connect(path.resolve().as_uri()+'?mode=ro', uri=True, timeout=1)) as db:
             db.row_factory = sqlite3.Row
@@ -291,9 +325,15 @@ def diagnostics(data_dir):
                 if _protected(row,prior):
                     counts['protected'] += 1
                     continue
+                content = _clean(row['body'])
+                counts['paid_label'] += bool(CHARGE.search(content))
+                counts['date_label'] += bool(DATE.search(content))
+                counts['transaction_label'] += bool(REF.search(content))
+                counts['subject_receipt'] += bool(re.search(r'\breceipts?\b',row['subject'],re.I))
                 facts = _preview(row,prior)
                 if not facts:
                     counts['unrecognized'] += 1
+                    counts[_review_check(row,prior)] += 1
                     continue
                 counts['recognized'] += 1
                 counts['ready_for_review'] += facts['meta_review_ready']

@@ -79,10 +79,13 @@ def mail_ticket(request: Request, ident: str):
         inbox.sdc_paid_receipts.refresh_pending(request,db)
         index=sdc_purchase_mail.refresh(request,db)
         row=inbox.ticket(db,ident)
-        suggestion = inbox.meta_ad_receipts.suggestions(db, ident).get(ident)
+        checks = {}
+        suggestion = inbox.meta_ad_receipts.suggestions(db, ident, checks=checks).get(ident)
         if suggestion:
             row['kind'] = 'Expense receipt'
             row['fields'].update(suggestion)
+        elif ident in checks:
+            row['meta_check'] = checks[ident]
         elif row['state']=='Review' and row['fields'].get('meta_ad_receipt'):
             row['fields'].update(meta_missing=inbox.meta_ad_receipts.missing_fields(row['fields']),
                                  meta_review_ready=False)

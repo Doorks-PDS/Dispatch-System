@@ -66,10 +66,19 @@ def check(base,chrome,shots):
         tool('sdc_business_hub').click()
         expect(page.locator('#businessHubActions')).to_be_visible()
         ask('Show web design tools','sdc_project_files','sdc_ai_coding','sdc_atlas_storefront')
-        tool('sdc_project_files').click()
+        # A slow project list must not trap the user behind the dialog.
+        pending=[]
+        pattern='**/doorks-assistant/atlas/file-projects'
+        page.route(pattern,lambda route:pending.append(route))
+        with page.expect_request(pattern):
+            tool('sdc_project_files').click()
         files=page.get_by_role('dialog',name='Project files')
         expect(files).to_be_visible()
         files.get_by_role('button',name='Back to chat').click()
+        expect(files).not_to_be_visible()
+        assert len(pending)==1
+        pending[0].continue_()
+        page.unroute(pattern)
         ask('Show software tools','sdc_terminal','sdc_ai_coding','sdc_project_files')
         for key in ('sdc_terminal','sdc_ai_coding'):
             tool(key).click()

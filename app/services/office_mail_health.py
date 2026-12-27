@@ -265,7 +265,12 @@ def chat(req, payload, platform):
         lines = ([f"Atlas found {counts['candidates']} possible ad receipts. {counts['expenses']} linked to expenses and {counts['review']} awaiting review."]
                  if counts.get('available') else ["I couldn’t verify the Atlas receipt records."])
         if counts.get('review'):
-            links[0].update(kind='Meta receipts',label='Review Meta receipts')
+            if counts.get('recognized') or counts.get('unrecognized'):
+                links[0].update(kind='Meta receipts',label='Review Meta receipts')
+            if counts.get('unrecognized'):
+                lines.append(f"Atlas couldn’t confirm {counts['unrecognized']} as receipts. They’re marked for an original email check.")
+            if counts.get('sender_check'):
+                lines.append(f"Check the sender on {counts['sender_check']} before using any payment details.")
             lines.append('Compare the date, payment ID and paid amount against the original before filing. Earlier receipts stay in review.')
             if counts.get('ready_for_review'):
                 lines.append(f"{counts['ready_for_review']} have details ready to check.")

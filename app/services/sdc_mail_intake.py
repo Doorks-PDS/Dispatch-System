@@ -255,7 +255,8 @@ def listing(req):
             (SELECT json_extract(r.data,'$.status') FROM replies r WHERE r.ticket=tickets.id) AS reply_status
             FROM tickets ORDER BY received DESC""")]
         # Offer a draft on previously missed emails. No old mail is re-posted.
-        suggestions = meta_ad_receipts.suggestions(db)
+        checks = {}
+        suggestions = meta_ad_receipts.suggestions(db, checks=checks)
         for row in rows:
             if row['id'] in suggestions:
                 row.update(kind='Expense receipt', **suggestions[row['id']])
@@ -263,6 +264,8 @@ def listing(req):
                 row['meta_ad_receipt'] = True
                 if row['state']=='Review':
                     row.update(meta_missing=meta_ad_receipts.missing_fields(row),meta_review_ready=False)
+            elif row['id'] in checks:
+                row['meta_check'] = checks[row['id']]
     for row in rows:
         raw=row.pop('link_json')
         if not raw or row['inbox_folder']=='Trash':
