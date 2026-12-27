@@ -6,7 +6,9 @@ SEED = """
 import os
 os.environ['DOORKS_ASSISTANT_OWNER_ID']=s.users_store.get_by_username('officeqa')['id']
 os.environ['JESUS_CLIENT_REPOSITORIES']='{"pilot":"example/pilot"}'
-s.calendar_store.create_job(dict(kind="dispatch",customer="Handoff Fixture",date="2026-12-01",job_number="1226-910",status="Complete",address="101 Example Lane"))
+# The handoff lists assigned billing work. An unassigned complete job stays out of this queue.
+s.calendar_store.create_job(dict(kind="dispatch",customer="Handoff Fixture",date="2026-12-01",job_number="1226-910",
+                                 status="Complete",invoice_assigned_to="Jason QA",address="101 Example Lane"))
 """
 
 
@@ -33,7 +35,8 @@ def check(base, chrome, screenshots):
         turn("What should we tackle first today?")
         group=turn("Show me invoices")
         assert len(group["ticket_view"]["cards"])==1
-        assert p.get_by_text("Handoff Fixture",exact=True).last.is_visible()
+        assert group["ticket_view"]["cards"][0]["job_number"]=="1226-910"
+        p.get_by_text("Handoff Fixture",exact=True).last.wait_for(state="visible")
         selected=turn("Open the first ticket")
         assert selected["matches"][0]["job_number"]=="1226-910"
         assert "missing field notes" in turn("What does it need?")["answer"]

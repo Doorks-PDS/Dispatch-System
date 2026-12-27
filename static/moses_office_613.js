@@ -17,7 +17,8 @@
   const typeName = value => ({estimate:'Estimate',invoice:'Invoice',purchase_order:'Purchase order'}[value] || 'Draft');
   const isPds = () => document.body.dataset.platform === 'pds';
   const isAdmin = () => isPds() && bridge.role?.() === 'office_admin';
-  const scopeToken = () => [workspaceEpoch,document.body.dataset.platform,bridge.userId?.()||''].join(':');
+  // Keep the ID last for personal reminders and invalidate open work on a role change.
+  const scopeToken = () => [workspaceEpoch,document.body.dataset.platform,bridge.role?.()||'',bridge.userId?.()||''].join(':');
   async function api(path, options) {
     if (!isAdmin()) throw Error('Switch to PDS with office-admin access to review this work.');
     const scope = scopeToken();

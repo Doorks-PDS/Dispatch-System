@@ -44,10 +44,14 @@ def test_standard_part_retains_legacy_part_type(tmp_path,monkeypatch):
     assert error.value.status_code==409
 
 
-def test_lead_can_create_supplier_but_cannot_change_existing_supplier(tmp_path):
-    r=request(tmp_path,'lead')
+@pytest.mark.parametrize('role', ['tech', 'lead', 'hybrid'])
+def test_field_can_create_supplier_but_cannot_change_existing_supplier(tmp_path,role):
+    r=request(tmp_path,role)
     obj=orders.create_supplier(orders.POInput(data={'name':'Glazing Sub','contact':'Alex','email':'alex@example.com','address':'Test address'}),r)['item']
     assert obj['name']=='Glazing Sub'
+    with pytest.raises(HTTPException) as denied:
+        orders.create_supplier(orders.POInput(data={'name':'Another', 'payment_terms':'Net 45'}),r)
+    assert denied.value.status_code == 403
     assert len(orders.list_suppliers(r)['items'])==1
     with pytest.raises(HTTPException) as error:
         orders.update_supplier(obj['id'],orders.POInput(data={'name':'Different'}),r)
@@ -56,7 +60,7 @@ def test_lead_can_create_supplier_but_cannot_change_existing_supplier(tmp_path):
         orders.create_supplier(orders.POInput(data={'name':'Glazing Sub'}),r)
     assert error.value.status_code==409
     with pytest.raises(HTTPException) as error:
-        orders.create_supplier(orders.POInput(data={'name':'Technician Supplier'}),request(tmp_path,'tech'))
+        orders.create_supplier(orders.POInput(data={'name':'Technician Supplier'}),request(tmp_path,'unknown'))
     assert error.value.status_code==403
 
 

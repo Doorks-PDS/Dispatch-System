@@ -210,6 +210,9 @@
 .pds-work-footer:has(>button:nth-child(3)) button{margin:0}
 .pds-work-footer:has(>button:nth-child(3)) .pds-rail-action{padding:3px 6px;font-size:.73rem}
 
-.pds-work-footer.pds-parts-footer{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:.3rem}
+/* The rail is narrow on tablets even when the calendar is wide. */
+.pds-calendar-rail .pds-rail-card{grid-template-columns:minmax(0,1fr)}
+.pds-rail-card .pds-work-footer .pds-open-age{box-sizing:border-box;max-width:100%;white-space:normal}
+.pds-rail-card .pds-rail-action{max-width:100%;white-space:normal;overflow-wrap:anywhere}
+.pds-work-footer.pds-parts-footer{display:flex;flex-wrap:wrap;align-items:center;gap:.3rem}
 .pds-parts-footer .pds-open-age{justify-self:start}
-@media(max-width:360px){.pds-work-footer.pds-parts-footer{grid-template-columns:auto 1fr}}

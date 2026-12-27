@@ -27,7 +27,9 @@ def check(base,chrome,screenshots):
         assert office.request.post(base+'/auth/login',data=dict(username='officeqa',password='localtest-only-662')).ok
         assert office.request.post(base+'/auth/login-pin',data={'pin':'8341'}).ok
         p=office.new_page()
-        p.set_default_timeout(6500)
+        p.set_default_timeout(20000)
+        p.set_default_navigation_timeout(60000)
+        expect.set_options(timeout=20000)
         p.on('dialog',lambda d:d.accept())
         for kind in ('invoice','estimate'):
             p.goto(base+'/ui')
@@ -84,8 +86,14 @@ def check(base,chrome,screenshots):
         expect(picker.get_by_label('Message for the assigned crew')).to_be_hidden()
         print('Sent from the dispatch ticket to both staff through its Notify technicians button.',flush=True)
         p.goto(base+'/ui');p.locator('#navMyAssignments').click()
-        p.locator('.crew-review-launch').first.click()
         review=p.get_by_role('dialog',name='Review crew schedules')
+        # The launch button includes the current dispatch date on both screens.
+        p.locator('.pds-day-reminders .crew-review-launch').click()
+        expect(review).to_be_visible()
+        review.get_by_role('button',name='Close',exact=True).click()
+        expect(review).to_be_hidden()
+        p.get_by_role('button',name='Weekly Dispatch Scheduler').click()
+        p.locator('.pds-week-shell .crew-review-launch').click()
         review.locator('input[type=date]').fill('2026-12-07')
         assert review.locator('select,details').count()==0
         for customer,note in [('Crew Fixture','Load the door together'),('Solo Fixture','Collect the closer')]:

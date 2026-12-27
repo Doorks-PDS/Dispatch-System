@@ -1,4 +1,4 @@
-"""Summarize the signed-in office employee's work and prepare selected estimate drafts."""
+"""Summarize the signed-in office employee's work and prepare selected estimate and invoice drafts."""
 import json
 import re
 from contextlib import nullcontext
@@ -13,7 +13,11 @@ from app.services.pds_conversation_tasks import conversation_file
 from app.services.pds_sick_leave import office_today
 
 TODAY = re.compile(r"(?:what(?:'s| is) (?:on )?my (?:to[- ]?do list|plate|workload)|(?:show|give|read) (?:me )?my (?:to[- ]?do list|tasks|open paperwork)|what should i work on)(?: (?:for )?today)?(?: look like)?(?: today)?", re.I)
-PREPARE = re.compile(r"(?:put|prepare|draft|create|make|start) (?:drafts? (?:of|for) )?(?P<which>(?:all|those|these|my|the|four|one|two|three|five|six|\d+| )+) estimates?(?: (?:in|into|as) (?:a |separate )?drafts?)?", re.I)
+PREPARE = re.compile(
+    r"(?:put|prepare|draft|create|make|start) (?:drafts? (?:of|for) )?"
+    r"(?P<which>(?:(?:all|those|these|my|the|four|one|two|three|five|six|[0-9]{1,4}) ){1,5})"
+    r"(?P<documents>estimates?(?: and invoices?)?|invoices?(?: and estimates?)?)"
+    r"(?: (?:in|into|as) (?:a |separate )?drafts?)?", re.I)
 COUNTS = "zero one two three four five six".split()
 BOARD = {"target":"personal_draft_board","label":"Open My Draft Board","kind":"estimate"}
 
@@ -65,18 +69,19 @@ def readiness(request,text):
 
 
 def handle(request,payload):
-    if not can_view_prices(request) or getattr(payload.job_context,"job_id","") or getattr(payload.task_context,"attachment_id",""):
+    if (not can_view_prices(request) or getattr(payload.job_context,"job_id","")
+            or getattr(payload.task_context,"job_id","") or getattr(payload.task_context,"attachment_id","")):
         return None
     text = re.sub(r"^(?:(?:okay|ok|hey moses|moses|please|go ahead and|can you|could you)[ ,]+)+", "", payload.message.strip(), flags=re.I).strip(" .!?").replace("’","'")
     if READINESS.fullmatch(text) and re.search(r"\b(?:drafts|invoices?|estimates?|ready (?:to (?:email|send)|for email))\b",text,re.I):
         return readiness(request,text)
     listing = TODAY.fullmatch(text)
-    command = PREPARE.fullmatch(text)
+    command = PREPARE.fullmatch(" ".join(text.split()))
     if not listing and not command:
         return None
     ctx = payload.task_context
     if not ctx and command:
-        return answer("Open My Draft Board and select the estimates to prepare.")
+        return answer("Open My Draft Board and select the documents to prepare.",[dict(BOARD,kind=k) for k in ("estimate","invoice") if k in command["documents"].lower()])
     base = conversation_file(request,ctx.thread) if ctx else None
     path = base.parent / "personal_board" / base.name if base else None
     with file_transaction(path) if path else nullcontext():
@@ -87,6 +92,7 @@ def handle(request,payload):
             return state["result"]
         rows = moses_action_center.billing_tickets(request,personal=True)["rows"]
         estimates = {r["job_id"]:r for r in rows if r["kind"]=="estimate" and not r["number"] and not r["deferred"]}
+        invoices = {r["job_id"]:r for r in rows if r["kind"]=="invoice" and not r["number"] and not r["deferred"]}
         if listing:
             day = office_today()
             try:
@@ -104,29 +110,48 @@ def handle(request,payload):
             links = [BOARD] + [{"target":"job","job_id":r["job_id"],"label":f"Open #{r['job_number']} · {r['customer']}"} for r in items]
             result = answer("\n".join(lines),links)
             state["estimates"] = {k:r["revision"] for k,r in estimates.items()}
+            state["invoices"] = {k:r["revision"] for k,r in invoices.items()}
+            if ctx:
+                result['task_choices'] = [
+                    {"label":f"Prepare {len(group)} {kind} draft{'s' if len(group)!=1 else ''}",
+                     "text":f"Draft those {len(group)} {kind}s"}
+                    for kind,group in (("estimate",estimates),("invoice",invoices)) if group]
         else:
             which = command["which"].lower().split()
-            subset = state.get("estimates") if set(which)&{"those","these","the"} else {k:r["revision"] for k,r in estimates.items()}
-            if subset is None:
-                return answer("Ask me for your to-do list so you can see which estimates to draft.")
-            count = next((int(w) if w.isdigit() else COUNTS.index(w) for w in which if w.isdigit() or w in COUNTS),None)
-            if count is not None and len(subset)!=count:
-                return answer(f"Your list contains {len(subset)} eligible estimates. Open My Draft Board to select the ones you meant.")
-            if not subset:
-                return answer("You have no eligible estimates to prepare.")
+            kinds = [k for k in ('estimate','invoice') if k in command['documents'].lower()]
+            labels = ' and '.join(k+'s' for k in kinds)
+            groups = {"estimate":estimates,"invoice":invoices}
+            # A reference to a previous list must never sweep in new assignments.
+            listed = bool(set(which)&{"those","these","the"})
+            if 'invoice' in kinds and not listed and 'my' not in which:
+                return None
+            links = [dict(BOARD,kind=k,label=f"Review my {k}s") for k in kinds]
+            if listed and not all(k+'s' in state for k in kinds):
+                return answer(f"Ask me for your to-do list to check which {labels} to draft.",links)
+            count=next((int(w) if w.isdigit() else COUNTS.index(w) for w in which if w.isdigit() or w in COUNTS),None)
+            selected=[(k,ident,revision) for k in kinds for ident,revision in (
+                state[k+'s'].items() if listed else ((i,r['revision']) for i,r in groups[k].items()))]
+            if count is not None and len(selected)!=count:
+                return answer(f"Your list contains {len(selected)} eligible {labels}. Open My Draft Board to select the ones you meant.",links)
+            if not selected:
+                return answer(f"You have no eligible {labels} to prepare.",links)
             lines = []
             changed = False
-            for ident,revision in subset.items():
-                row = estimates.get(ident)
+            for kind,ident,revision in selected:
+                row = groups[kind].get(ident)
                 if not row:
-                    lines.append("An estimate left your board. Refresh your to-do list.")
+                    lines.append(f"A listed {kind} left your board. Refresh your to-do list.")
                     continue
-                label = f"#{row['job_number']} · {row['customer']}"
+                label = f"{kind.title()} · #{row['job_number']} · {row['customer']}"
+                if kind=="invoice" and row.get("estimate_choices") and (not row["draft"] or row.get("estimate_pending")):
+                    choices=", ".join(row["estimate_choices"])
+                    lines.append(f"{label} · Choose a linked estimate ({choices}) or field paperwork on the Draft Board.")
+                    continue
                 if row["draft"] and not row["multi"]:
                     lines.append(f"{label} · Existing draft" + (" · "+" · ".join(row["issues"]) if row["issues"] else ""))
                     continue
                 try:
-                    packet = pds_moses_batch.prepare(request,"estimate",ident,revision,personal=True)
+                    packet = pds_moses_batch.prepare(request,kind,ident,revision,personal=True)
                 except HTTPException as exc:
                     if exc.status_code not in {403,404,409,422}:
                         raise
@@ -135,7 +160,8 @@ def handle(request,payload):
                 changed = True
                 issues = list(dict.fromkeys(packet.get("issues",[]) + row["issues"] + row.get("supplier_holds",[])))
                 lines.append(f"{label} · Draft prepared" + (" · "+" · ".join(issues) if issues else ""))
-            result = answer("\n".join(lines),changed=changed)
+            links.append(dict(BOARD,kind="mail",label="Review email batch"))
+            result = answer("\n".join(lines+["Nothing sent."]),links,changed=changed)
         if path:
             state.update(text=text,turn=ctx.turn,result=result)
             atomic_write_text(path,json.dumps(state))

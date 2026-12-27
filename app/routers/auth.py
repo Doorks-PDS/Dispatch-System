@@ -4,7 +4,7 @@ import secrets
 import sqlite3
 import time
 
-from app.services.pds_roles import ACCOUNT_ROLES
+from app.services.pds_roles import ACCOUNT_ROLES, effective_role
 from typing import Any, Dict, Optional
 
 from app.services import staff_sessions, staff_resume
@@ -214,7 +214,7 @@ def list_users(request: Request):
 @router.post("/users")
 def create_user(payload: UserCreateRequest, request: Request):
     _require_admin(request)
-    if payload.role not in ROLES:
+    if effective_role(payload.role) not in ROLES:
         raise HTTPException(status_code=400, detail="Invalid role")
     pin = "".join(ch for ch in str(payload.pin or "") if ch.isdigit())[-4:]
     if len(pin) != 4:

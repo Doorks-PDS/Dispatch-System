@@ -27,10 +27,11 @@ def check(base, chrome, screenshots):
         page.goto(base+'/ui')
         page.locator('#navMyAssignments').click()
         root=page.locator('.pds649-todo')
-        mine=root.locator(':scope > div > .jobrow').filter(has_text='Recommendation QA')
+        schedule=root.locator('.pds-personal-schedule')
+        mine=schedule.get_by_role('button',name='Recommendation QA',exact=False)
         expect(mine).to_have_count(1)
         expect(root.locator('[data-personal-paperwork]')).to_contain_text('Overdue QA')
-        mine.get_by_role('button',name='View Job').click()
+        mine.click()
         ticket=page.locator('.drawer').last
         ticket.get_by_role('button',name='Recommendation Form',exact=True).click()
         form=page.locator('.drawer').last
@@ -51,7 +52,10 @@ def check(base, chrome, screenshots):
         page.reload()
         page.locator('#navMyAssignments').click()
         expect(root.locator('[data-personal-paperwork]')).to_contain_text('Overdue QA')
+        expect(schedule.locator('.pds-week-column')).to_have_count(5)
         expect(mine).to_have_count(0)
+        pending=base+'/pds-scheduling/my-jobs?pending_only=true'
+        assert not any(j['customer']=='Recommendation QA' for j in api.get(pending).json()['jobs'])
         root.get_by_role('button',name='Pending team To-Dos',exact=False).click()
         for kind,expected in [('estimate','rgb(253, 227, 227)'),('invoice','rgb(221, 243, 232)')]:
             page.get_by_role('button',name='Office '+kind+'s to review',exact=False).click()
@@ -60,7 +64,9 @@ def check(base, chrome, screenshots):
         other=browser.new_context().request
         assert other.post(base+'/auth/login',data=dict(username='leadrailqa',password='localtest-only-662')).ok
         assert other.post(base+'/auth/login-pin',data=dict(pin='8341')).ok
-        assert any(j['customer']=='Recommendation QA' for j in other.get(base+'/pds-scheduling/my-jobs?pending_only=true').json()['jobs'])
+        assert other.get(base+'/auth/me').json()['user']['role']=='tech'
+        assert other.get(base+'/pds-scheduling/paperwork/team').status==403
+        assert any(j['customer']=='Recommendation QA' for j in other.get(pending).json()['jobs'])
         print('Passed filing from My Schedule, employee-specific removal after reload, older unresolved forms, separate office estimate, and red/green badges.')
         browser.close()
 

@@ -98,9 +98,9 @@ def test_chat_cards_come_from_actual_job_results(client, monkeypatch):
     assert [r["id"] for r in response["matches"]] == ["one"]
     assert "private" not in str(response)
     monkeypatch.setattr(doorks_assistant, "_chat_answer", lambda *args: {"answer":"See job #1126-02 and job #9999-99."})
-    for role in ("office","lead","tech"):
+    for role in ("office","lead","tech","hybrid"):
         body = client.post("/doorks-assistant/chat", headers={"role":role}, json={"message":"Find ticket"}).json()
-        assert [r["id"] for r in body.get("matches", [])] == ([] if role == "tech" else ["two"])
+        assert [r["id"] for r in body.get("matches", [])] == (["two"] if role == "office" else [])
 
 
 def test_voice_transcribes_audio_without_credentials_in_client(client, monkeypatch):

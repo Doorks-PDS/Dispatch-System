@@ -113,6 +113,8 @@ def check(base,chrome,_):
         assert api.post(base+'/pds-moses-center/cases',data=dict(sender='vendor@example.test',subject='Supplier invoice copy',
             body='Supplier invoice # A-123\nPO # PO-00321\nInvoice total: $124.50')).ok
         inbox()
+        expect(page.locator('[data-moses-inbox]')).to_be_visible()
+        expect(page.locator('[data-moses-inbox]')).to_contain_text('Supplier invoice copy')
         page.get_by_role('button',name='Review bill & PO',exact=True).click()
         expect(page.get_by_text('An existing bill matches',exact=False)).to_be_visible()
         expect(page.get_by_role('button',name='Link selected bill')).to_be_enabled()

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from app.services.pds_roles import ACCOUNT_ROLES, can_view_prices
+from app.services.pds_roles import ACCOUNT_ROLES, can_view_prices, effective_role
 from typing import Literal, Optional
 from app.routers.pds_office_reports import PayrollSetting, payroll_setting
 
@@ -185,7 +185,7 @@ def update_employee(request: Request, emp_id: str, payload: EmployeeUpdate, x_ap
     body = payload.model_dump(exclude_unset=True)
     if "role" in body:
         role = str(body.get("role") or "").strip().lower()
-        if role and role not in ROLES:
+        if role and effective_role(role) not in ROLES:
             raise HTTPException(status_code=400, detail="Invalid role")
     try:
         item = _store(request).update(emp_id, body)

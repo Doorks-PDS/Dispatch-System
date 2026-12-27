@@ -47,7 +47,9 @@ def read_image(raw, question):
             buffer=io.BytesIO()
             source.convert("RGB").save(buffer,format="PNG")
         try:
+            # Keep concurrent photos and receipt scans from competing for every core.
             process=subprocess.run([executable,"stdin","stdout","--psm","6"],input=buffer.getvalue(),
+                                   env={"OMP_THREAD_LIMIT":"1", **os.environ},
                                    capture_output=True,timeout=12,check=True)
         except (OSError,subprocess.SubprocessError):
             raise HTTPException(502,"Local text reading could not complete.") from None

@@ -55,7 +55,7 @@ def check(base, chrome, screenshots):
         assert 'Shop towels' in ctx.request.get(base+'/receipts/categories').json()['items']
         p.goto(base+'/ui')
         p.get_by_role('button',name='Fleet Hub',exact=False).first.click()
-        p.get_by_label('Select technician or lead').select_option(label='Van Driver')
+        p.get_by_label('Select technician').select_option(label='Van Driver')
         p.get_by_role('button', name='Create / Enable Van').click()
         for _ in range(2):
             p.get_by_role('button',name='Vehicle Info',exact=False).first.click()

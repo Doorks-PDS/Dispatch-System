@@ -37,10 +37,25 @@ def company_defaults(people):
     return defaults
 
 
-def profiles(people, employees):
+def profiles(people, employees, stores=None):
     defaults = company_defaults(people)
     saved = {p["id"]: p.get("scheduling_profile") or {} for p in employees}
-    return {p["id"]: {**defaults.get(p["id"], {}), **saved.get(p["id"], {})} for p in people}
+    # A job title used to imply crew leadership. Preserve that default for
+    # existing staff only. Current company and employee rules always win.
+    def prior(attr):
+        read = getattr(getattr(stores, attr, None), "former_crew_leads", None)
+        return read() if read else set()
+    by_employee = prior("employees_store")
+    by_user = prior("users_store")
+    result = {}
+    for p in people:
+        ident = p["id"]
+        profile = {**defaults.get(ident, {}), **saved.get(ident, {})}
+        if (ident in by_employee or p.get("login_user_id") in by_user or
+                p.get("role") in {"lead", "hybrid"}):
+            profile.setdefault("can_lead_crew", True)
+        result[ident] = profile
+    return result
 
 
 def may_lead(profile):

@@ -264,6 +264,7 @@ window.SdcAtlasInbox = function ({fetchJSON, reviewDocument, openBills, openExpe
       body.append(comparisons,editor,controls,source);
       const reply=el('details'),saved=row.reply||{};reply.append(el('summary',saved.status?'Reply · '+saved.status:'Reply by email'));
       const locked=['Accepted','Sending','Check delivery'].includes(saved.status);
+      if(saved.status==='Accepted')reply.append(CenterReview.delivery(fetchJSON,'sdc',id));
       if(['Sending','Check delivery'].includes(saved.status)){
         body.insertBefore(el('p',saved.status==='Sending'?'Sending in progress. Refresh to check delivery.':'Delivery unconfirmed. Verify the reply in Resend before contacting the customer again.','atlas-mail-warning'),filing);
       }
@@ -365,7 +366,7 @@ window.SdcAtlasInbox = function ({fetchJSON, reviewDocument, openBills, openExpe
     nav.classList.add("atlas-queues");
     const toolbar=el('div','','atlas-queue-toolbar'),heading=el('div','','atlas-result-heading');
     const refresh=button('Refresh inbox',()=>load());
-    toolbar.append(address,refresh);
+    toolbar.append(address,refresh,CenterReview.delivery(fetchJSON,'sdc'));
     body.append(toolbar,actions,nav,search,heading,list);
     // Keep existing saved positions, custom labels, pages and visibility.
     window.PDSOperations?.apply(actions,'Atlas Center tools','sdc',[...actions.children].map(b=>

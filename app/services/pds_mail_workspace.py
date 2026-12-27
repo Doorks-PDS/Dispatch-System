@@ -16,13 +16,17 @@ from app.services import (
 )
 from app.services import pds_roles, pds_schedule_notifications as visits
 from app.services.pds_conversation_tasks import language_fields
+from app.services.directory_history import visible_row
 
 
 def customers(request):
     mail.guard(request)
     crm = request.app.state.crm_store
     by_id = {}
-    for r in crm.list_customers():
+    # The compose picker shares the CRM field projection. Billing contacts
+    # and addresses are office-only even when the customer ID is known.
+    for customer in crm.list_customers():
+        r = visible_row(request, customer)
         if r.get("id"):
             by_id[r["id"]] = dict(id=r["id"], name=r["company_name"], addresses=[], contacts=[])
             target = by_id[r["id"]]
@@ -32,14 +36,16 @@ def customers(request):
             for k, label in [("email", r["company_name"]), ("invoice_email", "Accounts payable")]:
                 if r.get(k):
                     target["contacts"].append(dict(name=label, email=r[k]))
-    for c in crm.list_contacts():
+    for contact in crm.list_contacts():
+        c = visible_row(request, contact)
         target = by_id.get(c.get("customer_id"))
         if target and c.get("email"):
             target["contacts"].append(dict(name=c.get("name") or c["email"], email=c["email"]))
     sites = getattr(request.app.state, "address_store", None)
     rows = sites.list(limit=10000, saved_only=True, include_legacy=False) if sites else []
     rows += request.app.state.calendar_store.list_jobs()
-    for row in rows:
+    for source in rows:
+        row = visible_row(request, source)
         target = by_id.get(row.get("customer_id"))
         if target and row.get("address") and row["address"] not in target["addresses"]:
             target["addresses"].append(row["address"])

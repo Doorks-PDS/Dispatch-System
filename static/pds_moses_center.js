@@ -279,7 +279,7 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
       return calendar({tab,threads,counts,pending});
     }
     const tiles=el('div','','moses-queue-tiles'),utilities=el('div','','moses-inbox-tools');
-    nav.setAttribute('aria-label','Moses Center queues');nav.append(tiles,utilities);
+    nav.setAttribute('aria-label','Moses Center queues');nav.append(tiles,utilities,CenterReview.delivery(fetchJSON,'pds'));
     const icons={Inbox:'✉',Flagged:'⚑',Inquiries:'✉','My replies':'↩',Reception:'☎',Office:'💼',Accounting:'🧾',Spam:'⊘',Reviewed:'✓',History:'◷','Handled by Moses':'✓',Trash:'⌫'};
     const filters=el('details','','moses-inbox-filters');
     const filterTitle=el('summary','Filter');
@@ -1016,7 +1016,8 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
           if(draft.cc.length)approval.append(el('small','CC '+draft.cc.join(', ')));
           approval.append(el('small',draft.attachments.length?'Files · '+draft.attachments.map(f=>f.filename).join(', '):'No files to send'));
         }
-        if(!editable)feedback.textContent=draft.status==='submitted'?'Accepted by the email provider.':'Check provider delivery before taking further action.';
+        if(!editable)feedback.replaceChildren(el('span',draft.status==='submitted'?'Accepted by the email provider.':'Check provider delivery before taking further action.'));
+        if(draft.status==='submitted')feedback.append(' ',CenterReview.delivery(fetchJSON,'pds',row.id));
       }
       form.oninput=()=>{if(reviewed)feedback.textContent='Unsaved changes';reviewed=false;update();};select.onchange=()=>{pendingFile=select.selectedIndex?select.value:'';reviewed=false;feedback.textContent=pendingFile?'Save for approval to use this PDF.':'';update();};
       if(selectedFile||draft.estimate_file)select.value=selectedFile||draft.estimate_file;

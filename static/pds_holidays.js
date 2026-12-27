@@ -32,7 +32,7 @@
     const preview=button('Review holiday time',()=>submit(false));confirm.classList.add('btn-orange');
     const invalidate=()=>{pending=null;operation=crypto.randomUUID();confirm.hidden=true;review.replaceChildren();msg.textContent='';};
     if(roster.office){
-      for(const [role,label] of [['','Everyone'],['tech','Techs'],['lead','Leads'],['hybrid','Hybrids']]){
+      for(const [role,label] of [['','Everyone'],['tech','Techs']]){
         const list=members.filter(m=>!role||m.role===role);
         if(list.length)groups.append(button(label,()=>{const value=!list.every(m=>m.box.checked);list.forEach(m=>m.box.checked=value);invalidate();}));
       }

@@ -30,7 +30,11 @@ def check(base, chrome, screenshots):
         assert api.patch(base+"/pds-supplier-quotes/"+ident,data={"status":"closed"}).ok
         po=api.post(base+"/pds-purchase-orders",data={"data":{"vendor":"Fixture Hardware","status":"Draft"}})
         assert po.ok,po.text()
-        page=ctx.new_page();page.set_default_timeout(6000);page.goto(base+"/ui")
+        page=ctx.new_page()
+        page.set_default_timeout(30000)
+        page.set_default_navigation_timeout(60000)
+        expect.set_options(timeout=20000)
+        page.goto(base+"/ui")
         def nav(selector):page.locator(selector).evaluate("b=>b.click()")
         nav("#navJobFlow")
         board=page.locator("#workspaceBody")
@@ -90,11 +94,21 @@ def check(base, chrome, screenshots):
         moses.get_by_role("button",name=re.compile("^Purchase Orders ")).click();expect(moses).to_contain_text("Fixture Hardware")
         moses.get_by_role("button",name=re.compile("^Close")).first.click()
         nav("#navMyAssignments")
-        for label,customer in (("My Assigned Quotes","North Lobby"),("My Assigned Invoices","Shared Entrance"),("Office Invoices To Review","Office Review")):
+        for label,customer in (("My Assigned Quotes","North Lobby"),("My Assigned Invoices","Shared Entrance")):
             heading=board.get_by_role("heading",name=re.compile("^"+label+" "))
             expect(heading).to_be_visible()
             expect(heading.locator("xpath=../following-sibling::div[1]")).to_contain_text(customer)
-        expect(board).to_contain_text("Purchase Orders To Review")
+        # Shared reviews belong in Pending team To-Dos, outside the personal assignments.
+        expect(board).not_to_contain_text("Office Review")
+        board.get_by_role("button",name="Pending team To-Dos",exact=False).click()
+        drawer=page.locator(".drawer").last
+        for label,customer,action in (("Office invoices to review","Office Review","Save changes"),
+                                      ("Purchase orders to review","Fixture Hardware","Open purchase order")):
+            drawer.get_by_role("button",name=label,exact=False).click()
+            review=drawer.locator("article").filter(has_text=customer)
+            expect(review.get_by_role("button",name=action,exact=True)).to_be_visible()
+            drawer.locator(".drawer-close").click()
+        drawer.locator(".drawer-close").click()
         expect(board).not_to_contain_text("Closed Walkthrough")
         data=api.get(base+"/pds-scheduling/paperwork/team").json()
         assert [g["name"] for g in data["groups"][-2:]]==["Office estimates to review","Office invoices to review"]

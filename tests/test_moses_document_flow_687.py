@@ -1,6 +1,66 @@
 """Run multi-turn creation and scheduling through the same chat entry point as the UI."""
 import pytest
+from app.routers import doorks_assistant as chat
 from test_moses_office_662 import Dialog, ctx, desk
+
+
+def reviewed_turn(dialog, message):
+    # Include the manual and parts routers, which run before the task engine in the UI.
+    result = chat.saved_chat(dialog.payload(message), dialog.r)
+    dialog.version = result.get("task_version", dialog.version)
+    return result
+
+
+@pytest.mark.parametrize("kind,scope", [
+    ("estimate", "Replace the side door closer."),
+    ("estimate", "Add a closer to the side door."),
+    ("invoice", "Adjusted the closer latch speed."),
+    ("invoice", "We tested the automatic door that keeps cycling."),
+])
+def test_reviewed_scope_stays_in_the_document(desk, kind, scope):
+    req, _ = desk
+    dialog = Dialog(req)
+    reviewed_turn(dialog, f"Could you start an {kind} for me?")
+    reviewed_turn(dialog, "Alexandria Properties")
+    result = reviewed_turn(dialog, scope)
+    card = result["standalone_" + kind]
+    assert card["customer"] == "Alexandria Properties"
+    assert card["scope"].rstrip(".") == scope.rstrip(".")
+    assert not result.get("part_input_requested")
+    assert len(req.app.state.calendar_store.list_jobs()) == 1
+
+
+def test_technical_question_does_not_consume_pending_scope(desk):
+    req, _ = desk
+    dialog = Dialog(req)
+    reviewed_turn(dialog, "Start an estimate for Alexandria Properties.")
+    question = "Which replacement motor fits an MC521?"
+    assert "controller family" in reviewed_turn(dialog, question)["answer"]
+    other = Dialog(req)
+    assert "manufacturer" in reviewed_turn(other, "Replace the side door closer.")["answer"]
+    result = reviewed_turn(dialog, "Replace the side door closer.")
+    assert result["standalone_estimate"]["customer"] == "Alexandria Properties"
+
+
+def test_read_only_writeup_accepts_equipment_notes(desk):
+    req, _ = desk
+    prompt = chat.saved_chat(chat.Message(message="Draft an estimate"), req)["answer"]
+    scope = "Replace the side door closer."
+    reply = chat.saved_chat(chat.Message(message=scope, history=[{"role": "assistant", "content": prompt}]), req)
+    assert reply["read_only"] and scope in reply["answer"] and "Proposal Includes" in reply["answer"]
+
+
+def test_hardware_reply_goes_to_pending_purchase_order(desk):
+    req, _ = desk
+    dialog = Dialog(req)
+    reviewed_turn(dialog, "Start a purchase order.")
+    prompt = reviewed_turn(dialog, "Coastal Supply")
+    assert "quantities" in prompt["answer"]
+    result = reviewed_turn(dialog, "Two replacement door closers.")
+    editor = next(row["editor"] for row in result["navigation"] if row["target"] == "purchase_editor")
+    assert editor["vendor"] == "Coastal Supply"
+    assert editor["line_items"][0]["item"] == "replacement door closers"
+    assert editor["line_items"][0]["quantity"] == 2
 
 
 @pytest.mark.parametrize('kind', ['estimate','invoice'])
@@ -53,14 +113,15 @@ def test_keep_both_dates_when_customer_arrives_last(desk):
     assert store.get_job(job['id'])['date']=='2026-12-09'
 
 
-@pytest.mark.parametrize('kind,work',[('invoice','We replaced the closer.'),('estimate','Replace the closer.')])
+@pytest.mark.parametrize('kind,work',[('invoice','We replaced the closer.'),('estimate','Replace the closer.'),
+                                      ('invoice','Adjusted the closer latch speed.')])
 def test_scope_before_customer(desk,kind,work):
     req,_=desk
     dialog=Dialog(req)
-    dialog.turn('Make me an '+kind)
-    followup=dialog.turn(work)
+    reviewed_turn(dialog,'Make me an '+kind)
+    followup=reviewed_turn(dialog,work)
     assert 'customer' in followup['answer'].lower() and 'standalone_'+kind not in followup
-    draft=dialog.turn('The customer is Alexandria Properties')
+    draft=reviewed_turn(dialog,'The customer is Alexandria Properties')
     assert work.rstrip('.') in draft['standalone_'+kind]['scope']
     assert draft['standalone_'+kind]['customer']=='Alexandria Properties'
     updated=dialog.turn('Change the customer to Park Offices')

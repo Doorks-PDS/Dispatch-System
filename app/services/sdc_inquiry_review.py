@@ -183,6 +183,27 @@ def preview(request, row, omit_tracking=False):
         intent='Invoice correspondence'
         wording='Thanks for letting us know. We’ll check the invoice and signed paperwork and follow up.'
         evidence='Invoice and signature request'
+    elif row['kind']=='Inquiry' and not row['fields'].get('mail_signal') and re.search(
+            r'\b(?:atlas learning|(?:business |responsible )?AI (?:training|workshops?|courses?|sessions?)|(?:training|workshops?) (?:about|on|for) AI)\b',text,re.I):
+        intent='Training inquiry'
+        evidence='Public Atlas Learning catalog. Confirm availability before proposing an on-site date.'
+        if re.search(r'\b(?:online|virtual|languages?|sample|self[- ]paced)\b',text,re.I):
+            wording=('You can try Business AI in Practice online for free in 11 languages. The workshop covers market research, sales, onboarding and planning a pilot. '
+                     'What would you like your team to practice?')
+        else:
+            details=[]
+            if not re.search(r'\b\d+\s*(?:people|participants|attendees|employees|staff|seats|learners)\b',text,re.I):
+                details.append('the approximate group size')
+            if not re.search(r'\b(?:located in|in [A-Z][a-z]+|[0-9]{5})\b',text):
+                details.append('the city')
+            ask='Could you share '+' and '.join(details)+'?' if details else 'Which dates would work for you?'
+            wording='Thanks for asking about an AI workshop. We can tailor the exercises to the work your team does. '+ask
+    elif row['kind']=='Inquiry' and not row['fields'].get('mail_signal') and re.search(
+            r'\b(?:software demo|atlas software|workflow automation|demo of atlas|quickbooks desktop integration)\b',text,re.I):
+        intent='Software inquiry'
+        evidence='Confirm the workflow, system and scope before proposing software or an integration.'
+        wording=('Thanks for your interest in Atlas. Which part of your workflow takes the most time today, and what software do you use for it? '
+                 'That will help us choose a useful example for a walkthrough.')
     elif QUOTE.search(source):
         intent = 'Quote request'
         missing = []

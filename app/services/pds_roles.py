@@ -1,9 +1,13 @@
 """Account roles, financial access and safe field descriptions."""
 import re
 
-ACCOUNT_ROLES = ("office_admin", "office", "hybrid", "lead", "tech")
+# Only these three roles can be issued. Accept field aliases on old records,
+# in-flight forms and requests while workers roll to the new release.
+ACCOUNT_ROLES = ("office_admin", "office", "tech")
+LEGACY_FIELD = frozenset(("lead", "hybrid", "lead tech", "lead technician", "technician"))
 FIELD_ROLES = frozenset(("tech", "lead", "hybrid"))
 OFFICE_ROLES = frozenset(("office", "office_admin"))
+STAFF_ROLES = OFFICE_ROLES | FIELD_ROLES
 
 
 def can_view_prices(request, role=None):
@@ -50,13 +54,35 @@ def scope_text(value):
 
 
 def effective_role(account_role):
-    """Existing lead checks also apply to a hybrid, including field-only restrictions."""
-    return "lead" if account_role == "hybrid" else account_role
+    """Map only field aliases. Never promote an unrecognized value."""
+    if isinstance(account_role, str) and account_role.strip().casefold() in LEGACY_FIELD | {"tech"}:
+        return "tech"
+    return account_role
 
 
-def is_hybrid(request):
-    user = getattr(request.state, "auth_user", None) or {}
-    return isinstance(user, dict) and user.get("role") == "hybrid" and getattr(request.state, "auth_role", None) in {"hybrid", "lead"}
+def migrate_field_roles(data):
+    """Called under the directory lock. Preserve the prior label in the same
+    atomic write, outside the public records. No credentials or profiles copied.
+    A restored backup converts on its next read without replaying other edits.
+    """
+    changed = []
+    for row in data["items"]:
+        if not isinstance(row, dict):
+            continue
+        role = row.get("role")
+        if role != "tech" and effective_role(role) == "tech":
+            changed.append({"id": row.get("id"), "role": role})
+            row["role"] = "tech"
+    if changed:
+        data.setdefault("field_role_history_813", []).extend(changed)
+    return len(changed)
+
+
+def former_crew_leads(data):
+    """Crew mentoring is a scheduling preference, independent of app access."""
+    return {str(row["id"]) for row in data.get("field_role_history_813", [])
+            if row.get("id") and str(row.get("role")).strip().casefold()
+            in {"lead", "hybrid", "lead tech", "lead technician"}}
 
 
 def may_purchase(request, platform):
@@ -65,5 +91,5 @@ def may_purchase(request, platform):
 
 def require_job_author(role):
     from fastapi import HTTPException
-    if role not in {"office_admin", "office", "lead", "hybrid"}:
-        raise HTTPException(403, "A lead, hybrid or office account is required to create a job.")
+    if role not in STAFF_ROLES:
+        raise HTTPException(403, "A PDS staff account is required to create a job.")

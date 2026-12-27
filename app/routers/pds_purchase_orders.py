@@ -2,7 +2,7 @@
 from __future__ import annotations
 import hashlib, json, os, re, uuid
 from copy import deepcopy
-from app.services.pds_roles import can_view_prices, is_hybrid, may_purchase, scope_text
+from app.services.pds_roles import can_view_prices, may_purchase, scope_text
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -675,10 +675,11 @@ def _visible_supplier(request, row):
 
 @router.post("/suppliers")
 def create_supplier(payload:POInput,request:Request):
-    # Leads can add supplier contacts, but cannot issue orders or change existing suppliers.
+    # Field staff can add contacts only. Office handles payment terms and tax details.
     _guard(request)
-    if getattr(request.state, 'auth_role', None) not in ('lead', 'office', 'office_admin'):
-        raise HTTPException(403, 'Supplier creation requires Lead or Office')
+    if not can_view_prices(request) and any(payload.data.get(key) for key in
+                                            ("payment_terms", "tax_id_last4", "notes")):
+        raise HTTPException(403, 'Office access is required for supplier terms, tax and notes.')
     with supplier_write_guard(request), _lock:
         path=_supplier_path(request);items=_read(path,[])
         data=_supplier_clean(payload.data)
@@ -811,8 +812,8 @@ class ReceiveInput(BaseModel):
 def _receive_context(request, platform):
     if platform == "pds":
         _guard(request)
-        if not (can_view_prices(request) or is_hybrid(request)):
-            raise HTTPException(403, "PDS receiving access required")
+        if not can_view_prices(request):
+            raise HTTPException(403, "Office staff confirm deliveries. Upload the packing slip for review.")
         orders_path, _ = _paths(request, create=False)
         return orders_path
     if platform not in ("doorks", "sdc"):

@@ -97,8 +97,8 @@ def correction(message):
 
 def advance(request, task, message, confirm):
     user=request.state.auth_user or {}
-    if not user.get("id") or request.state.auth_role not in {"office","office_admin","lead","hybrid"} or request.session.get("active_platform")!="pds":
-        raise HTTPException(403,"A PDS lead, hybrid or office account is required for dispatch intake.")
+    if not user.get("id") or request.state.auth_role not in {"office","office_admin","lead","hybrid","tech"} or request.session.get("active_platform")!="pds":
+        raise HTTPException(403,"A PDS staff account is required for dispatch intake.")
     fields=task["fields"]
     from app.services import moses_schedule_lookup as schedule
     command = COMMAND.match(message)

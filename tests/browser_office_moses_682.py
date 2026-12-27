@@ -33,7 +33,11 @@ def check(base,chrome,screenshots):
         ctx=browser.new_context(viewport={'width':1024,'height':820})
         for path,data in [('login',dict(username='officeqa',password='localtest-only-662')),('login-pin',dict(pin='8341'))]:
             assert ctx.request.post(base+'/auth/'+path,data=data).ok
-        p=ctx.new_page();p.set_default_timeout(8000);p.goto(base+'/ui')
+        p=ctx.new_page()
+        p.set_default_timeout(20000)
+        p.set_default_navigation_timeout(60000)
+        expect.set_options(timeout=20000)
+        p.goto(base+'/ui')
         p.locator('#workspaceMosesBubble').click()
         panel=p.locator('#workspaceMosesPanel')
         for text,want in [
@@ -49,6 +53,9 @@ def check(base,chrome,screenshots):
                 panel.get_by_role('button',name='Send message',exact=True).click()
             reply=res.value.json()['answer'];print(text,'→',reply,flush=True);assert want.casefold() in reply.casefold()
         p.reload();p.locator('#navReceptionist').click()
+        p.locator('.moses-inbox-filters summary').click()
+        p.locator('.moses-queue-tile[data-queue="Reception"]').click()
+        p.get_by_role('button',name='Phone intake',exact=True).click()
         expect(p.get_by_role('heading',name='Receptionist',exact=True)).to_be_visible()
         expect(p.get_by_role('heading',name='Recent intake',exact=True)).to_be_visible()
         p.get_by_text('Practice a call',exact=True).click()

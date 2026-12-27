@@ -37,8 +37,9 @@ def report(request, month):
                           "customer": scope_text(source.get("customer"))})
 
     from app.services.pds_tax_report import records
-    if role in {"lead", "hybrid"}:
-        for doc in request.app.state.documents_store.list_documents():
+    documents = getattr(request.app.state, "documents_store", None)
+    if documents:
+        for doc in documents.list_documents():
             if (doc.get("created_by_id") == user["id"] and doc.get("platform") == "pds"
                     and doc.get("type") in {"estimate","invoice"}):
                 add(doc["type"].title(), doc.get("created_at"), doc)

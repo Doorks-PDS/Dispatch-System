@@ -33,7 +33,7 @@
         const failures=[];
         for(const row of selected){
           if(!bar.isConnected || document.body.dataset.platform!=='pds')return;
-          try{await window.PDSBillingBoard.api(window.PDSBillingBoard.url(row,'/prepare')+'?personal=true',{revision:row.revision});}
+          try{await window.PDSBillingBoard.api(window.PDSBillingBoard.url(row,'/prepare')+'?personal=true',window.PDSBillingBoard.draftBody(row));}
           catch(error){failures.push(row.customer+' · '+error.message);}
         }
         if(!bar.isConnected)return;

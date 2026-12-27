@@ -79,6 +79,10 @@ def mail_ticket(request: Request, ident: str):
         inbox.sdc_paid_receipts.refresh_pending(request,db)
         index=sdc_purchase_mail.refresh(request,db)
         row=inbox.ticket(db,ident)
+        suggestion = inbox.meta_ad_receipts.suggestions(db, ident).get(ident)
+        if suggestion:
+            row['kind'] = 'Expense receipt'
+            row['fields'].update(suggestion)
     customer_order=sdc_order_mail.linked_order(request,row)
     if customer_order:
         row['customer_order']=customer_order

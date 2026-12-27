@@ -23,6 +23,12 @@ def capture(pattern, text):
 
 
 def expense(subject, body, attachment, sender):
+    from app.services.meta_ad_receipts import read
+    ad = read(subject, body, sender, attachment)
+    if ad:
+        return dict(vendor=ad['vendor'], category=ad['category'], amount=ad['amount'], date=ad['date'],
+                    card_last4=ad['payment_method'][-4:], employee='', receipt_number=ad['reference'],
+                    lines=[], payment_evidence='Confirm payment' if ad.get('auto_reason') else 'Payment shown')
     text = '\n'.join((subject, body, attachment))
     category = next((category for category, pattern in CATEGORIES if re.search(pattern, text, re.I)), '')
     card = capture(r'\b(?:visa|mastercard|amex|discover|card)(?:\s+(?:ending(?: in)?|last (?:four|4)|no\.?))?[\s:*x•-]{1,18}(\d{4})\b(?![\s-]*\d)', text)

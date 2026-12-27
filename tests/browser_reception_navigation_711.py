@@ -26,15 +26,25 @@ def check(base,chrome,_):
         page.set_viewport_size({'width':1260,'height':850})
         page.get_by_role('button',name='Business Hub',exact=True).first.click()
         page.locator('#businessHubActions').get_by_text('Atlas Center',exact=True).wait_for()
-        page.get_by_role('button',name='Atlas Software Inquiries',exact=True).click()
+        # Software leads are opened through the assistant. The sidebar now shows the combined report.
+        page.get_by_role('button',name='Open Atlas assistant').click()
+        panel=page.locator('#workspaceMosesPanel')
+        panel.locator('#mosesChatMessage').fill('Open software leads')
+        with page.expect_response(lambda r:r.url.endswith('/doorks-assistant/chat')) as navigation:
+            panel.get_by_role('button',name='Send message',exact=True).click()
+        assert navigation.value.ok and any(n['target']=='sdc_software_inquiries' for n in navigation.value.json()['navigation'])
+        panel.locator('[data-atlas-destination="sdc_software_inquiries"]').last.click()
         frame=page.frame_locator('iframe[title="Atlas software sales and inquiry management"]')
         frame.get_by_text('Juniper Studio',exact=False).first.wait_for()
-        page.get_by_role('button',name='Sales & Inquiry Report',exact=True).click()
+        page.locator('#sdcDevelopmentNav').get_by_role('button',name='Sales & Inquiry Report',exact=True).click()
+        report=page.frame_locator('iframe[title="Sales & Inquiry Report"]')
         page.set_viewport_size({'width':390,'height':844})
         for text in ['Atlas','SDC Doors','PDS Parts']:
-            page.get_by_role('button',name=text,exact=True).click()
-        page.get_by_text('Juniper Studio',exact=False).first.wait_for()
-        assert page.locator('#partsTotal').inner_text()=='1'
+            tab=report.get_by_role('button',name=text,exact=True)
+            tab.click()
+            assert 'active' in tab.get_attribute('class').split()
+        report.get_by_text('Juniper Studio',exact=False).first.wait_for()
+        assert report.locator('#partsTotal').inner_text()=='1'
         page.goto(base+'/ui')
         page.locator('#workspaceMosesBubble').click()
         page.locator('#mosesChatMessage').fill('Draft a reply to Juniper Studio about their parts order.')

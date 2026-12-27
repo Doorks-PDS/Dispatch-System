@@ -58,5 +58,23 @@ window.CenterReview=(()=>{
     };
     target.append(note,' ',control);
   }
-  return {timestamp,search,retry};
+  function delivery(fetchJSON,platform,caseId=''){
+    const host=document.createElement('span'),button=document.createElement('button'),output=document.createElement('span');
+    button.type='button';button.className='btn';button.textContent=caseId?'Verify delivery':'Email status';
+    output.setAttribute('role','status');output.style.cssText='display:block;white-space:pre-line;line-height:1.55;max-width:42rem;font-weight:normal;overflow-wrap:anywhere';
+    host.style.cssText='display:inline-block;max-width:100%;min-width:0;grid-column:1/-1';
+    button.style.cssText='max-width:100%;white-space:normal;overflow-wrap:anywhere';
+    button.onclick=async()=>{
+      if(document.body.dataset.platform!==platform)return;
+      const scope=window.MosesOffice613?.scopeToken();
+      button.disabled=true;output.textContent='Checking delivery…';
+      try{
+        const data=await fetchJSON('/doorks-assistant/'+platform+'/center-delivery'+(caseId?'?case_id='+encodeURIComponent(caseId):''));
+        if(host.isConnected&&document.body.dataset.platform===platform&&scope===window.MosesOffice613?.scopeToken())output.textContent=data.answer;
+      }catch(e){output.textContent=e.message||'Unable to verify delivery.';}
+      finally{button.disabled=false;}
+    };
+    host.append(button,output);return host;
+  }
+  return {timestamp,search,retry,delivery};
 })();

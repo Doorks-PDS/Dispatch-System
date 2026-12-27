@@ -106,7 +106,10 @@ def suggest(request,day):
     jobs=request.app.state.calendar_store.list_jobs()
     people=_roster(request)
     saved=_read(_path(request))
-    profiles={p['id']:(p.get('scheduling_profile') or {}).get('ratings',{}) for p in request.app.state.employees_store.list()}
+    from app.services import pds_crew_profiles as crew
+    settings = crew.profiles(people.values(), request.app.state.employees_store.list(), request.app.state)
+    profiles = {uid: profile.get('ratings', {}) for uid, profile in settings.items()}
+    mentors = {uid for uid, profile in settings.items() if profile.get('can_lead_crew') and crew.may_lead(profile)}
     away={r['employee_name'].strip().casefold() for r in request.app.state.timeoff_store.list_items(status='approved',calendar_range=(day,day),limit=100000)}
     busy={uid for _,visit in occurrences(jobs) if visit['date']==day for uid in visit['employee_ids']}
     open_jobs=[j for j in jobs if (j.get('kind','dispatch')=='dispatch' or (j.get('kind')=='sales_lead' and j['id'] in saved)) and awaits_calendar_date(j)
@@ -123,24 +126,28 @@ def suggest(request,day):
         for uid,person in people.items():
             if person['name'].strip().casefold() in away or {uid,person.get('login_user_id')}&busy:continue
             if order and uid not in order:continue
+            if not crew.may_lead(settings[uid]):continue
             overall=profiles.get(uid,{}).get("Overall experience",0)
             work_score=sum(profiles.get(uid,{}).get(skill,0) for skill in relevant) / max(1,len(relevant))
             if not order and not (scores[uid] or work_score or overall):
-                if config(saved.get(job['id']))['crew_size']==1 or person['role'] not in ('lead','hybrid'):continue
+                if config(saved.get(job['id']))['crew_size']==1 or uid not in mentors:continue
             rank=order.index(uid)+1 if order else 4
             choices.append((rank,-scores[uid],-work_score,-overall,job['id'],uid))
     picks={}
     taken=set()
     for rank,neg_score,_work_score,_overall,jid,uid in sorted(choices):
         if jid not in picks and uid not in taken:
-            picks[jid]=dict(label=label(people[uid]),rank=rank if rank<=3 else None,skill=-neg_score or None)
+            picks[jid]=dict(_leader=uid,label=label(people[uid]),rank=rank if rank<=3 else None,skill=-neg_score or None)
             taken.add(uid)
     available=[p for uid,p in people.items() if p['name'].strip().casefold() not in away and not {uid,p.get('login_user_id')}&busy]
     for job in open_jobs:
         choice=picks.get(job['id'])
         if not choice:continue
         size=config(saved.get(job['id']))['crew_size']
-        helpers=sorted((p for p in available if p['id'] not in taken),key=lambda p:(p['role']!='tech',p['name']))[:size-1]
+        helpers=sorted((p for p in available if p['id'] not in taken and
+                        (choice.get('_leader') in mentors or settings[p['id']].get('crew_preference') != 'partner_required')),
+                       key=lambda p:(p['id'] in mentors,p['name']))[:size-1]
         taken.update(p['id'] for p in helpers)
+        choice.pop('_leader')
         choice.update(helpers=[p['name'] for p in helpers],shortfall=size-1-len(helpers))
     return [{'crew_size':config(saved.get(j['id']))['crew_size'],'job_id':j['id'],'number':j.get('job_number',''),'customer':j.get('customer',''),'choice':picks.get(j['id'])} for j in open_jobs]

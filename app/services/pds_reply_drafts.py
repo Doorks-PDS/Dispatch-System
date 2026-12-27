@@ -213,6 +213,28 @@ def contextual(row, req=None):
             follow = "review the latest job notes with our team"
         return response("status", "update", "Review the ticket before sharing a status.",
                         f"Thanks for checking in. I’ll {follow} and follow up with you.")
+    if kind == "Question" and not re.search(r"\b(?:tracking|order|invoice|appointment)\b",text,re.I):
+        if re.search(r"\b(?:service area|areas do you (?:cover|service)|do you (?:travel|come out|offer service|provide service|work) (?:in|to)|service (?:our|my|this) (?:area|city|zip))\b",text,re.I):
+            missing = "Could you send the site address or ZIP code and a short description of the issue?" if not row.get('address') else "I’ll check coverage for the address you sent and follow up."
+            return response("question","service area","Check service coverage with dispatch.",
+                            "Thanks for reaching out. "+missing)
+        if re.search(r"\b(?:repair|fix|replace|service|work on|install|adjust|help (?:me |us )?with)\b",text,re.I):
+            equipment = [label for label,pattern in (
+                ("door closer",r"door closers?"), ("panic hardware",r"panic (?:bars?|devices?|hardware)|exit devices?"),
+                ("electric strike",r"electric strikes?"), ("door operator",r"(?:automatic |door )operators?"),
+                ("door hinges",r"(?:continuous |door |pivot )hinges?"), ("storefront lock",r"storefront locks?"),
+                ("security grille",r"security grill(?:e)?s?"), ("gate operator",r"gate operators?")) if re.search(r"\b(?:"+pattern+r")\b",text,re.I)]
+            if equipment:
+                topic=equipment[0] if len(equipment)==1 else "door hardware"
+                missing=[]
+                if not row.get('address') and not row.get('job_id'):
+                    missing.append("the jobsite address")
+                if not any(f.get("photo_type") and not f.get("signature_image") for f in row.get("files",[])):
+                    missing.append("a photo of the hardware")
+                ask=("Could you send "+" and ".join(missing)+" so our team can review the work?" if missing
+                     else "We’ll review the site details and photos with our team and get back to you.")
+                return response("question","hardware service","Check scope and site before proposing service.",
+                                f"Thanks for asking about the {topic}. "+ask)
     door = re.search(r"\b(automatic|sliding|storefront|interior|exterior|commercial|glass|roll[- ]up) doors?\b", text, re.I)
     if kind == "Question" and door and re.search(r"\b(?:do you|can you|are you able to)\b", text, re.I):
         missing = []

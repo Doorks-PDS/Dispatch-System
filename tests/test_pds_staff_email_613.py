@@ -253,6 +253,12 @@ def test_legacy_employee_transaction_and_email_edit_do_not_overwrite_each_other(
             assert release_write.wait(4), 'Concurrent transaction test did not release the legacy write'
         original_write(path, payload)
 
+    if operation == 'list':
+        # Ordinary reads no longer write. Exercise the concurrent read-repair
+        # path with a restored, pre-consolidation employee directory.
+        old = json.loads(ordinary.path.read_text())
+        old["items"][0]["role"] = "lead"
+        ordinary.path.write_text(json.dumps(old))
     monkeypatch.setattr(employee_module, '_write_json', paused_write)
     def legacy():
         threading.current_thread().name = 'legacy-worker'
@@ -285,6 +291,9 @@ def test_legacy_employee_transaction_and_email_edit_do_not_overwrite_each_other(
         assert email_result.result(timeout=4)['ok']
     saved = json.loads(ordinary.path.read_text())
     person = next(row for row in saved['items'] if row['id'] == 'j')
+    if operation == 'list':
+        assert person['role'] == 'tech'
+        assert saved['field_role_history_813'] == [{'id': 'j', 'role': 'lead'}]
     assert person['email'] == 'jason@prioritydoors.com'
     assert person['phone'] == ('new-phone' if operation == 'update' else 'old-phone')
     assert person['password'] == 'keep-credential' and person['scheduling_profile'] == {'keep': True}

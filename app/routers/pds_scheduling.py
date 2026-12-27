@@ -5,14 +5,14 @@ No distance/travel-time estimates are made from unverified addresses.
 """
 from __future__ import annotations
 
-from app.services.pds_roles import ACCOUNT_ROLES, FIELD_ROLES, can_view_prices
+from app.services.pds_roles import ACCOUNT_ROLES, FIELD_ROLES, can_view_prices, effective_role
 from app.services.job_history import display_jobs, editor_fields
 from app.services.pds_job_visibility import visible_jobs
 from datetime import date
 from uuid import UUID
 from typing import Annotated, Literal
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from app.services.pds_visit_slot import instruction_lines, primary_visit, scheduled_visits, visit_slot
 
 router = APIRouter(prefix='/pds-scheduling', tags=['pds-scheduling'])
@@ -25,7 +25,7 @@ EXPERIENCE_RATINGS = ('Overall experience', 'Troubleshooting', 'Installation', '
 
 def _identity(request: Request):
     user = getattr(request.state, 'auth_user', None)
-    role = str(getattr(request.state, 'auth_role', '') or '')
+    role = effective_role(str(getattr(request.state, 'auth_role', '') or ''))
     if not isinstance(user, dict) or role not in ACCOUNT_ROLES:
         raise HTTPException(403, 'PDS sign-in required')
     if request.session.get('active_platform') != 'pds':
@@ -73,7 +73,7 @@ def active_people(stores, *, include_unlinked=False):
                 if str(value or '').strip():inactive_identities.add(str(value).strip().casefold())
             continue
         role = str(item.get('role') or '').strip().lower()
-        role = {'technician':'tech','lead technician':'lead','lead tech':'lead','office admin':'office_admin'}.get(role, role)
+        role = 'office_admin' if role == 'office admin' else effective_role(role)
         if role not in ACCOUNT_ROLES:
             continue
         row = {'id': str(item.get('id') or ''), 'name': str(item.get('name') or ''),
@@ -84,7 +84,7 @@ def active_people(stores, *, include_unlinked=False):
     for user in users:
         if not isinstance(user, dict) or user.get('active') is False:
             continue
-        role = str(user.get('role') or '').strip().lower()
+        role = effective_role(str(user.get('role') or '').strip().lower())
         if role not in ACCOUNT_ROLES:
             continue
         uid = str(user.get('id') or '').strip()
@@ -446,7 +446,7 @@ def read_skills(technician_id: str, request: Request):
     row = _technician(request, technician_id)
     from app.services import pds_crew_profiles
     people=[p for p in _people(request,include_unlinked=True) if p['role'] in FIELD_ROLES]
-    profile=pds_crew_profiles.profiles(people,[row]).get(technician_id,{})
+    profile=pds_crew_profiles.profiles(people,[row], request.app.state).get(technician_id,{})
     return {'revision':pds_crew_profiles.journal(row)[-1]['revision'],'technician_id':technician_id,'profile':{'ratings':{},'preferences':[],'can_lead_crew':False,**profile},
             'partners':[{'id':p['id'],'name':p['name']} for p in people if p['id']!=technician_id],
             'rating_categories': list(EXPERIENCE_RATINGS + DOOR_TYPES), 'unrated_means_unknown': True}
@@ -653,12 +653,17 @@ class EmployeeIntake(BaseModel):
     request_id:UUID
     username:str=Field(min_length=1,max_length=160)
     name:str=Field(min_length=1,max_length=160)
-    role:Literal["tech","hybrid","lead","office","office_admin"]
+    role:Literal["tech","office","office_admin"]
     password:str=Field(min_length=1,max_length=500)
     pin:str=Field(min_length=4,max_length=4)
     email:str=Field(default="",max_length=320)
     phone:str=Field(default="",max_length=80)
     address:str=Field(default="",max_length=400)
+
+    @field_validator("role", mode="before")
+    @classmethod
+    def _field_alias(cls, value):
+        return effective_role(value)
 
 
 @router.post('/employee-intake')

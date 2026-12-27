@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from app.services.pds_roles import ACCOUNT_ROLES
+from app.services.pds_roles import ACCOUNT_ROLES, effective_role, migrate_field_roles, former_crew_leads
 import json
 import uuid
 from datetime import datetime, timezone
@@ -63,9 +63,17 @@ class EmployeesStore:
     @_transactional
     def _ensure(self) -> None:
         data = _read_json(self.path, None)
-        if not isinstance(data, dict) or not isinstance(data.get("items"), list):
-            data = _read_json(self.backup_path, self._base())
-        _write_json(self.path, self._normalize(data))
+        recover = not isinstance(data, dict) or not isinstance(data.get("items"), list)
+        if recover:
+            data = self._normalize(_read_json(self.backup_path, self._base()))
+            migrate_field_roles(data)
+            # Keep a valid backup intact during recovery.
+            _atomic_write_text(self.path, json.dumps(data, indent=2, ensure_ascii=False))
+        elif migrate_field_roles(data):
+            _write_json(self.path, data)
+
+    def former_crew_leads(self):
+        return former_crew_leads(self._load())
 
     @_transactional
     def _load(self) -> Dict[str, Any]:
@@ -77,7 +85,7 @@ class EmployeesStore:
         _write_json(self.path, self._normalize(data))
 
     def _sanitize_role(self, value: Any) -> str:
-        role = str(value or "tech").strip().lower() or "tech"
+        role = effective_role(str(value or "tech").strip().lower())
         return role if role in ROLES else "tech"
 
     def _find_index(self, items: List[Dict[str, Any]], emp_id: str) -> int:

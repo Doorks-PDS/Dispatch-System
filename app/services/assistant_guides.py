@@ -1,6 +1,6 @@
 """Role-aware PDS guide assembled from the same view and action registries as chat."""
 from app.services.moses_workspaces import VIEWS
-from app.services.pds_roles import is_hybrid
+from app.services.pds_roles import effective_role
 
 CLOSER_SHEET = "https://us.allegion.com/content/dam/allegion-us-2/web-documents-2/InstallInstructions/LCN_4040XP_Series_Pull_Side_Mount_Installation_Instructions_107160.pdf"
 KIT_SHEET = "https://www.commandaccess.com/distributors/mlrk1-ar/"
@@ -61,18 +61,20 @@ VIEW_NOTES = {
 
 
 def available_views(request):
-    role="hybrid" if is_hybrid(request) else request.state.auth_role
+    role=effective_role(request.state.auth_role)
     return [{"name":entry[0],"key":key,"guide":VIEW_NOTES.get(key,"Open the workspace to review its records.")}
             for key,entry in VIEWS.items() if role in entry[3]]
 
 
 def pds_directory(request,catalog=None):
     from app.services.moses_pds_office_613 import capabilities
-    role="hybrid" if is_hybrid(request) else request.state.auth_role
+    role=effective_role(request.state.auth_role)
     views=available_views(request)
     sections=["Workspaces you can open in chat\n"+"\n".join(row["name"]+" — "+row["guide"] for row in views),
               "Field work\nCalendar and Open Work, assigned to-dos, job tickets and visit history, completion and recommendation forms, sign-offs, takeoffs, receipts and time reporting."]
-    if role in {"lead","hybrid","office","office_admin"}:
+    if role in {"tech","lead","hybrid"}:
+        sections.append("Job flow\nCreate an intake, find customer and site details, and review linked estimates and invoices in the Tech Hub. The office handles billing.")
+    if role in {"office","office_admin"}:
         sections.append("Job flow\nCreate intake, match customer and contact, record the opening, then prepare an estimate or invoice from the visit.")
     if role in {"office","office_admin"}:
         sections.append("Office workflow\nAssign open work, review schedule and reminders, follow customer and supplier documents, reconcile receivables and payables, and review reports within their access controls.")

@@ -26,7 +26,7 @@
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Atlas","applicationCategory":"BusinessApplication","operatingSystem":"Web","description":"Custom business software built around service workflows, existing records, scheduling, documents, inventory and reporting.","publisher":{"@type":"Organization","name":"Saddleback Design Co."}}</script>
   {% endif %}
   <script defer src="/static/atlas_storefront_612.js?v=806"></script>
-  <script defer src="/static/atlas_moses_public.js?v=788"></script>
+  <script defer src="/static/atlas_moses_public.js?v=813"></script>
 <link rel="stylesheet" href="/static/sdc_navigation.css?v=711"><script defer src="/static/sdc_navigation.js?v=784"></script></head>
 <body data-sdc-page>
   <a class="skip-link" href="#main">Skip to content</a>
@@ -45,7 +45,7 @@
 <section class="atlas-entry wrap">
   <div class="entry-intro"><h1>Put AI to work <em>in your business.</em></h1><p>Learn the tools with your team, or work with Atlas to build software around the jobs you do every day.</p></div>
   <div class="entry-choices">
-    <a href="/software/learning"><img src="/static/atlas_workflows/lesson.webp" width="800" height="480" alt="Course preview for Build a Better Prompt"><div><h2>Learning Center <span class="entry-arrow" aria-hidden="true"></span></h2><p>Self-paced AI courses and hands-on workshops at your office.</p></div></a>
+    <a href="/software/learning"><img src="/static/atlas_workflows/lesson.webp" width="800" height="480" alt="Course preview for Build a Better Prompt"><div><h2>Learning Center <span class="entry-arrow" aria-hidden="true"></span></h2><p>Try the free Business AI in Practice workshop in 11 languages, explore six courses or bring a workshop to your office.</p></div></a>
     <a href="/software/custom"><img src="/static/atlas_hero_concept.webp" width="1000" height="500" alt="An Atlas workspace for dispatch and accounting"><div><h2>Custom Software <span class="entry-arrow" aria-hidden="true"></span></h2><p>Connect scheduling, fieldwork, purchasing and billing in one workspace.</p></div></a>
   </div>
 </section>
@@ -181,13 +181,20 @@
         <p class="form-intro">Start with your contact details. We’ll talk through the rest.</p>
         <form id="lead" method="post" action="/api/software/inquiries" data-endpoint="/api/software/inquiries">
           <div id="inquiry-fields">
-            <label>I'm interested in<select name="package"><option value="">Custom business software</option><option>Door service software</option><option>Business integrations</option><option>Atlas Learning</option><option>Practical AI</option><option>Responsible AI</option><option>Atlas Learning team bundle</option><option>On-site AI training</option><option>Agency licensing</option></select></label>
+            {# Render the validated selection immediately, even while the deferred form script loads. #}
+            {% set topic = request.query_params.get('topic', '') %}
+            <label>I'm interested in<select name="package">
+              <option value="">Custom business software</option>
+              {% for package in ['Door service software', 'Business integrations', 'Atlas Learning', 'Practical AI', 'Responsible AI', 'Atlas Learning team bundle', 'On-site AI training', 'Agency licensing'] %}
+              <option{% if package == topic %} selected{% endif %}>{{ package }}</option>
+              {% endfor %}
+            </select></label>
             <div class="field-pair">
               <label>Your name<input name="contact" required maxlength="120" autocomplete="name" placeholder="First and last name"></label>
-              <label>Business name<span id="learner-optional" class="optional" hidden> Optional for individuals</span><input name="company" required maxlength="160" autocomplete="organization" placeholder="Your business"></label>
+              <label>Business name<span id="learner-optional" class="optional"{% if topic != 'Atlas Learning' %} hidden{% endif %}> Optional for individuals</span><input name="company"{% if topic != 'Atlas Learning' %} required{% endif %} maxlength="160" autocomplete="organization" placeholder="Your business"></label>
             </div>
             <label>Email<input name="email" type="email" required maxlength="254" autocomplete="email" placeholder="you@example.test"></label>
-            <label>How can we help? <span class="optional">Optional</span><textarea name="notes" data-learning-note="{{ learning_note|default('') }}" maxlength="2000" rows="3" placeholder="Tell us about a process, a problem, or an idea."></textarea></label>
+            <label>How can we help? <span class="optional">Optional</span><textarea name="notes" data-learning-note="{{ learning_note|default('') }}" maxlength="2000" rows="3" placeholder="Tell us about a process, a problem, or an idea.">{% if learning_note %}{{ learning_note }}&#10;{% endif %}</textarea></label>
             <details class="extra-contact">
               <summary>Add a phone number or website <span class="optional">Optional</span></summary>
               <div class="field-pair">

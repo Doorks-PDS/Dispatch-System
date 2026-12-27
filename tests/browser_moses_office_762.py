@@ -1,4 +1,4 @@
-"""Open a real forwarded work order as Office and follow it through to its job attachments."""
+"""Check Office isolation and follow an admin-reviewed work order through to its signed job attachments."""
 from io import BytesIO
 from playwright.sync_api import expect, sync_playwright
 from reportlab.pdfgen.canvas import Canvas
@@ -19,14 +19,20 @@ def check(base, chrome, _):
         assert api.post(base+'/auth/login-pin',data={'pin':TEST_PIN}).ok
         assert api.get(base+'/auth/me').json()['user']['role']=='office'
         assert api.get(base+'/pds-moses-center/cases').status==403
-        page=context.new_page()
+        office=api
+        assert office.post(base+'/pds-moses-center/unlock',data={'pin':CENTER_PIN}).status==403
+        staff=context.new_page()
+        staff.goto(base+'/ui')
+        expect(staff.locator('#navAllJobs')).to_be_visible()
+        expect(staff.locator('#navReceptionist')).to_be_hidden()
+        # Center access is tied to an administrator, separate from the billing and payroll PINs.
+        admin=browser.new_context()
+        api=admin.request
+        assert api.post(base+'/auth/login',data={'username':'officeqa','password':'localtest-only-662'}).ok
+        assert api.post(base+'/auth/login-pin',data={'pin':'8341'}).ok
+        assert api.get(base+'/pds-moses-center/access').json()['unlocked']
+        page=admin.new_page()
         page.goto(base+'/ui')
-        page.locator('#navReceptionist').click()
-        pin=page.get_by_label('Office PIN')
-        expect(pin).to_have_attribute('type','password')
-        pin.fill(CENTER_PIN)
-        page.get_by_role('button',name='Unlock',exact=True).click()
-        expect(page.locator('[data-moses-inbox]')).to_be_visible()
         assert not api.get(base+'/accounting/access').json()['unlocked']
         assert not api.get(base+'/pds-office-reports/access').json()['unlocked']
         raw=BytesIO()
@@ -42,11 +48,18 @@ def check(base, chrome, _):
             'files':{'name':'gate-order.pdf','mimeType':'application/pdf','buffer':raw.getvalue()}})
         assert result.ok,result.text()
         page.locator('#navReceptionist').click()
-        page.get_by_role('button',name='Inquiries (1)',exact=True).click()
-        page.get_by_role('button',name='Approve to Reception').click()
-        page.get_by_role('button',name='Reception (1)',exact=True).click()
-        page.locator('.moses-case').filter(has_text=subject).click()
-        scope=page.get_by_label('Scope',exact=True)
+        center=page.locator('.moses-intake[data-moses-inbox]')
+        inquiry=center.locator('button[data-queue="Inquiries"]')
+        expect(inquiry).to_have_attribute('aria-label','Inquiries (1)')
+        if not inquiry.is_visible():
+            center.locator('.moses-inbox-filters summary').click()
+        inquiry.click()
+        center.locator('.moses-case').filter(has_text=subject).click()
+        review=page.locator('.drawer').last
+        review.locator('summary').filter(has_text='Edit intake details').click()
+        review.get_by_role('button',name='Approve routing to Reception',exact=True).click()
+        expect(review.get_by_role('button',name='Approve sales lead')).to_be_visible()
+        scope=review.get_by_label('Scope',exact=True)
         expect(scope).to_be_visible()
         assert page.locator('.moses-review-actions').evaluate("actions=>Boolean(actions.compareDocumentPosition(actions.parentElement.querySelector('.moses-review-fields').closest('details')) & Node.DOCUMENT_POSITION_FOLLOWING)")
 
@@ -54,9 +67,12 @@ def check(base, chrome, _):
         expect(page.get_by_label('Jobsite',exact=True)).to_have_value('42 Example Way')
         page.get_by_label('Customer or supplier').fill('Example Properties')
         page.get_by_label('Site contact',exact=True).fill('Field Contact')
-        page.get_by_role('button',name='Save review',exact=True).click()
+        with page.expect_response(lambda r: '/pds-moses-center/cases/' in r.url and r.request.method=='POST') as saved:
+            review.get_by_role('button',name='Save review',exact=True).click()
+        assert saved.value.ok,saved.value.text()
+        page.on('dialog',lambda d:d.accept())
         page.get_by_role('button',name='Approve sales lead').click()
-        open_job=page.get_by_role('button',name='Open job ',exact=False)
+        open_job=review.get_by_role('button',name='Open job ',exact=False)
         expect(open_job).to_be_visible()
         item=api.get(base+'/pds-moses-center/cases').json()['items'][0]
         response=api.post(base+'/documents/signoff',data={'job_id':item['job_id'],'job_number':item['job_number'],'contact_name':'Example Signer'})
@@ -85,8 +101,9 @@ def check(base, chrome, _):
         assert reference['items'][0]['files'][0]['name']=='gate-order.pdf'
         file_url=base+'/pds-moses-center/files/'+reference['items'][0]['files'][0]['id']+'?preview=true'
         assert api.get(file_url).headers['content-type']=='application/pdf'
-        assert api.post(base+'/pds-moses-center/lock').ok
-        assert api.get(file_url).status==403
+        assert office.get(file_url).status==403
+        assert api.post(base+'/auth/logout').ok
+        assert api.get(file_url).status in (401,403)
         browser.close()
 
 

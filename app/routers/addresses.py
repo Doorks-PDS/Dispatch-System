@@ -63,7 +63,9 @@ def update_address(request: Request, item_id: str, payload: AddressCreate, x_api
 
 @router.delete("/{item_id}")
 def delete_address(request: Request, item_id: str, x_api_key: Optional[str] = Header(default=None)):
-    _require(request, x_api_key)
+    role = _require(request, x_api_key)
+    if not can_view_prices(request, role):
+        raise HTTPException(403, "Office access is required to delete a service address.")
     try:
         _store(request).delete(item_id)
         return {"ok": True}

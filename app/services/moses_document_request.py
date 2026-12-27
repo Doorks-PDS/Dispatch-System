@@ -1,4 +1,5 @@
 """Keep an explicit document request active until its working draft can open."""
+import json
 import re
 from fastapi import HTTPException
 
@@ -14,6 +15,40 @@ CREATE = re.compile(
 NO_JOB = re.compile(r"\b(?:standalone|unlinked|(?:no|without(?: a)?|not tied to (?:a|any)) job(?: number| ticket)?|don.t have a job number)\b", re.I)
 JOB = re.compile(r"\b(?:job|ticket|visit|dispatch|completion form|recommendation form|work order|appointment)\b", re.I)
 SCOPE_BREAK = re.compile(r"(?:[.;]\s+|,\s*|\s+(?:to|for)\s+)(?=(?:we\s+|technicians?\s+|replace|install|repair|adjust|service|inspect|furnish|remove|supply|fix|labor\b))", re.I)
+WORK_START = re.compile(
+    r"^(?:we|(?:the )?technicians?|furnish(?:ed)?|install(?:ed)?|replaced?|adjust(?:ed)?|repair(?:ed)?|"
+    r"inspect(?:ed)?|removed?|supply|supplied|fix(?:ed)?|add(?:ed)?|swap(?:ped)?)\b", re.I)
+
+
+def awaiting_document_details(request, payload):
+    """Keep dictated work in the office draft, including answers that mention hardware."""
+    ctx = getattr(payload, "task_context", None)
+    if getattr(ctx, "attachment_id", "") or request.state.auth_role not in {"office", "office_admin"}:
+        return False
+    message = payload.message.strip()
+    # Keep direct technical questions and explicit catalog commands available mid-draft.
+    if ("?" in message or re.match(r"^(?:how|what|which|why|where|when|who|can|could|would|should|does|is|"
+                                    r"help|identify|troubleshoot|look up|find|show|check)\b", message, re.I)
+            or re.search(r"\bcatalog(?:ue)?\b|https?://", message, re.I)):
+        return False
+    if not getattr(ctx, "version", 0):
+        # The read-only write-up shortcut runs without a persisted chat task.
+        from app.services.assistant_document_intent import PROMPTS
+        last = (payload.history or [{}])[-1]
+        return last.get("role") == "assistant" and last.get("content") in PROMPTS.values()
+    from app.services.pds_conversation_tasks import conversation_file
+    path = conversation_file(request, ctx.thread)
+    if not path.exists():
+        return False
+    state = json.loads(path.read_text())
+    task = state.get("task") or {}
+    if state.get("version") != ctx.version or not task.get("standalone"):
+        return False
+    wait = task.get("wait")
+    if task.get("kind") == "purchase_order":
+        return wait == "po_items"
+    return task.get("kind") in {"estimate", "invoice"} and (
+        wait == "standalone_scope" or (wait == "standalone_customer" and bool(WORK_START.match(message))))
 
 
 def explicit_kind(text):
@@ -90,7 +125,7 @@ def billing_reply(fields, text, wait):
             return
     if explicit_party:
         text = explicit_party[1]
-    starts_with_work = re.match(r"(?:we |technicians? |the technicians? |(?:furnish|install|replace|adjust|repair|inspect|remove|supply|fix)\b)", text.strip(), re.I)
+    starts_with_work = WORK_START.match(text.strip())
     if starts_with_work and not explicit_party:
         fields['scope'] = text.strip()
     elif wait == 'standalone_customer' or explicit_party:
@@ -134,6 +169,8 @@ def standalone_invoice(request, task, message):
     if wait in ('standalone_customer','standalone_scope'):
         billing_reply(fields,message,wait)
     if not fields.get('customer'):
+        if fields.get('scope'):
+            return ask(task,'standalone_customer','I have the work description. What customer name should I put on the invoice?')
         return ask(task,'standalone_customer','Which customer is this invoice for?')
     if not fields.get('scope'):
         return ask(task,'standalone_scope',f"What work should the invoice for {fields['customer']} include?")

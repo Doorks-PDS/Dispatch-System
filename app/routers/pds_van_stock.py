@@ -20,7 +20,7 @@ from typing import Literal, Optional
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from app.services.pds_roles import ACCOUNT_ROLES, FIELD_ROLES, can_view_prices, scope_text
+from app.services.pds_roles import STAFF_ROLES, FIELD_ROLES, can_view_prices, scope_text
 
 router = APIRouter(prefix='/pds-van-stock', tags=['pds-van-stock'])
 
@@ -28,7 +28,7 @@ router = APIRouter(prefix='/pds-van-stock', tags=['pds-van-stock'])
 def _guard(request: Request, *, write: bool = False):
     user = getattr(request.state, 'auth_user', None)
     role = getattr(request.state, 'auth_role', None)
-    if not isinstance(user, dict) or role not in ACCOUNT_ROLES:
+    if not isinstance(user, dict) or role not in STAFF_ROLES:
         raise HTTPException(401, 'Sign in to PDS')
     if request.session.get('active_platform') != 'pds':
         raise HTTPException(403, 'Switch to PDS workspace')

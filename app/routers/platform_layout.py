@@ -3,7 +3,7 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field, ConfigDict
 from app.services import workspace_revisions as revisions, workspace_tabs as tabs
-from app.services.pds_roles import ACCOUNT_ROLES
+from app.services.pds_roles import STAFF_ROLES
 
 router=APIRouter(prefix="/platform-layout",tags=["Platform Editor"])
 PAGES={
@@ -70,7 +70,7 @@ class Restore(BaseModel):
 def guard(req,platform,write=False):
     role=getattr(req.state,"auth_role",None)
     if (platform not in PAGES or req.session.get("active_platform")!=platform or not getattr(req.state,"auth_user",None)
-            or role not in ACCOUNT_ROLES or ((write or platform=="sdc") and role!="office_admin")):
+            or role not in STAFF_ROLES or ((write or platform=="sdc") and role!="office_admin")):
         raise HTTPException(403,"Switch to the appropriate workspace with an authorized account.")
 
 

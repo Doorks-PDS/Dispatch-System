@@ -2,7 +2,7 @@
 import re
 from fastapi import HTTPException
 
-from app.services.pds_roles import OFFICE_ROLES as OFFICE, can_view_prices, is_hybrid
+from app.services.pds_roles import OFFICE_ROLES as OFFICE, can_view_prices, effective_role
 
 STAFF = OFFICE | {"tech", "lead", "hybrid"}
 
@@ -27,7 +27,7 @@ VIEWS = {
     "bills": ("Supplier bills and payments","navAccounting","Supplier Bills & Payments",OFFICE),
     "tax": ("Overview and tax report","navAccounting","Overview & Tax Report",OFFICE),
     "quickbooks": ("QuickBooks Hub","navQuickBooks","",{"office_admin"}),
-    "receptionist": ("Moses Center","navReceptionist","",{"office","office_admin"}),
+    "receptionist": ("Moses Center","navReceptionist","",{"office_admin"}),
     "technical": ("Technical library","navTechnicalLibrary","",STAFF),
 }
 ALIASES = {
@@ -47,7 +47,7 @@ def workspace_role(request):
     role = request.state.auth_role
     if role in OFFICE and not can_view_prices(request):
         return "tech"
-    return "hybrid" if is_hybrid(request) else role
+    return effective_role(role)
 
 
 def spec(key,role):
@@ -61,7 +61,7 @@ def requested(message,role):
     text=message.strip(" .!?,").casefold().replace("quick books","quickbooks").replace("time-off","time off")
     if re.fullmatch(r"(?:hey moses[, ]+)?(?:what can you (?:do|help me (?:do|with))(?: today)?|give me (?:some |a few )?examples|what (?:can|should) i (?:ask|say))(?: please)?", text):
         examples = ["Open my activity", "Show me my time card", "Show me the Doorks field guide"]
-        if role in OFFICE | {"lead", "hybrid"}:
+        if role in STAFF:
             examples.append("Create a new job for Alexandria Properties at 4040 Town Center Drive. The entrance will not lock.")
         if role in OFFICE:
             examples.extend(["Open estimates in chat", "Open invoices in chat", "Open purchase orders in chat",

@@ -1,4 +1,4 @@
-"""Exercise five signed-in roles against a disposable PDS server and browser."""
+"""Exercise three roles plus both legacy aliases against a disposable PDS server and browser."""
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -49,7 +49,16 @@ def check(base, chrome, screenshots):
                 assert api.get(base+"/pds-office-reports/rollup?month=2026-12").ok
                 assert api.get(base+"/pds-office-reports/sales-tax?month=2026-12").ok
             job=api.post(base+"/calendar/jobs",data={"kind":"dispatch","customer":role+" fixture","date":"2026-12-07","description":"Entrance repair"})
-            assert job.status == (403 if role=="tech" else 200), (role,job.text())
+            assert job.ok, (role,job.text())
+            info=api.get(base+"/auth/me").json()
+            assert set(info["roles"]) == {"office_admin", "office", "tech"}
+            assert info["user"]["role"] == ("tech" if field else role)
+            if field:
+                record = base+"/calendar/jobs/"+job.json()["job"]["id"]
+                assert api.put(record,data={"date":"2026-12-09","calendar_date_selected":True}).ok
+                assert api.put(record,data={"invoice_email":"billing@example.test"}).status == 403
+                assert api.delete(record).status == 403
+                assert api.get(base+"/auth/users").status == 403
             pricing=api.put(base+"/pricing",data={"trip":175,"fuel":20})
             assert pricing.status == (200 if role=="office_admin" else 403), (role,pricing.text())
             for kind in ("estimate","invoice"):

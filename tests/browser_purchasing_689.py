@@ -102,6 +102,13 @@ def check(base, chrome, screenshots):
         assert p.get_by_role('button',name=order['po_number'],exact=True).is_visible()
         p.locator('.drawer-close').last.click()
         nav('#navReceptionist')
+        center=p.locator('.moses-intake[data-moses-inbox]')
+        reception=center.locator('button[data-queue="Reception"]')
+        reception.wait_for(state='attached')
+        if not reception.is_visible():
+            center.locator('.moses-inbox-filters summary').click()
+        reception.click()
+        center.get_by_role('button', name='Phone intake', exact=True).click()
         desk=p.locator('.pds-phone-desk')
         desk.locator('[data-kind=voicemail]').click()
         msg=desk.locator('.phone-message');msg.wait_for()

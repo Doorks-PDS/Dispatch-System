@@ -24,7 +24,7 @@ def resolve(request, employee_id="", name=""):
     else:
         matches = [p for p in staff if p["name"].casefold() == name.strip().casefold()]
     if len(matches) != 1:
-        raise HTTPException(422, "Select an active technician, lead or hybrid employee for this timecard.")
+        raise HTTPException(422, "Select an active technician for this timecard.")
     return matches[0]
 
 

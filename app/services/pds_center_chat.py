@@ -8,7 +8,7 @@ from fastapi import HTTPException
 
 from app.routers import pds_moses_center as center
 from app.services.pds_inquiry_reading import case_view
-from app.services import office_conversation, pds_inquiry_jobs
+from app.services import office_conversation, pds_inquiry_jobs, office_followups
 from app.services.file_transaction import atomic_write_text, file_transaction
 from app.services.moses_workspaces import inbox_question
 
@@ -236,7 +236,11 @@ def handle(request,payload):
     no_contact=text.lower().strip(".! ") in {"no on-site contact","no site contact"}
     from app.services import reply_windows
     timing_question = not re.search(r"\b(?:sdc|atlas)\b", text, re.I) and reply_windows.CHAT.fullmatch(text)
-    follow=bool(order_followup or cancel_selection or timing_question or resume or choice or edit or action or preview or confirm or no_contact or BRIEF.fullmatch(text) or REPLY_PREVIEW.fullmatch(text) or DETAIL.fullmatch(text) or RELATED.fullmatch(text) or NEXT_STEP.fullmatch(text) or VISIT_COST.fullmatch(text))
+    waiting=office_followups.waiting(text,"pds")
+    page_request=office_followups.PAGE.fullmatch(question)
+    plan=office_followups.PLAN.fullmatch(question)
+    suggest=office_followups.SUGGEST.fullmatch(question) and not action
+    follow=bool(plan or suggest or order_followup or cancel_selection or timing_question or resume or choice or edit or action or preview or confirm or no_contact or BRIEF.fullmatch(text) or REPLY_PREVIEW.fullmatch(text) or DETAIL.fullmatch(text) or RELATED.fullmatch(text) or NEXT_STEP.fullmatch(text) or VISIT_COST.fullmatch(text))
     thread=getattr(payload.task_context,"thread","")
     turn=getattr(payload.task_context,"turn","")
     actor=getattr(request.state,"auth_user",None) or {}
@@ -249,11 +253,12 @@ def handle(request,payload):
     explicit=not re.search(r"\b(?:sdc|atlas)\b",text,re.I) and (
         pickup or filed or order_query or overview or review_pile or reviewed_mail or inbox_question(text) or LOOKUP.fullmatch(text.strip(" .?!")) or
         re.search(r"\bmoses cent(?:er|re)\b",text,re.I) and re.search(r"summary|overview|status|going on|across",text,re.I))
+    explicit=explicit or waiting
     prior=bool(thread and path.is_file())
     queue=QUEUE.fullmatch(text)
     if queue and (prior or CENTER.search(text) or queue[1].casefold() in {'forwarded receipts','receipts to review','bills to review','forwarded bills'}):
         explicit=True
-    if getattr(payload.task_context,"attachment_id",None) or getattr(payload.job_context,"job_id","") or not (explicit or (follow or another or focus) and prior):
+    if getattr(payload.task_context,"attachment_id",None) or getattr(payload.job_context,"job_id","") or not (explicit or (follow or another or focus or page_request) and prior):
         if prior:
             pause_selection(request,payload)
         return None
@@ -261,6 +266,8 @@ def handle(request,payload):
     # Bare references are only meaningful within a real, account-scoped conversation.
     with file_transaction(path):
         state=json.loads(path.read_text()) if thread and path.is_file() else {}
+        if page_request and (state.get("paused") or not state.get("pending_ids")):
+            return None
         if another or focus:
             order_query=purchasing.continuation(state,another,focus)
             if not order_query:
@@ -310,7 +317,7 @@ def handle(request,payload):
         if follow:
             if not row or row["state"]=="Trash" or row.get("inbox_folder")=="Trash":
                 return {"workspace":"pds","read_only":True,"answer":"That inquiry is no longer available. Search Moses Center again."}
-            if (REPLY_PREVIEW.fullmatch(text) or choice and choice[2]) and row["version"]!=ref["version"]:
+            if (plan or suggest or REPLY_PREVIEW.fullmatch(text) or choice and choice[2]) and row["version"]!=ref["version"]:
                 return dict(workspace="pds",read_only=True,navigation=[link(row)],
                             answer="The message changed. Check the updated ticket before preparing a reply.")
             result=detail(row)
@@ -318,7 +325,9 @@ def handle(request,payload):
                 result['answer']=row['subject']+'\n'+purchasing.followup(purchasing.bill_links(request,[row])[0])
             if BRIEF.fullmatch(text):
                 result['answer']=inquiry_brief(row)
-            if REPLY_PREVIEW.fullmatch(text) or choice and choice[2]:
+            if plan:
+                office_followups.proposed_visit(request,row,result,plan[1])
+            if suggest or REPLY_PREVIEW.fullmatch(text) or choice and choice[2]:
                 if row.get("reply_id"):
                     if row.get("reply_owner")==str(actor["id"]):
                         saved=center._case_reply(request,row)
@@ -405,6 +414,8 @@ def handle(request,payload):
                 state.pop("pending_job",None)
             if thread and not result.get("task_choices"):
                 result["task_choices"]=[{"label":"Quick rundown","text":"Give me a quick rundown"},{"label":"Show source details","text":"Show its source"},{"label":"Find related job","text":"Find the related job"}]
+                if row['kind'] in ('Schedule inquiry','Job status inquiry','Service request','Question') and row['state']=='Review':
+                    result['task_choices'].append({'label':'Check crew plan','text':'Where could this fit next week?'})
                 if row.get('channel')!='Phone' and row['state']=='Review' and row.get('routing_pending') and row['kind'] in ('Question','Job status inquiry','Schedule inquiry','Document request'):
                     result['task_choices'].append({'label':'Quick reply','text':'Draft a quick reply'})
                 if row["state"]=="Review" and row.get("routing_pending"):
@@ -417,7 +428,10 @@ def handle(request,payload):
             query=LOOKUP.fullmatch(text.strip(" .?!"))
             spoken = ""
             open_rows = [r for r in rows if r.get('inbox_folder') not in ('Reviewed', 'Trash')]
-            if pickup or filed or order_query:
+            paging={}
+            if waiting or page_request:
+                title,items,paging=office_followups.review_queue(open_rows,'pds',state,page_request)
+            elif pickup or filed or order_query:
                 from app.services import pds_supplier_notices as notices
                 eligible=[r for r in rows if r['state']!='Trash' and r.get('inbox_folder')!='Trash' and r['kind']!='Spam']
                 if pickup:
@@ -480,10 +494,12 @@ def handle(request,payload):
                 result['answer']='\n'.join([title]+[f"{i}. {description(r)} · {r['subject']}" for i,r in enumerate(page,1)])
             if spoken:
                 result["review_summary"] = spoken
-            state={"purchase_search":purchasing.remember(order_query),"options":[{"id":r["id"],"version":r["version"]} for r in page],"selected":0 if len(page)==1 else None}
+            state={**paging,"purchase_search":purchasing.remember(order_query),"options":[{"id":r["id"],"version":r["version"]} for r in page],"selected":0 if len(page)==1 else None}
             if thread and page:
                 ordinals=("first","second","third","fourth","fifth")
                 result["task_choices"]=[{"label":"Review "+r["subject"],"text":f"Open the {ordinals[i]} inquiry"} for i,r in enumerate(page)]
+                if paging and paging['pending_offset']+5<len(paging['pending_ids']):
+                    result['task_choices'].append({'label':'Next emails','text':'Next emails'})
         response={"workspace":"pds","matches":[],"read_only":not changed,**result}
         if thread:
             if changed and turn:

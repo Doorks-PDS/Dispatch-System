@@ -330,6 +330,13 @@ def compatible(tx, receipt):
     tx_names={merchant(s) for s in re.split(r'\s+d\.?b\.?a\.?\s+',str(tx.get('vendor') or ''),flags=re.I)}
     if not v:return False
     same=bool((tx_names & receipt_names)-{''})
+    if not same:
+        # Keep merchant() stable for existing statement IDs. Card descriptions
+        # such as FACEBK *<reference> need a corroborating card ending.
+        from app.services.meta_ad_receipts import ad_merchant
+        last = card(tx.get('card_last4'))
+        same = bool(last and last == card(receipt.get('card_last4')) and
+                    ad_merchant(tx.get('vendor')) and ad_merchant(receipt.get('vendor')))
     if not same and tx.get('issuer')=='American Express':
         # Amex often appends the store location to the receipt's trading name.
         def store_name(name):

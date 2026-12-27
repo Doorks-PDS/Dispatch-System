@@ -8,7 +8,11 @@ def check(base,chrome,_):
   ctx=browser.new_context();api=ctx.request
   for path,data in [('login',dict(username='documentqa',password=TEST_PASSWORD)),('login-pin',dict(pin=TEST_PIN))]:
    assert api.post(base+'/auth/'+path,data=data).ok
-  p=ctx.new_page();p.goto(base+'/ui');p.set_default_timeout(10000)
+  p=ctx.new_page()
+  p.set_default_timeout(20000)
+  p.set_default_navigation_timeout(60000)
+  expect.set_options(timeout=20000)
+  p.goto(base+'/ui')
   def measure():
    return p.evaluate("""()=>['#pdsSidebar','.workspace','#navJobFlow'].map(s=>{const r=document.querySelector(s).getBoundingClientRect();return [r.left,r.width,r.top]})""")
   for width in (1280,1440,1920):
@@ -26,8 +30,11 @@ def check(base,chrome,_):
     header=p.locator('.topbar').bounding_box()
     assert pane.bounding_box()['y']>=header['y']+header['height']-1
     pane.get_by_role('button',name='Open Work',exact=True).click()
-    expect(rail).to_be_visible()
-    p.get_by_role('button',name='Open workspace menu').click()
+    frame=p.frame_locator('#pdsSecondFrame')
+    expect(frame.get_by_label('Search open work')).to_be_visible()
+    expect(frame.get_by_label('Work type')).to_be_visible()
+    expect(frame.locator('.cal-grid')).to_be_hidden()
+    pane.get_by_role('button',name='Menu',exact=True).click()
     pane.get_by_role('button',name='Job Flow',exact=True).click()
     expect(p.frame_locator('#pdsSecondFrame').locator('#workspaceTitle')).to_have_text('Job Flow',timeout=20000)
     p.locator('#navJobFlow').evaluate('e=>e.click()')

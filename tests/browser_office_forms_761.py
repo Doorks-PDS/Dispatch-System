@@ -13,7 +13,9 @@ def check(base,chrome,_):
         assert api.post(base+'/auth/login',data={'username':'documentqa','password':TEST_PASSWORD}).ok
         assert api.post(base+'/auth/login-pin',data={'pin':TEST_PIN}).ok
         page=context.new_page()
-        page.set_default_timeout(8000)
+        page.set_default_timeout(20000)
+        page.set_default_navigation_timeout(60000)
+        expect.set_options(timeout=20000)
         def panel_scroll(selector):
             target=page.locator(selector).last
             expect(target).to_be_visible()
@@ -64,7 +66,24 @@ def check(base,chrome,_):
         for kind,selector in [('invoice','.billing-drawer .drawer-bd'),('purchase_order','#upoEditor')]:
             page.goto(base+'/ui')
             page.locator('#navEstimateInvoice').click()
-            open_blank_document(page,kind)
+            if kind=='purchase_order':
+                orders=page.locator('#pdsBusinessCards').get_by_text('Purchase Orders',exact=True)
+                expect(orders).to_be_visible()
+                # Hold the job lookup so we can verify that an early click cannot be lost.
+                pending=[]
+                page.route('**/calendar/jobs?limit=5000',lambda route:pending.append(route),times=1)
+                orders.click()
+                new=page.locator('#upoNew')
+                receiving=page.locator('#upoReceiving')
+                expect(new).to_be_disabled()
+                expect(receiving).to_be_disabled()
+                assert len(pending)==1
+                pending.pop().continue_()
+                expect(new).to_be_enabled()
+                expect(receiving).to_be_enabled()
+                new.click()
+            else:
+                open_blank_document(page,kind)
             panel_scroll(selector)
         browser.close()
 

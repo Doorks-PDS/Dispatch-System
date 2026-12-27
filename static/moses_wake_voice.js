@@ -84,7 +84,11 @@
       indicator.textContent=paused?'Draft paused':listening?'Listening…':sending?'Sending…':enabled?'Hey '+assistantName()+' on':'';
       indicator.setAttribute('aria-label', listening?'Listening to your command. Turn off hands-free speech':'Waiting for Hey '+assistantName()+'. Turn off hands-free speech');
     };
-    new MutationObserver(()=>off()).observe(document.body,{attributes:true,attributeFilter:['data-platform']});
+    // Navigation can rewrite the same platform. Stop only on real changes,
+    // including a switch away and back in the same batch of mutations.
+    new MutationObserver(records=>{
+      if(records.some(record=>record.oldValue!==document.body.dataset.platform))off();
+    }).observe(document.body,{attributes:true,attributeOldValue:true,attributeFilter:['data-platform']});
     function endSession() {
       const rec=session;
       session=null;lastHey=false;interim='';interimWake=false;

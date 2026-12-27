@@ -333,40 +333,49 @@ def rows(request, saved=False, *, focus=None):
                     continue
                 editor = doc or packet.get("editor",{})
                 issues = [] if doc else list(packet.get("issues",[]))
+                current_source = True
                 if doc and packet and packet.get("number")==doc["number"]:
                     issues=list(packet.get("issues",[]))
                 if packet and packet.get("source")!=key and (not doc or packet.get("number")==doc["number"]):
+                    current_source = False
                     issues.append("Field notes or job details changed. Review the current paperwork.")
                 if kind=="invoice" and deposits[ident] and not doc and not editor.get("source_estimate_number"):
+                    current_source = False
                     issues.append("Apply the materials deposit in the invoice editor · "+", ".join(deposits[ident]))
                 if doc or packet:
                     issues.extend(supplier_holds)
-                if doc or packet:
                     issues.extend(blockers(editor))
                 source_number = editor.get("source_estimate_number")
                 if not doc and kind=="invoice" and source_number and source_number not in choices:
+                    current_source = False
                     issues.append("The source estimate is no longer available for this job. Review the invoice source.")
                 elif not doc and packet.get("quoted_version") and packet["quoted_version"]!=estimate_sources.get(source_number):
+                    current_source = False
                     issues.append("The source estimate changed. Verify the remaining lines and prices.")
                 if multi and not doc: issues.append("Choose the next estimate scope in the job editor.")
                 if not doc and not packet and not has_notes: issues.append("Enter field notes or prepare manually.")
-                invoice = {}
-                if kind=="invoice" and (packet or doc):
+                details = {}
+                if not doc:
+                    details["terms_version"]=signature([cid,customer_terms.get(cid,"")])
+                    details["tax_version"]=signature(job.get("tax_rate"))
+                if (kind=="invoice" and doc) or (packet and not doc):
                     summary = pds_invoice_card.summary(editor,job.get("address"))
-                    invoice["invoice_summary"] = summary
+                    details[kind+"_summary"] = summary
                     if not doc:
                         try:
                             documents.DocCreate.model_validate(editor)
                         except ValueError:
-                            issues.append("Check invoice fields in the editor before delivery.")
+                            issues.append(f"Check {kind} fields in the editor before delivery.")
                         if summary["tax_rate"] is None:
                             issues.append("Select the jobsite sales tax rate.")
                         elif summary["amount"] is None:
                             issues.append("Review line items, quantities and prices.")
-                        if packet.get("terms_version") and packet["terms_version"]!=signature([cid,customer_terms.get(cid,"")]):
-                            issues.append("Customer payment terms changed. Check the invoice terms.")
-                        if packet.get("tax_version") and packet["tax_version"]!=signature(job.get("tax_rate")):
-                            issues.append("Jobsite sales tax changed. Check the invoice rate.")
+                        if packet.get("terms_version") and packet["terms_version"]!=details["terms_version"]:
+                            current_source = False
+                            issues.append(f"Customer payment terms changed. Check the {kind} terms.")
+                        if packet.get("tax_version") and packet["tax_version"]!=details["tax_version"]:
+                            current_source = False
+                            issues.append(f"Jobsite sales tax changed. Check the {kind} rate.")
                 number = doc["number"] if doc else ""
                 phase = "Saved document" if doc else "Needs field notes" if not has_notes and not packet else "Needs review" if issues else "Draft ready" if packet else "To prepare"
                 deferred=bool(packet.get("deferred") and not doc)
@@ -381,20 +390,22 @@ def rows(request, saved=False, *, focus=None):
                                           packet.get("independent_version") != choice_version)
                     if pending_choice and not deferred:
                         phase = "Needs review"
-                    invoice.update(estimate_pending=pending_choice, estimate_version=choice_version,
+                    details.update(estimate_pending=pending_choice, estimate_version=choice_version,
                                    approved_estimates=[n for n, approved in choices.items() if approved])
-                    invoice["terms_version"]=signature([cid,customer_terms.get(cid,"")])
-                    invoice["tax_version"]=signature(job.get("tax_rate"))
-                    rev=signature([rev,invoice["terms_version"],invoice["tax_version"],issues,choice_version])
-                    invoice["verify_lines"]=bool(packet and not pending_choice and not deferred and not upload and not archive_only
+                    details["verify_lines"]=bool(packet and not pending_choice and not deferred and not upload and not archive_only
                                                 and not blockers(editor) and pds_invoice_card.can_verify_lines(issues,editor))
+                if not doc:
+                    rev=signature([rev,details["terms_version"],details["tax_version"],issues,
+                                   details.get("estimate_version"),deposits[ident] if kind=="invoice" else []])
                 board_document=bool(doc and (not archive_only or packet.get("number")==number))
                 delivery_lane=("Ready to upload" if upload else "Ready to email") if board_document and not uploaded and not issues else ""
-                resolved = not invoice.get("estimate_pending")
+                resolved = not details.get("estimate_pending")
+                quick_edit=bool(packet and not doc and not deferred and not multi and resolved and current_source)
                 result.append(dict(delivery_lane=delivery_lane,can_stage=bool(packet and not doc and not deferred and not issues and resolved),
+                    quick_edit=quick_edit,
                     job_id=ident,job_number=job.get("job_number"),customer=job.get("customer"),kind=kind,number=number,
                     address=job.get("address") or job.get("service_address") or job.get("jobsite_address") or "",
-                    **handoff, **invoice, form_dates=form_dates, archive_only=archive_only, source_estimate_number=editor.get("source_estimate_number",""), customer_po=editor.get("po_number") or job.get("po_number") or "",
+                    **handoff, **details, form_dates=form_dates, archive_only=archive_only, source_estimate_number=editor.get("source_estimate_number",""), customer_po=editor.get("po_number") or job.get("po_number") or "",
                     created_by_id=editor.get("created_by_id","") if doc else packet.get("created_by_id",""),
                     created_by=packet.get("created_by","") if not doc else "",prepared_by=editor.get("completed_by",""),
                     updated_by=packet.get("updated_by","") if not doc else "",
@@ -659,7 +670,7 @@ def change_draft(request,kind,job_id,revision,action):
     return {"saved": True}
 
 
-def prepare(request,kind,job_id,revision,estimate_number="", *, personal=False):
+def prepare(request,kind,job_id,revision,estimate_number="", *, personal=False, use_field_notes=False):
     guard(request, True)
     path=packet_path(request,job_id,kind)
     row=locate(request,kind,job_id,"",revision,saved=path.is_file())
@@ -669,6 +680,8 @@ def prepare(request,kind,job_id,revision,estimate_number="", *, personal=False):
     current=current_packet(job,kind,path)
     if estimate_number and (kind!="invoice" or estimate_number not in row.get("estimate_choices",[])):
         raise HTTPException(409,"Choose a saved estimate linked to this job.")
+    if use_field_notes and (kind!="invoice" or estimate_number or not row.get("estimate_choices") or current):
+        raise HTTPException(409,"Review the invoice source before using field paperwork.")
     if current:
         if estimate_number and current["editor"].get("source_estimate_number")!=estimate_number:
             raise HTTPException(409,"An invoice draft already exists. Open it to review its source.")
@@ -678,6 +691,8 @@ def prepare(request,kind,job_id,revision,estimate_number="", *, personal=False):
     with file_transaction(path):
         other=current_packet(job,kind,path)
         if other:
+            if use_field_notes:
+                raise HTTPException(409,"An invoice draft was already prepared. Check its source.")
             if estimate_number and other["editor"].get("source_estimate_number")!=estimate_number:
                 raise HTTPException(409,"Another invoice draft was prepared. Open it to review.")
             return {**other,"version":signature(other)}
@@ -710,15 +725,71 @@ def prepare(request,kind,job_id,revision,estimate_number="", *, personal=False):
             raise HTTPException(409,"Job changed while preparing the draft.")
         packet=dict(editor=editor,issues=issues,source=row["source"],save_key=uuid.uuid4().hex,created_by=actor(request),created_by_id=request.state.auth_user.get("id",""))
         if quoted_version:packet["quoted_version"]=quoted_version
-        if kind=="invoice":
-            packet["tax_version"]=row["tax_version"]
-            if not quoted_version:packet["terms_version"]=row["terms_version"]
+        packet["tax_version"]=row["tax_version"]
+        if not quoted_version:packet["terms_version"]=row["terms_version"]
+        if use_field_notes:
+            # This decision applies only to the exact quotes offered in the confirmation.
+            packet["independent_version"]=row["estimate_version"]
         packet.update(updated_at=mail._now(),updated_by=actor(request))
         atomic_write_text(path,json.dumps(packet))
     return {**packet,"version":signature(packet)}
 
 
-def save(request,kind,job_id,revision,editor,review, *, personal=False):
+QUICK_FIELDS = ("work", "items", "terms", "tax_rate")
+
+
+def quick_context(row, packet):
+    if not row.get("quick_edit") or packet.get("number") or signature(packet)!=row["packet_version"]:
+        raise HTTPException(409, "Open the current draft to review the job and its source.")
+    # A completed field clears its own validation error. Evidence from the field
+    # requires a separate, explicit decision for each note.
+    checks=[note for note in dict.fromkeys(packet.get("issues",[]))
+            if not note.startswith("Supplier pricing") and note not in blockers(packet["editor"])]
+    return checks
+
+
+def quick_editor(request,kind,job_id,revision):
+    """Read only an existing working copy. Never create a draft by opening a card."""
+    guard(request, True)
+    row=locate(request,kind,job_id,"",revision,saved=True)
+    packet=current_packet(queue.job_index(request)[job_id],kind,packet_path(request,job_id,kind))
+    checks=quick_context(row,packet)
+    pricing=request.app.state.pricing_store.load()
+    return dict(editor={k:packet["editor"].get(k) for k in QUICK_FIELDS},
+                exemption=packet["editor"].get("tax_exemption",""),checks=checks,
+                terms=pricing.get("billing_terms") or [],
+                rates={k:pricing.get(k) for k in ("labor","crew_labor","trip","fuel")})
+
+
+def validate_quick_edit(request, row, packet, editor, checked):
+    checks=quick_context(row,packet)
+    if checked and checks!=checked:
+        raise HTTPException(409,"Review each current note before confirming this draft.")
+    if set(editor)!=set(QUICK_FIELDS) or not all(isinstance(editor[k],str) for k in ("work","terms")):
+        raise HTTPException(422,"Edit only the scope, charges, terms and tax on this card.")
+    for item in editor["items"]:
+        qty,rate=map(pds_invoice_card.numeric,(item.get("qty"),item.get("rate")))
+        if (not qty or rate is None or qty*rate>100000000 or
+                not isinstance(item.get("taxable",True),bool) or
+                any(not isinstance(item.get(k,""),str) for k in ("code","description","kind","catalog_part_id"))):
+            raise HTTPException(422,"Review each line's description, quantity, price and tax selection.")
+    merged={**packet["editor"],**editor}
+    if blockers(merged) or pds_invoice_card.summary(merged)["amount"] is None:
+        raise HTTPException(422,"Complete the scope, terms, charges and tax rate before saving.")
+    try:
+        documents.DocCreate.model_validate(merged)
+    except ValueError as exc:
+        raise HTTPException(422,"Review the document fields in the full editor.") from exc
+    source=merged.get("source_estimate_number")
+    if source:
+        from app.services.pds_materials_deposit import material
+        balance=documents.remaining_lines(request,source,None)
+        if balance["deposit_number"] and any(material(line) for line in editor["items"]):
+            raise HTTPException(409,"A deposit already covers materials. Check the remaining charges in the invoice editor.")
+    return checks==checked and not row["supplier_holds"]
+
+
+def save(request,kind,job_id,revision,editor,review, *, personal=False,quick_checks=None):
     guard(request, True)
     path=packet_path(request,job_id,kind)
     items=editor.get("items",[])
@@ -731,6 +802,10 @@ def save(request,kind,job_id,revision,editor,review, *, personal=False):
     with file_transaction(path), file_transaction(request.app.state.documents_store.index_path):
         row=locate(request,kind,job_id,"",revision,saved=True)
         packet=current_packet(queue.job_index(request)[job_id],kind,path)
+        if quick_checks is not None:
+            review=validate_quick_edit(request,row,packet,editor,quick_checks)
+            if review and quick_checks:
+                packet["confirmed_lines"]=quick_checks
         packet["edited"]=True
         if not packet.get("editor"):raise HTTPException(409,"Prepare this draft first.")
         if kind == "invoice" and "source_estimate_number" in editor:
@@ -773,6 +848,13 @@ def save(request,kind,job_id,revision,editor,review, *, personal=False):
             packet.update(issues=[],source=row["source"],reviewed_by=request.state.auth_user["id"],reviewed=mail._now())
         packet.update(updated_at=mail._now(),updated_by=actor(request))
         atomic_write_text(path,json.dumps(packet))
+        if quick_checks is not None:
+            # Carry the revision of this exact save to the email review. An
+            # intervening edit must never be silently substituted for this one.
+            current=next((r for r in rows(request,saved=True,focus=(job_id,kind))
+                          if not r["number"] and r["packet_version"]==signature(packet)),None)
+            if current:
+                return {"saved":True,"row":current}
     return {"saved":True}
 
 

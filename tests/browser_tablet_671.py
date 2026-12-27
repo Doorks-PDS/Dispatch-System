@@ -19,7 +19,13 @@ def check(base, chrome, screenshots):
             rail.wait_for()
             if width==390:
                 grid=page.locator('.pds-calendar-layout .cal-grid')
-                assert rail.bounding_box()['y']>=grid.bounding_box()['y']+grid.bounding_box()['height']-1
+                grid.wait_for()
+                # Compare both rectangles in the same frame as the calendar loads.
+                page.wait_for_function("""() => {
+                    const grid=document.querySelector('.pds-calendar-layout .cal-grid');
+                    const rail=document.querySelector('.pds-calendar-layout > .pds-calendar-rail');
+                    return grid && rail && rail.getBoundingClientRect().top>=grid.getBoundingClientRect().bottom-1;
+                }""")
             if role=='office':
                 assert rail.get_by_label('Work type').locator('option[value=parts_on_order]').count()==1
                 assert rail.locator('article').first.get_attribute('data-kind')=='dispatch'

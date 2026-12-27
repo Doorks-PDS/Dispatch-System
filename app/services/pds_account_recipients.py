@@ -1,5 +1,5 @@
 """Recipient suggestions for the PDS estimate and invoice editors."""
-from app.services.pds_roles import ACCOUNT_ROLES
+from app.services.pds_roles import STAFF_ROLES
 from app.services.pds_staff_email_613 import _active, _guard, _read_store, _valid_email
 
 
@@ -14,7 +14,7 @@ def directory(request):
         name = str(account.get('name') or account.get('username') or '').strip()
         if not (_active(account) and address and name and account.get('id')):
             continue
-        if account.get('role') not in ACCOUNT_ROLES:
+        if account.get('role') not in STAFF_ROLES:
             continue
         if address.casefold() in seen:
             continue

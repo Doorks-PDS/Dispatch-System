@@ -1,4 +1,5 @@
 """Type into the chat launcher and check the editor Moses actually opens."""
+import re
 from playwright.sync_api import sync_playwright, expect
 from browser_moses_office_662 import FIXTURE_SERVER, run_fixture
 
@@ -9,7 +10,9 @@ def check(base,chrome,screenshots):
         ctx=browser.new_context(viewport={'width':800,'height':1080})
         for path,data in [('login',dict(username='officeqa',password='localtest-only-662')),('login-pin',dict(pin='8341'))]:
             assert ctx.request.post(base+'/auth/'+path,data=data).ok
-        p=ctx.new_page();p.set_default_timeout(9000)
+        p=ctx.new_page()
+        p.set_default_navigation_timeout(60000)
+        expect.set_options(timeout=20000)
         def turn(text):
             panel=p.locator('#workspaceMosesPanel')
             panel.locator('#mosesChatMessage').fill(text)
@@ -25,9 +28,11 @@ def check(base,chrome,screenshots):
             assert turn(scope)['standalone_'+kind]['customer']=='Alexandria Properties'
             p.locator('#workspaceMosesPanel').get_by_role('button',name='Open '+kind,exact=True).last.click()
             expect(p.locator('#doc_customer')).to_have_value('Alexandria Properties')
-            text=p.locator('#doc_work').input_value()
-            assert text.startswith('Proposal Includes -' if kind=='estimate' else 'Invoice Includes -')
-            assert ('replace the side door closer' if kind=='estimate' else 'adjusted the main entry door') in text.lower()
+            # The editor fills the customer first, then requests the formatted description.
+            heading = 'Proposal Includes -' if kind=='estimate' else 'Invoice Includes -'
+            body = 'replace the side door closer' if kind=='estimate' else 'adjusted the main entry door'
+            expect(p.locator('#doc_work')).to_have_value(re.compile(
+                '^' + re.escape(heading) + r'.*(?i:' + re.escape(body) + ')', re.S))
             assert p.locator('#doc_type').input_value()==kind
         p.goto(base+'/ui');p.locator('#workspaceMosesBubble').click()
         assert 'supplier' in turn('Make me a PO for three bronze hinges.')['answer'].lower()

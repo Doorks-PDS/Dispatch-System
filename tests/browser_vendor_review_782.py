@@ -24,9 +24,13 @@ def check(base, chrome, screenshots):
         for row in [registration,mixed]:
             assert api.post(base+case,data=row).ok
         page=ctx.new_page();page.goto(base+'/ui');page.locator('#navReceptionist').click()
-        page.get_by_role('button',name='Fw: Vendor registration',exact=False).first.click()
+        page.locator('.moses-intake .moses-case').filter(has_text=registration['subject']).click()
         expect(page.get_by_text('2027-01-14',exact=True)).to_be_visible()
-        page.get_by_label('Business license',exact=True).check()
+        with page.expect_response(lambda r:r.url.endswith(case) and r.request.method=='GET') as refreshed, \
+             page.expect_response(lambda r:r.url.endswith('/paperwork') and r.request.method=='POST') as update:
+            page.get_by_label('Business license',exact=True).check()
+        assert update.value.ok,update.value.text()
+        assert refreshed.value.ok,refreshed.value.text()
         expect(page.get_by_label('Business license',exact=True)).to_be_checked()
         page.get_by_role('button',name='Set calendar follow-up').click()
         dialog=page.get_by_role('dialog',name='New task')
@@ -35,12 +39,12 @@ def check(base, chrome, screenshots):
         expect(page.get_by_role('button',name='Edit calendar follow-up')).to_be_visible()
         assert len(api.get(base+'/pds-scheduling/paperwork/tasks').json()['items'])==1
         page.reload();page.locator('#navReceptionist').click()
-        page.get_by_role('button',name='Fw: Vendor registration',exact=False).first.click()
+        page.locator('.moses-intake .moses-case').filter(has_text=registration['subject']).click()
         expect(page.get_by_label('Business license',exact=True)).to_be_checked()
         page.get_by_role('button',name='Close Review email').click()
-        page.get_by_role('button',name='Vendor partnership',exact=False).first.click()
+        page.locator('.moses-intake .moses-case').filter(has_text=mixed['subject']).click()
         expect(page.get_by_label('Confirm NET 30 terms')).to_be_visible()
-        page.get_by_role('button',name='Quick reply',exact=True).last.click()
+        page.locator('.drawer').last.get_by_role('button',name=re.compile('^(?:Quick|Draft) reply$')).click()
         expect(page.get_by_label('Reply',exact=True)).to_have_value(re.compile('on-site assessment'))
         sidebar=page.locator('#pdsSidebar')
         bounds=sidebar.bounding_box()

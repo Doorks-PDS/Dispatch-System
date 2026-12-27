@@ -85,7 +85,7 @@ def scenario(platform, i):
     if scene==3:
         return [(f"Plan an app for {title}. {context}","business software brief"),
                 (f"The dispatcher needs to assign a service request for {site}.",site),
-                ("Hand this off","connected project"),("Keep it here","saved"),("Show the brief",site)]
+                ("Hand this off","connected project"),("Keep it here","working brief"),("Show the brief",site)]
     if scene==4:
         return [(variant(["Hello Atlas","Good morning!","How are you doing?","Hello"],k),""),
                 (f"Search the web for {title} customer service software","unavailable"),
@@ -93,7 +93,7 @@ def scenario(platform, i):
                 (f"Include an operating assistant to check {topic} for {site}.",site)]
     return [(f"Map out a system for {title}. {context}","business software brief"),
             (f"Include {topic} for {site}.",site),("Hand this off to Codex","connected project"),
-            ("We're going in circles","connected projects"),("keep it here","saved"),("Show the brief",site)]
+            ("We're going in circles","connected projects"),("keep it here","working brief"),("Show the brief",site)]
 
 
 async def drive(base,args,cases=scenario):
@@ -124,6 +124,8 @@ async def drive(base,args,cases=scenario):
                         data=await response.json()
                         counts[platform]["turns"]+=1
                         assert response.ok and data.get("answer","").strip() and expected.casefold() in data.get("answer","").casefold(),str(data.get("answer",data))[:420]
+                        if text.casefold()=="keep it here":
+                            assert not data.get("assistant_review") and not data.get("proposal"), "Unexpected project handoff"
                         await page.wait_for_function("!document.querySelector('#workspaceMosesPanel .moses-send').disabled",polling=15,timeout=12000)
                         rendered=await page.locator('.moses-chat-line[data-author="moses"]').last.get_attribute("aria-label")
                         assert rendered and len(rendered.split(": ",1)[-1].strip())>1, "Missing rendered assistant reply"

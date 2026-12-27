@@ -21,13 +21,18 @@ def check(base, chrome, _):
             expect(page.locator('select[name=package]')).to_have_value('On-site AI training')
             page.goto(base+'/software#course-list')
             expect(page.locator('#course-list h2')).to_be_visible()
-            expect(page.locator('#course-list a')).to_have_count(6)
+            expect(page.locator('#course-list .course-rows a')).to_have_count(6)
+            expect(page.locator('#no-courses')).to_be_hidden()
             page.goto(base+'/software/custom')
             for tab in page.locator('[data-demo]').all():
                 tab.click()
                 video=page.locator('#atlas-demo-video')
                 assert video.evaluate("e=>{e.preload='auto';e.load();return true}")
-                page.wait_for_function("document.querySelector('#atlas-demo-video').readyState>=1",timeout=10000)
+                assert video.evaluate("""v => v.readyState >= 1 || new Promise(resolve => {
+                    v.addEventListener('loadedmetadata',()=>resolve(true),{once:true});
+                    v.addEventListener('error',()=>resolve(false),{once:true});
+                    setTimeout(()=>resolve(false),10000);
+                })""")
                 assert video.evaluate('e=>e.duration>10 && e.videoHeight>e.videoWidth')
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+1')
         page.set_viewport_size({'width':1280,'height':850})

@@ -9,8 +9,8 @@ from app.services.pds_roles import can_view_prices, scope_text
 # contact and service-location attributes, even for an existing intake match.
 _CONTACT_FIELDS = frozenset((
     "id", "name", "title", "company_name", "customer_id", "customer", "contact",
-    "phone_number", "cell_phone", "email", "invoice_email", "invoice_cc",
-    "address", "billing_address", "city", "state", "zip_code", "label", "notes",
+    "phone_number", "cell_phone", "email",
+    "address", "city", "state", "zip_code", "label", "notes",
     "source", "readonly", "job_number", "created_at", "updated_at",
 ))
 
@@ -18,7 +18,7 @@ _CONTACT_FIELDS = frozenset((
 def visible_row(request, row, role=None):
     if can_view_prices(request, role):
         return row
-    return {key: scope_text(value) if key in {"label", "notes", "address", "billing_address"} else value
+    return {key: scope_text(value) if key in {"label", "notes", "address", "name", "title", "company_name", "customer", "contact"} else value
             for key, value in row.items()
             if key in _CONTACT_FIELDS and isinstance(value, (str, int, bool))}
 

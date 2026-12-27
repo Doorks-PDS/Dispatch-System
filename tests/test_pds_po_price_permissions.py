@@ -95,46 +95,33 @@ def test_office_retains_prices_and_pdf(api, role):
     assert parts["items"][0]["supplier_rate"] == 891
 
 
-def test_hybrid_delivery_counts_and_retries_without_cost_history_or_notes(api):
-    client, _, _ = api
-    client.headers["role"] = "hybrid"
-    def receiving():
-        response = client.get(BASE + "/receiving/pds").raise_for_status()
-        assert "$891" not in response.text and "77.32" not in response.text and "cost_history" not in response.text
-        return response.json()
-    [line] = receiving()["orders"][0]["lines"]
-    assert line["remaining"] == 2 and line["description"] == "Concealed closer"
-    assert line["part_id"] == "p"
-    payload = {"request_id":str(uuid4()), "lines":[{"key":line["key"], "quantity":1, "catalog_id":line["part_id"]}]}
-    stock = dict(payload, lines=[dict(payload["lines"][0], stock=True)])
-    assert client.post(BASE + "/delivery/order", json=stock).status_code == 403
-    legacy = dict(quantity=1, request_id="stock", to_inventory=True, sku="C-10")
-    assert client.post(BASE + "/receiving/pds/legacy", json=legacy).status_code == 403
-    for duplicate in (False, True):
-        response = client.post(BASE + "/delivery/order", json=payload).raise_for_status()
-        assert response.json() == {"received":1, "duplicate":duplicate}
-    assert receiving()["orders"][0]["lines"][0]["remaining"] == 1
-    client.headers["role"] = "office"
-    receipt = dict(quantity=1, request_id="previous", notes="private")
-    client.post(BASE + "/receiving/pds/legacy", json=receipt).raise_for_status()
-    client.headers["role"] = "hybrid"
-    assert "private" not in str(receiving())
-    retry = client.post(BASE + "/receiving/pds/legacy", json=receipt).raise_for_status()
-    assert retry.json()["duplicate"] and "private" not in retry.text
-
-
-def test_hybrid_cannot_receive_unissued_drafts(api):
+@pytest.mark.parametrize("role", ["tech", "lead", "hybrid"])
+@pytest.mark.parametrize("state", ["Draft", "Ordered"])
+def test_all_field_receipts_need_office_review(api, role, state):
     client, path, _ = api
     rows = json.loads(path.read_text())
-    rows[0]["status"] = "Draft"
+    rows[0]["status"] = state
     path.write_text(json.dumps(rows))
+    before = path.read_bytes()
     client.headers["role"] = "office"
     line = client.get(BASE + "/receiving/pds").raise_for_status().json()["orders"][0]["lines"][0]
-    client.headers["role"] = "hybrid"
-    orders = client.get(BASE + "/receiving/pds").raise_for_status().json()["orders"]
-    assert [order["po_id"] for order in orders] == ["legacy"]
-    payload = {"request_id":str(uuid4()), "lines":[{"key":line["key"], "quantity":1}]}
-    assert client.post(BASE + "/delivery/order", json=payload).status_code == 403
-    legacy = dict(quantity=1, request_id="unissued")
-    assert client.post(BASE + "/receiving/pds/order", json=legacy).status_code == 403
+    assert line["part_id"] == "p" and line["remaining"] == 2
+    payload = {"request_id":str(uuid4()), "lines":[{"key":line["key"], "quantity":1, "catalog_id":line["part_id"]}]}
+    client.headers["role"] = role
+    denied = client.get(BASE + "/receiving/pds")
+    assert denied.status_code == 403 and "packing slip" in denied.text
+    assert "$891" not in denied.text and "77.32" not in denied.text and "cost_history" not in denied.text
+    for stock in (False, True):
+        rows = dict(payload, lines=[dict(payload["lines"][0], stock=stock)])
+        assert client.post(BASE + "/delivery/order", json=rows).status_code == 403
+        legacy = dict(quantity=1, request_id="stock", to_inventory=stock, sku="C-10")
+        assert client.post(BASE + "/receiving/pds/legacy", json=legacy).status_code == 403
+    assert before == path.read_bytes()
+    client.headers["role"] = "office"
     assert not client.get(BASE + "/receiving/pds").json()["events"]
+    if state == "Ordered":
+        for duplicate in (False, True):
+            response = client.post(BASE + "/delivery/order", json=payload).raise_for_status()
+            assert response.json()["duplicate"] == duplicate
+        received = client.get(BASE + "/receiving/pds").raise_for_status().json()["orders"][0]
+        assert received["lines"][0]["remaining"] == 1

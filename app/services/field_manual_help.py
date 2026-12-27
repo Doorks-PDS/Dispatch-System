@@ -14,6 +14,7 @@ MODEL = re.compile(r"\bmc[ -]?(?:521|five[ -]+twenty[ -]+one)\b", re.I)
 CLOSER = re.compile(r"\b(?:closer|rts[ -]?88)\b", re.I)
 SPEED = re.compile(r"\b(?:latch(?:ing)?|sweep|slam\w*|slow\w*|speed|last few|last (?:few )?degrees|closing too fast)\b", re.I)
 PART = re.compile(r"\b(?:replace(?:ment)?|swap|compatible|fits?|part(?:s)? (?:do|would|should|will|fit)|parts breakdown)\b", re.I)
+MALFUNCTION = re.compile(r"\b(?:stuck|stall(?:s|ing)?|won.t (?:open|close|latch)|keeps? (?:opening|cycling|reopening)|revers(?:es|ing)|dragg?ing|rubbing|not (?:closing|opening|latching)|leaking oil)\b", re.I)
 BUSINESS = re.compile(r"\b(?:invoice|billing|estimate|purchase order|quote|order this|order a|email|dispatch|schedule|catalog this|add to (?:the )?catalog)\b", re.I)
 ASK_FIS = "Which MC521 generation and door motion are on site?"
 ASK_CLOSER = "What manufacturer and model are stamped on the closer body?"
@@ -25,6 +26,10 @@ def answer(request, platform, payload):
     message = payload.message.strip()
     if platform not in ("pds","sdc") or BUSINESS.search(message) or getattr(payload.task_context, "attachment_id", ""):
         return
+    if platform == "pds" and any(signal.search(message) for signal in (FIS, SPEED, PART, MALFUNCTION)):
+        from app.services.moses_document_request import awaiting_document_details
+        if awaiting_document_details(request, payload):
+            return
     history = payload.history or []
     # Carry the topic only across our clarification and a short equipment answer.
     context = message
@@ -77,8 +82,7 @@ def answer(request, platform, payload):
                 return lead + "\n\n" + source
         return lead + ASK_PART
 
-    malfunction = re.search(r"\b(?:stuck|stall(?:s|ing)?|won.t (?:open|close|latch)|keeps? (?:opening|cycling|reopening)|revers(?:es|ing)|dragg?ing|rubbing|not (?:closing|opening|latching)|leaking oil)\b", context, re.I)
-    if malfunction and re.search(r"\b(?:door|operator|controller|closer|sensor|slider|swinger|MC[ -]?521)\b", context, re.I):
+    if MALFUNCTION.search(context) and re.search(r"\b(?:door|operator|controller|closer|sensor|slider|swinger|MC[ -]?521)\b", context, re.I):
         if re.search(r"\b(?:automatic|powered|controller|operator|sensor|MC[ -]?521)\b",context,re.I):
             return ("Keep people clear of the moving door. Note where it stops or reverses, whether it happens every cycle, "
                     "and any controller display code or sensor indicator. Keep safety devices active. "

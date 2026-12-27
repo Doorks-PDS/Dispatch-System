@@ -74,7 +74,7 @@ def test_manual_office_entry_and_review(office, role, monkeypatch):
     req.state.auth_role = role
     req.app.state.employees_store.list()[0]["role"] = "lead"
     monkeypatch.setattr(work, "office_today", lambda: date(2026,12,3))
-    assert set(p["role"] for p in timecards.timecard_staff(req)["staff"])=={"tech","lead"}
+    assert set(p["role"] for p in timecards.timecard_staff(req)["staff"])=={"tech"}
     values = dict(date="2026-12-02", start_time="07:15", end_time="15:45")
     with pytest.raises(HTTPException):
         timecards.create_timecard(req,timecards.TimeCardCreate(technician_name="Jason Office",**values))
@@ -136,7 +136,7 @@ def test_office_filing_for_hybrid_clears_workers_reminder(office, monkeypatch, r
     assert work.reminders(req)["items"]
     req.state.auth_user = {"id": "u-j", "name": "Jason Office", "role": role}
     req.state.auth_role = role
-    assert any(p["id"] == "d" and p["role"] == "hybrid" for p in timecards.timecard_staff(req)["staff"])
+    assert any(p["id"] == "d" and p["role"] == "tech" for p in timecards.timecard_staff(req)["staff"])
     card = timecards.create_timecard(req, timecards.TimeCardCreate(employee_id="d", date="2026-12-02",
                                       start_time="07:00", end_time="15:00"))["item"]
     assert card["employee_id"] == "d" and card["entered_by_user_id"] == "u-j"
@@ -172,8 +172,11 @@ def test_purchase_role_boundaries(office, role):
             assert deletion.value.status_code == 403
             po.update_order(rid,po.POInput(data={"status":"Ordered"}),admin)
             receipt = po.ReceiveInput(quantity=1, request_id="delivery-1")
-            po.receive_po("pds", rid, receipt, req)
-            assert po.receive_po("pds", rid, receipt, req)["duplicate"]
+            with pytest.raises(HTTPException) as denial:
+                po.receive_po("pds", rid, receipt, req)
+            assert denial.value.status_code == 403
+            po.receive_po("pds", rid, receipt, admin)
+            assert po.receive_po("pds", rid, receipt, admin)["duplicate"]
         return
     record = po.create_order(data, req)
     assert record["created_by_role"] == role
@@ -216,7 +219,7 @@ def test_directory_reads_preserve_role_changes(tmp_path, monkeypatch):
     store = UsersStore(tmp_path)
     user = store.create_user(username="qa", name="QA", email="", role="lead", password="test-only", pin="1234")
     before = store.path.stat().st_mtime_ns
-    assert store.get_by_id(user["id"])["role"] == "lead"
+    assert store.get_by_id(user["id"])["role"] == "tech"
     assert store.path.stat().st_mtime_ns == before
     with ThreadPoolExecutor(max_workers=6) as pool:
         actions = [pool.submit(store.list_users) for _ in range(8)]
@@ -225,7 +228,7 @@ def test_directory_reads_preserve_role_changes(tmp_path, monkeypatch):
         for action in actions:
             action.result()
     record=store.get_by_id(user["id"])
-    assert (record["role"],record["email"])==("hybrid","updated@example.test")
+    assert (record["role"],record["email"])==("tech","updated@example.test")
 
 
 def test_supplier_email_rechecks_office_role_for_proposal_send_and_history(tmp_path, monkeypatch):

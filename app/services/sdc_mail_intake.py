@@ -11,7 +11,7 @@ import sqlite3
 from uuid import uuid4
 
 from fastapi import HTTPException
-from app.services import sdc_purchase_mail, office_conversation, sdc_paid_receipts, pds_bill_reading, pds_center_intake, pds_inquiry_reading, sdc_spending
+from app.services import meta_ad_receipts, sdc_purchase_mail, office_conversation, sdc_paid_receipts, pds_bill_reading, pds_center_intake, pds_inquiry_reading, sdc_spending
 from app.services.sdc_inquiry_review import billing_question
 
 KINDS = ('Supplier bill', 'Expense receipt', 'Statement', 'Inquiry', 'Payment notice')
@@ -81,6 +81,9 @@ def draft(subject, body, sender, extracted):
         fields = dict(dict.fromkeys(FIELDS, ''), customer_request=True,
                       auto_reason='Verify the requested billing change with the customer.')
         return effective, 'Inquiry', fields, []
+    ad = meta_ad_receipts.read(subject, body, sender, extracted)
+    if ad and not billing_question(subject + '\n' + clean):
+        return effective, 'Expense receipt', {**dict.fromkeys(FIELDS, ''), **ad}, []
     bill, conflicts = pds_bill_reading.fields(text)
     expense = pds_center_intake.expense(subject, clean, extracted, effective)
     merchant = pds_center_intake.capture(r'^\s*(?:merchant|vendor|supplier|sold by)\s*:\s*([^\n|]{2,100})', text)
@@ -163,6 +166,9 @@ def ingest(req, source, item, files, warnings, *, automatic=False):
                 fields["office_forward"]=True
             if example(item.subject,item.body,item.sender):
                 fields.update(reply_example=True,auto_reason='Reply example only. No accounting entry was created.')
+            elif fields.get('meta_ad_receipt') and (not automatic or fields.get('auto_reason') or
+                    automatic == 'direct' and not meta_ad_receipts.is_sender(item.sender)):
+                fields.setdefault('auto_reason', 'Verify the original Meta sender and payment before filing this receipt.')
             elif kind=='Inquiry' and fields.get('purchase_notice'):
                 hints=sdc_purchase_mail.references(sdc_purchase_mail.layout(cover)) if original else set()
                 different=bool(hints and hints!={sdc_purchase_mail.number_key(fields.get('po_number'))})
@@ -239,7 +245,7 @@ def listing(req):
         sdc_paid_receipts.refresh_pending(req,db)
         index=sdc_purchase_mail.refresh(req,db)
         rows = [dict(r) for r in db.execute("""SELECT id,version,subject,kind,state,received,original_sender,
-            json_extract(fields,'$.purchase_stage') AS purchase_stage,json_extract(fields,'$.tracking_number') AS tracking_number,
+            json_extract(fields,'$.mail_signal') AS mail_signal,json_extract(fields,'$.purchase_stage') AS purchase_stage,json_extract(fields,'$.tracking_number') AS tracking_number,
             json_extract(fields,'$.vendor_order_number') AS vendor_order_number,json_extract(fields,'$.purchase_link') AS link_json,
             COALESCE((SELECT folder FROM inbox_folders WHERE ticket=tickets.id),'') AS inbox_folder,
             json_extract(fields,'$.auto_filing.collection') AS filed_in,json_extract(fields,'$.po_number') AS po_number,json_extract(fields,'$.reference') AS reference,json_extract(fields,'$.vendor') AS vendor,json_extract(fields,'$.amount') AS amount,
@@ -247,6 +253,11 @@ def listing(req):
             json_extract(fields,'$.date') AS date,json_extract(fields,'$.purchase_notice') AS purchase_notice,
             (SELECT json_extract(r.data,'$.status') FROM replies r WHERE r.ticket=tickets.id) AS reply_status
             FROM tickets ORDER BY received DESC""")]
+        # Offer a draft on previously missed emails. No old mail is re-posted.
+        suggestions = meta_ad_receipts.suggestions(db)
+        for row in rows:
+            if row['id'] in suggestions:
+                row.update(kind='Expense receipt', **suggestions[row['id']])
     for row in rows:
         raw=row.pop('link_json')
         if not raw or row['inbox_folder']=='Trash':
@@ -411,6 +422,7 @@ def mail_label(subject):
 
 def chat(req, payload):
     from app.services.sdc_inquiry_review import preview
+    from app.services import office_followups
     text = ' '.join(payload.message.casefold().replace('’',"'").split()).strip(' .!?')
     if re.search(r'\b(?:moses|pds|priority doors)\b',text):
         return None
@@ -441,8 +453,20 @@ def chat(req, payload):
         return dict(workspace='sdc',read_only=True,matches=[],answer='\n'.join([title]+details),atlas_mail_links=links,
                     atlas_mail_context=dict(purchase_search=purchasing.remember(order_query),options=links,selected=0 if len(links)==1 else None,versions={r['id']:r['version'] for r in items[:5]}),
                     navigation=[*links,dict(target='atlas_inbox',label='Open Atlas Center',kind='')])
+    waiting=office_followups.waiting(text,'sdc')
+    page=office_followups.PAGE.fullmatch(text)
+    if waiting or page and memory.get('pending_ids') and not memory.get('paused'):
+        sdc_spending.guard(req)
+        title,items,paging=office_followups.review_queue(listing(req)['items'],'sdc',memory,page)
+        links=[dict(target='atlas_ticket',label=mail_label(r['subject']),case_id=r['id']) for r in items]
+        details=[f"{i}. {l['label']}" for i,l in enumerate(links,1)]
+        return dict(workspace='sdc',read_only=True,matches=[],answer='\n'.join([title]+details),
+                    atlas_mail_context=dict(**paging,options=links,selected=0 if len(links)==1 else None,
+                                            versions={r['id']:r['version'] for r in items}),
+                    atlas_mail_links=links,navigation=[*links,dict(target='atlas_inbox',kind='Inquiry',label='Open inquiries')])
     index = memory.get('selected',0 if len(options)==1 else None)
     pick, draft_reply, source, tracking = (r.fullmatch(text) for r in (office_conversation.PICK,REPLY,SOURCE,TRACK))
+    draft_reply = draft_reply or office_followups.SUGGEST.fullmatch(text)
     resume = RESUME.fullmatch(text)
     from app.services import reply_windows
     timing_question = reply_windows.CHAT.fullmatch(text)
@@ -474,7 +498,7 @@ def chat(req, payload):
             prefs[row['id']] = tracking[1] in ('leave out','omit','remove')
         versions=dict(memory.get('versions',{}))
         versions[row['id']]=row['version']
-        memory=dict(options=options,selected=index,omit_tracking=prefs,versions=versions,purchase_search=memory.get("purchase_search"))
+        memory=dict(options=options,selected=index,omit_tracking=prefs,versions=versions,purchase_search=memory.get("purchase_search"),pending_ids=memory.get("pending_ids",[]),pending_offset=memory.get("pending_offset",0))
         link=dict(selected)
         fields=row['fields']
         title = mail_label(row['subject'])

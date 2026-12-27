@@ -61,9 +61,9 @@ def check(base, chrome, screenshots):
         assert card.locator('#nj_job_number').input_value()==open_number
         def preferences(form):
             form.get_by_text('Technician preferences',exact=True).click()
-            for name in ['Morgan Field · lead','Parker Field · hybrid','Avery Field · tech']:
+            for name in ['Morgan Field · tech','Parker Field · tech','Avery Field · tech']:
                 form.get_by_role('button',name=name,exact=True).click()
-            form.get_by_role('button',name='2. Parker Field · hybrid',exact=True).click()
+            form.get_by_role('button',name='2. Parker Field · tech',exact=True).click()
             assert form.get_by_role('button',name='2. Avery Field · tech',exact=True).count()==1
             form.get_by_label('Required staffing').select_option('crew')
             form.get_by_label('Total people including lead').fill('3')

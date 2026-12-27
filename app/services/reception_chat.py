@@ -131,7 +131,7 @@ def greeting(request,scope):
     from app.services.assistant_teaching import active_lessons
     hour=datetime.now(ZoneInfo("America/Los_Angeles")).hour
     day="morning" if hour<12 else "afternoon" if hour<18 else "evening"
-    who="Moses, the AI receptionist for Priority Door Systems" if scope=="pds" else "Atlas, the AI assistant for Saddleback Design Co."
+    who="Moses, the AI receptionist for Priority Door Systems" if scope=="pds" else "Atlas, the AI assistant for Saddleback Design Co"
     opening=f"Good {day}. This is {who}. How can I help?"
     for rule in reversed(active_lessons(request,scope,"receptionist")):
         phrase=re.fullmatch(r"(?:greet (?:customers|callers) with|open (?:calls|inquiries) with|start (?:calls|inquiries) with)\s*[“\"](.{2,100})[”\"][.! ]*",rule,re.I)
@@ -153,7 +153,7 @@ def sales_overview(request,text):
     return {"answer":f"Atlas software inquiries: {atlas}\nSDC door quotes: {doors}\nPDS parts orders and inquiries: {part_count}",
             "internal_lookup":True,"navigation":[{"label":"Open sales and inquiry report","target":"sdc_sales_report"}]}
 
-def handle(request,payload,scope):
+def handle(request,payload,scope,*,practice_only=False):
     if request.state.auth_role not in {"office","office_admin"} or (scope=="sdc" and request.state.auth_role!="office_admin"):
         return None
     thread=payload.saved_thread or getattr(payload.task_context,"thread","")
@@ -165,7 +165,7 @@ def handle(request,payload,scope):
     draft=DRAFT.search(text)
     identity=scope+"/"+str(request.state.auth_user["id"])+"/"+thread
     path=Path(folder)/"assistant_teaching"/"reception_practice"/(hashlib.sha256(identity.encode()).hexdigest()+".json")
-    if not (start or draft or path.exists()):
+    if not (start or (draft and not practice_only) or path.exists()):
         return None
     with file_transaction(path):
         fields=json.loads(path.read_text()) if path.exists() else {}

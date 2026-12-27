@@ -112,11 +112,19 @@ class BoardStage(BoardTicket):
 
 class BoardPrepare(BoardTicket):
     estimate_number: str = Field(default="", pattern=r"^RE[0-9]+$|^$")
+    use_field_notes: bool = Field(default=False, strict=True)
 
 
 class BoardEdit(BoardTicket):
     editor: dict
     reviewed: bool = False
+
+
+class QuickEdit(BaseModel):
+    model_config = {"extra": "forbid"}
+    revision: str = Field(pattern=r"^[a-f0-9]{64}$")
+    editor: dict
+    acknowledged: list[str] = Field(default_factory=list)
 
 
 class BoardConfirmation(BaseModel):
@@ -179,7 +187,19 @@ def board_upload(kind: Literal["estimate","invoice"], number: str, payload: Boar
 
 @router.post('/pds/billing-board/{kind}/{job_id}/prepare')
 def prepare_ticket(kind: Literal["estimate","invoice"],job_id: str, payload: BoardPrepare,request: Request,personal: bool=False):
-    return billing_board.prepare(request,kind,job_id,payload.revision,payload.estimate_number,personal=personal)
+    return billing_board.prepare(request,kind,job_id,payload.revision,payload.estimate_number,
+                                 personal=personal,use_field_notes=payload.use_field_notes)
+
+
+@router.post('/pds/billing-board/{kind}/{job_id}/quick-edit')
+def quick_editor(kind: Literal["estimate","invoice"],job_id: str,payload: BoardTicket,request: Request):
+    return billing_board.quick_editor(request,kind,job_id,payload.revision)
+
+
+@router.put('/pds/billing-board/{kind}/{job_id}/quick-edit')
+def save_quick_editor(kind: Literal["estimate","invoice"],job_id: str,payload: QuickEdit,request: Request):
+    return billing_board.save(request,kind,job_id,payload.revision,payload.editor,False,
+                              quick_checks=payload.acknowledged)
 
 
 @router.put('/pds/billing-board/{kind}/{job_id}')

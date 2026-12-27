@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 from app.services import pds_mail_routing as routing
 from app.services.pds_mail_signature import signed_text
 from app.services.pds_roles import can_view_prices, scope_text
+from app.services.directory_history import visible_row
 from app.services import moses_chat_files as files, moses_email_transport as transport
 from app.services.file_transaction import atomic_write_text, file_transaction
 from app.services.moses_pds_document_email import _mailboxes
@@ -36,8 +37,10 @@ def guard(request):
     user = getattr(request.state, 'auth_user', None)
     if not isinstance(user, dict) or not user.get('id'):
         raise HTTPException(401, 'Sign in to use business email.')
-    if request.session.get('active_platform') != 'pds' or request.state.auth_role not in ('office_admin', 'office', 'lead'):
-        raise HTTPException(403, 'PDS office or lead access is required for business email.')
+    if request.session.get('active_platform') != 'pds' or request.state.auth_role not in ('office_admin', 'office', 'lead', 'hybrid', 'tech'):
+        raise HTTPException(403, 'PDS staff access is required for business email.')
+    if request.state.auth_role == 'tech' and user.get('role') not in {'tech', 'lead', 'hybrid'}:
+        raise HTTPException(403, 'Sign in again to confirm your field account.')
     return str(user['id'])
 
 
@@ -63,12 +66,14 @@ def directory(request):
         add('Supplier', row.get('name'), row.get('email'))
     crm = getattr(request.app.state, 'crm_store', None)
     if crm:
-        for row in crm.list_customers():
+        for customer in crm.list_customers():
+            row = visible_row(request, customer)
             name = row.get('company_name')
             add('Customer', name, row.get('email'))
-            if name and row.get('invoice_email') != row.get('email'):
+            if name and can_view_prices(request) and row.get('invoice_email') != row.get('email'):
                 add('Accounts payable', name + ' AP', row.get('invoice_email'), name)
-        for row in crm.list_contacts():
+        for contact in crm.list_contacts():
+            row = visible_row(request, contact)
             add('Contact', row.get('name'), row.get('email'), row.get('company_name'))
     for row in account_directory(request)['items']:
         add('Staff', row['name'], row['email'])

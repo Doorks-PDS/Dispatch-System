@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
 from app.services.file_transaction import transactional
-from app.services.pds_roles import ACCOUNT_ROLES
+from app.services.pds_roles import ACCOUNT_ROLES, effective_role, migrate_field_roles, former_crew_leads
 from app.services.storage import writable_data_path
 
 
@@ -85,11 +85,14 @@ class UsersStore:
     def _recover_if_needed(self) -> Dict[str, Any]:
         current = _read_json(self.path, None)
         if isinstance(current, dict) and isinstance(current.get("items"), list):
+            if migrate_field_roles(current):
+                _write_json(self.path, current)
             return self._normalize_payload(current)
 
         backup = _read_json(self.backup_path, None)
         if isinstance(backup, dict) and isinstance(backup.get("items"), list):
             normalized = self._normalize_payload(backup)
+            migrate_field_roles(normalized)
             _atomic_write_text(self.path, json.dumps(normalized, indent=2, ensure_ascii=False))
             return normalized
 
@@ -105,6 +108,9 @@ class UsersStore:
 
     def _save(self, data: Dict[str, Any]) -> None:
         _write_json(self.path, self._normalize_payload(data))
+
+    def former_crew_leads(self):
+        return former_crew_leads(self._load())
 
     def _sanitize(self, item: Dict[str, Any]) -> Dict[str, Any]:
         return {
@@ -156,6 +162,9 @@ class UsersStore:
         existing = self._find_by_username(items, username)
 
         if existing is None:
+            role = effective_role(role)
+            if role not in self.ROLES:
+                raise ValueError("Invalid role")
             existing = {
                 "id": uuid.uuid4().hex,
                 "created_at": _now_iso(),
@@ -163,7 +172,7 @@ class UsersStore:
                 "username": username.strip(),
                 "name": name.strip(),
                 "email": email.strip(),
-                "role": role if role in self.ROLES else "office_admin",
+                "role": role,
                 "active": True,
                 "password_hash": password_hash,
                 "pin_hash": pin_hash or "",
@@ -196,6 +205,7 @@ class UsersStore:
             return None
         return item
 
+    @transactional
     def verify_pin(self, user_id: str, pin: str) -> Optional[Dict[str, Any]]:
         item = self.get_by_id(user_id)
         if not item or not item.get("active", True):
@@ -230,6 +240,7 @@ class UsersStore:
         username = (username or "").strip()
         if not username:
             raise ValueError("Username is required")
+        role = effective_role(role)
         if role not in self.ROLES:
             raise ValueError("Invalid role")
 
@@ -293,6 +304,7 @@ class UsersStore:
             item["email"] = email.strip()
 
         if role is not None:
+            role = effective_role(role)
             if role not in self.ROLES:
                 raise ValueError("Invalid role")
             if old_role == "office_admin" and role != "office_admin" and old_active:

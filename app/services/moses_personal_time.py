@@ -113,14 +113,14 @@ def card_worker(request, task, text, commit):
         if len(people) != 1:
             d.pop("employee_id", None)
             names = " or ".join(p["name"] for p in people)
-            return None, ("Which employee did you mean, " + names + "?" if names else "Who worked the shift? Choose a technician, lead or hybrid employee. Give me their name.")
+            return None, ("Which employee did you mean, " + names + "?" if names else "Who worked the shift? Choose a technician. Give me their name.")
         wanted = people[0]
         if not office and wanted["id"] != staff.resolve(request)["id"]:
             d.pop("employee_id", None)
             return None, "You can enter your own timecard here. Say “for me” or cancel."
         d["employee_id"] = wanted["id"]
     if office and not d.get("employee_id"):
-        return None, "Who worked the shift? Choose a technician, lead or hybrid employee. Office staff can enter a timecard for them."
+        return None, "Who worked the shift? Choose a technician. Office staff can enter a timecard for them."
     person = staff.resolve(request, d.get("employee_id", ""))
     d.update(employee_id=person["id"], name=person["name"])
     return person, ""

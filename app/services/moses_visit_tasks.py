@@ -316,6 +316,8 @@ def standalone(request, task, message):
         from app.services.moses_document_request import customer_site
         customer_site(d)
     if not d.get("customer"):
+        if d.get("scope"):
+            return ask(task, "standalone_customer", "I have the scope. What customer name should I put on the estimate?")
         return ask(task, "standalone_customer", "What customer name should I put on the estimate?")
     if not d.get("scope"):
         return ask(task, "standalone_scope", f"What work should the estimate for {d['customer'].rstrip('.')} cover?")

@@ -6,8 +6,8 @@ from urllib.parse import urlsplit
 # to the workspace, unless the speaker explicitly specifies a public source.
 _POLITE = r"(?:(?:hey|hi|hello)[, ]+)?(?:(?:moses|atlas)[, ]+)?(?:(?:please|can you|could you|would you|will you)[, ]+){0,3}"
 _WEB = r"(?:(?:on |using )?(?:the )?(?:public )?(?:web|internet|open web|public sources|web sources)|online|on google)"
-PREFIX = re.compile(_POLITE + rf"(?:google|(?:search|check|research|look (?:it )?up|find|browse) {_WEB}|(?:do (?:some )?|run (?:a )?)(?:online research|web search|public search))(?=$|\s|[:,])\s*[:,]?\s*(?:(?:for|about|on) )?(.*)", re.I)
-SUFFIX = re.compile(_POLITE + rf"(?:look up|check|research|search(?: for)?|find(?: me)?|verify|compare) (.+?) (?:online|on (?:the )?(?:web|internet|open web|google)|using public sources)(?:,? please)?[?.!]*", re.I)
+PREFIX = re.compile(_POLITE + rf"(?:google|(?:search|check|research|look (?:it )?up|find|browse) {_WEB}|(?:do (?:some )?|run (?:a )?)(?:online research|web search|public search)|(?:look|dig|check) (?:around )?(?:online|on the web)|(?:pull up|check out|search through|cross-check|use) (?:the )?(?:web|internet|public sources))(?=$|\s|[:,])\s*[:,]?\s*(?:(?:for|about|on) )?(.*)", re.I)
+SUFFIX = re.compile(_POLITE + rf"(?:look up|check|research|search(?: for)?|find(?: me)?|verify|compare|pull up|cross-check|double[- ]check|dig into) (.+?) (?:online|on (?:the )?(?:web|internet|open web|google)|using public sources)(?:,? please)?[?.!]*", re.I)
 INTERNAL = re.compile(
     r"\b(?:js\d{3,}|re\d{3,}|(?:inv|est|wo|po|wd)[- ]?\d{3,}|\d{6,}|[0-9a-f]{24,}|"
     r"pin|employee(?:s)?|personnel|coworker|timesheets?|time ?cards?|contact list|staff roster|"

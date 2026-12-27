@@ -24,19 +24,44 @@
       const heading=el('h3','Confirm '+(kind==='estimate'?'estimate':'invoice')+' drafts');
       dialog.setAttribute('aria-label',heading.textContent);
       const list=el('div',null,'billing-confirm-list'),choices=[];
-      const go=button('Continue',()=>finish(choices.filter(x=>x.box.checked).map(x=>x.row)),'btn btn-orange');
-      const update=()=>{go.disabled=!choices.some(x=>x.box.checked);};
+      const go=button('Continue',()=>finish(choices.filter(x=>x.box.checked).map(({row,source})=>
+        source?{...row,sourceChoice:source.value}:row)),'btn btn-orange');
+      const update=()=>{
+        go.disabled=!choices.some(x=>x.box.checked)||choices.some(x=>x.box.checked&&x.source&&!x.source.value);
+      };
       for(const row of rows){
         const label=el('label'),identity=[row.customer,row.job_number&&'#'+row.job_number].filter(Boolean).join(' · ');
         const box=switchInput('Confirm '+identity,true),site=el('span');
         site.append(el('strong',identity),el('small',row.address||'Jobsite address missing'));
-        box.onchange=update;label.append(box,site);list.append(label);choices.push({row,box});
+        label.append(box,site);list.append(label);
+        let source;
+        if(kind==='invoice'&&row.estimate_choices?.length){
+          const options=el('div',null,'billing-source-choice');
+          source=el('select',null,'input');source.setAttribute('aria-label','Invoice source for '+identity);
+          source.add(new Option('Choose an invoice source',''));
+          const approved=row.approved_estimates||[];
+          for(const number of approved.length?approved:row.estimate_choices){
+            source.add(new Option((approved.length?'Approved ':'Estimate ')+number+' · Use remaining lines',number));
+          }
+          source.add(new Option('Use field paperwork without an estimate','field'));
+          source.onchange=update;
+          options.append(el('small','Use an estimate only for work completed as quoted.'),source);
+          list.append(options);
+        }
+        box.onchange=()=>{if(source)source.disabled=!box.checked;update();};
+        choices.push({row,box,source});
       }
       function finish(selected){dialog.close();dialog.remove();resolve(selected);}
       dialog.oncancel=e=>{e.preventDefault();finish([]);};
       const actions=el('footer');actions.append(button('Cancel',()=>finish([])),go);
-      dialog.append(heading,list,actions);section.append(dialog);dialog.showModal();
+      dialog.append(heading,list,actions);section.append(dialog);update();dialog.showModal();
     });
+  }
+  function draftBody(row){
+    const data={revision:row.revision};
+    if(row.sourceChoice==='field')data.use_field_notes=true;
+    else if(row.sourceChoice)data.estimate_number=row.sourceChoice;
+    return data;
   }
   function switchInput(label,checked){
     const control=el('input',null,'billing-switch');
@@ -54,7 +79,7 @@
     return data;
   }
   const url=(row,suffix='')=>base+'/'+row.kind+'/'+encodeURIComponent(row.job_id)+suffix;
-  function invoiceSummary(info){
+  function invoiceSummary(info,kind){
     const strip=el('dl',null,'billing-invoice-summary');
     const tax=info.tax_rate==null?'Select rate':info.exemption?info.exemption==='tribal'?'Tribal exemption':'Government exemption':
       info.tax_rate+'%'+(info.tax!=null?' · '+price(info.tax):'');
@@ -63,11 +88,11 @@
       ['Terms',info.terms||'Choose terms',!info.terms],
       ['Jobsite city',info.city||'Not listed',false],
       ['Sales tax',tax,info.tax_rate==null],
-      ['Invoice total',info.amount==null?'Check charges':price(info.amount),info.amount==null]
+      [kind==='estimate'?'Estimate total':'Invoice total',info.amount==null?'Check charges':price(info.amount),info.amount==null]
     ]){
       const box=el('div');
       box.append(el('dt',label),el('dd',value));
-      if(label==='Terms' && due)box.append(el('small','Due '+due));
+      if(label==='Terms' && due && kind==='invoice')box.append(el('small','Due '+due));
       if(warning)box.classList.add('check');
       strip.append(box);
     }
@@ -201,6 +226,180 @@
       update();
     });
   }
+  // A card always edits its current unnumbered packet, never a reconstructed
+  // list of displayed parts. Identity, source estimate and deposit stay server-side.
+  async function quickEdit(section,row,current){
+    const target=url(row,'/quick-edit');
+    const {editor,rates,terms,checks,exemption}=await api(target,{revision:row.revision});
+    if(!current())return;
+    return new Promise(resolve=>{
+      const dialog=el('dialog',null,'billing-quick');
+      const title='Quick edit '+row.kind;
+      dialog.setAttribute('aria-label',title);
+      const header=el('header'),footer=el('footer'),form=el('form'),notice=el('small'),totals=el('strong');
+      const items=editor.items,acknowledgments=[];
+      let saving=false,dirty=false;
+      function close(result){
+        dialog.close();dialog.remove();resolve(result);
+      }
+      function cancel(){
+        if(!saving&&(!dirty||confirm('Discard your changes to this draft?')))close();
+      }
+      dialog.oncancel=e=>{e.preventDefault();cancel();};
+      dialog.onkeydown=e=>{if(e.key==='Escape')e.stopPropagation();};
+      form.onsubmit=e=>e.preventDefault();
+      form.oninput=()=>{dirty=true;};
+      header.append(el('h3',title),el('span',[row.customer,row.job_number&&'#'+row.job_number,
+        row.source_estimate_number&&'Estimate '+row.source_estimate_number].filter(Boolean).join(' · ')),el('small',row.address));
+      notice.setAttribute('role','status');
+      function field(parent,name,value,type='text'){
+        const label=el('label',name),control=el(type==='textarea'?'textarea':'input',null,'input');
+        if(type!=='textarea')control.type=type;
+        if(type==='number'){control.min='0';control.step='any';control.inputMode='decimal';}
+        control.value=value??'';
+        control.required=true;label.append(control);parent.append(label);
+        return control;
+      }
+      const work=field(form,'Customer scope',editor.work,'textarea');
+      work.rows=4;
+      const settings=el('div',null,'billing-quick-settings');
+      const term=field(settings,'Payment terms',editor.terms),options=el('datalist');
+      options.id='billing-terms-'+row.revision;
+      for(const t of new Set([...(terms||[]),editor.terms].filter(Boolean)))options.append(new Option(t,t));
+      term.setAttribute('list',options.id);
+      const tax=field(settings,exemption?'Exempt · '+exemption:'Tax rate (%)',editor.tax_rate,'number');
+      tax.max='100';tax.readOnly=!!exemption;tax.oninput=update;
+      form.append(settings,options);
+      const issues=el('div',null,'billing-quick-checks');
+      for(const issue of row.supplier_holds)issues.append(el('p',issue));
+      if(row.supplier_holds.length)issues.append(el('small','Resolve supplier pricing in Job Flow before final review.'));
+      if(checks.length){
+        issues.append(el('strong','Confirm each item after review'));
+        for(const note of checks){
+          const label=el('label'),box=el('input');box.type='checkbox';
+          box.onchange=update;acknowledgments.push({box,note});
+          label.append(box,el('span',note));issues.append(label);
+        }
+      }
+      if(issues.childElementCount)form.append(issues);
+      const tools=el('div',null,'billing-quick-tools'),lines=el('div',null,'billing-quick-lines');
+      const catalog=el('input',null,'input');
+      catalog.type='search';catalog.placeholder='Find a part or service';catalog.setAttribute('aria-label',catalog.placeholder);
+      const matches=el('div',null,'billing-quick-matches');
+      form.append(catalog,matches,tools,lines);
+      const search=async(q,offset,limit)=>{
+        if(!current())return [];
+        const data=await api('/data/parts?'+new URLSearchParams({q,offset,limit}),undefined,'GET');
+        return current()&&dialog.open?data.items:[];
+      };
+      let timer,lookup=0;
+      function insert(item,focus='qty'){
+        items.push(item);dirty=true;render();
+        lines.lastChild.querySelector('[data-field="'+focus+'"]').focus();
+      }
+      function choose(part){
+        if(!current())return;
+        const qty=1,code=part.Item||part.part_number||'',description=part.Description||part.description||code;
+        const service=part.item_type==='service';
+        const existing=items.findIndex(line=>part.id&&line.catalog_part_id===part.id);
+        if(existing>=0&&!confirm('This item is already on the draft. Add a separate line?')){
+          lines.children[existing].querySelector('[data-field="qty"]').focus();return;
+        }
+        clearTimeout(timer);lookup++;matches.replaceChildren();catalog.value='';
+        insert({catalog_part_id:part.id,code,description,qty,rate:part.Price??part.price??null,
+                kind:service?'service':'part',taxable:!service});
+      }
+      window.DocumentPartPicker?.attach(catalog,{search,choose});
+      catalog.oninput=()=>{
+        clearTimeout(timer);matches.replaceChildren();
+        const query=catalog.value.trim(),id=++lookup;
+        if(!query)return;
+        timer=setTimeout(async()=>{
+          try{
+            const parts=await search(query,0,6);
+            if(id!==lookup||!current())return;
+            if(!parts.length)matches.append(el('small','No matches. Use Add part for an unlisted item.'));
+            for(const p of parts)matches.append(button([p.Item,p.Description,price(p.Price)].filter(Boolean).join(' · '),()=>choose(p)));
+          }catch(error){if(id===lookup)matches.textContent='Catalog unavailable. Search again or enter a line manually.';}
+        },180);
+      };
+      for(const [label,code,kind,key] of [
+        ['Single tech','LABOR','labor','labor'],['Crew','CREW','labor','crew_labor'],
+        ['Trip charge','TRIP','trip','trip'],['Fuel surcharge','FUEL','fuel','fuel']
+      ]){
+        tools.append(button('+ '+label,()=>insert({code,description:label+(kind==='labor'?' labor':''),
+          kind,qty:1,rate:rates[key],taxable:false})));
+      }
+      tools.append(button('Add part',()=>insert({code:'',description:'',kind:'part',qty:1,rate:null,taxable:true},'code')),
+        button('Add line',()=>insert({code:'',description:'',kind:'other',qty:1,rate:null,taxable:false},'description')));
+      function render(){
+        lines.replaceChildren();
+        items.forEach((item,index)=>{
+          const line=el('div',null,'billing-quick-line');
+          const code=field(line,'Item',item.code),desc=field(line,'Description',item.description);
+          const qty=field(line,item.kind==='labor'?'Hours':'Qty',item.qty,'number'),rate=field(line,'Unit price',item.rate,'number');
+          qty.min='0.000001';code.required=false;
+          for(const [name,input] of Object.entries({code,description:desc,qty,rate})){
+            input.dataset.field=name;
+            input.oninput=()=>{
+              if(name==='code')delete item.catalog_part_id;
+              item[name]=input.type==='number'?(input.value===''?null:Number(input.value)):input.value;
+              update();
+            };
+          }
+          const taxable=el('label','Tax'),box=el('input');box.type='checkbox';
+          box.checked=item.taxable!==false;box.onchange=()=>{item.taxable=box.checked;update();};
+          taxable.append(box);
+          const remove=button('Remove',()=>{
+            items.splice(index,1);dirty=true;render();
+            lines.children[Math.min(index,items.length-1)]?.querySelector('input')?.focus();
+          });
+          remove.setAttribute('aria-label','Remove line '+(index+1));
+          line.append(taxable,el('strong'),remove);lines.append(line);
+        });
+        update();
+      }
+      const back=button('Cancel',cancel);
+      const save=button('Save draft',()=>submit(false),'btn btn-orange');
+      const email=button('Save & review email',()=>submit(true),'btn btn-orange');
+      const canEmail=!row.upload&&!row.archive_only&&!row.supplier_holds.length;
+      const checked=()=>acknowledgments.filter(x=>x.box.checked).map(x=>x.note);
+      function update(){
+        let subtotal=0,basis=0,valid=!!items.length&&!!tax.value&&tax.checkValidity();
+        items.forEach((item,i)=>{
+          const value=Number(item.qty)*Number(item.rate);
+          const priced=item.qty>0&&item.rate!=null&&item.rate!==''&&item.rate>=0&&Number.isFinite(value);
+          lines.children[i].querySelector('strong').textContent=priced?price(value):'Check price';
+          if(!priced)valid=false;
+          subtotal+=value;
+          if(item.taxable!==false)basis+=value;
+        });
+        const amount=basis*(Number(tax.value)/100),count=checked().length,ready=count===checks.length;
+        totals.textContent=valid?'Tax '+price(amount)+' · Total '+price(subtotal+amount):'Check charges and tax';
+        notice.textContent=ready?(canEmail?'Review opens a numbered PDF. Sending requires your approval.':'Saves an unnumbered draft.'):
+          count?'Confirm all review notes or clear the selections to save for later.':'Save for later or check all review notes to finish.';
+        email.disabled=saving||!ready||!valid;
+        save.disabled=saving||(!ready&&count>0);
+      }
+      async function submit(review){
+        if(saving||!current()||!form.reportValidity())return;
+        if(!items.length){notice.textContent='Add a charge before saving.';return;}
+        if(review&&(!canEmail||email.disabled))return;
+        const data={revision:row.revision,acknowledged:checked(),editor:{items,
+          work:work.value.trim(),terms:term.value.trim(),tax_rate:Number(tax.value)}};
+        saving=true;back.disabled=save.disabled=email.disabled=true;form.inert=true;notice.textContent='Saving draft…';
+        try{
+          const result=await api(target,data,'PUT');
+          close({row:result.row,review});
+        }catch(error){
+          saving=false;form.inert=false;back.disabled=false;update();
+          notice.textContent=error.message;
+        }
+      }
+      footer.append(totals,notice,back,save);if(canEmail)footer.append(email);
+      dialog.append(header,form,footer);render();section.append(dialog);dialog.showModal();
+    });
+  }
   function section(kind,board,reload,prepared=reload,draftsOnly=false,extras={}){
     const section=el('section',null,'moses-center-group billing-board');section.dataset.mosesTab=kind;
     const mixed=kind==='mail';
@@ -217,15 +416,17 @@
     const confirmations=new Map();
     const mailCandidate=r=>!r.upload && !r.deferred && (r.can_stage||r.verify_lines||r.delivery_lane==='Ready to email'||
       r.number&&!r.job_id&&r.bucket==='Saved document'&&r.upload_version&&!r.upload_receipt?.uploaded);
-    const emails=button('Review emails',()=>{
+    function startReview(targets){
       if(busy)return;
-      const targets=selection().filter(mailCandidate).map(row=>({row,verified:Boolean(confirmations.get(selectionKey(row))?.checked)}));
       if(!targets.length)return;
       busy=true;section.dataset.busy='true';controls();
       reviewEmails(section,targets,async sameScope=>{
         busy=false;delete section.dataset.busy;controls();
         if(sameScope)await reload();
       });
+    }
+    const emails=button('Review emails',()=>{
+      startReview(selection().filter(mailCandidate).map(row=>({row,verified:Boolean(confirmations.get(selectionKey(row))?.checked)})));
     },'btn btn-orange');
     emails.title='Save numbered PDFs and review the selected emails before sending.';
     const all=switchInput('Select all',false), allLabel=el('label',null,'billing-select-all');
@@ -233,8 +434,8 @@
     if(board.can_prepare){
       head.append(allLabel);
       if(!draftsOnly)head.append(prepare);
-      if(rows.some(mailCandidate))head.append(emails);
-      if(!mixed && rows.some(r=>r.can_stage))head.append(review);
+      head.append(emails);
+      if(!mixed)head.append(review);
     }
     all.onchange=()=>{
       for(const [id,toggle] of choose){if(!toggle.disabled&&visible(toggle)){toggle.checked=all.checked;}}
@@ -251,6 +452,8 @@
       }
       const count=[...choose.values()].filter(t=>!t.disabled&&visible(t)).length;
       const messages=selection().filter(mailCandidate).length;
+      emails.hidden=!rows.some(mailCandidate);
+      review.hidden=!rows.some(r=>r.can_stage);
       emails.disabled=busy||!messages;
       emails.textContent='Review emails'+(messages?' ('+messages+')':'');
       if(!busy && !msg.dataset.notice)msg.textContent=messages?'Saves selected PDFs. Review recipients before sending.':mixed?'Select invoices and estimates to review together.':'';
@@ -275,10 +478,10 @@
       busy=true;section.dataset.busy='true';controls();
       const errors=[];
       try{
-        for(const row of targets){
+        for(const [index,row] of targets.entries()){
           if(!section.isConnected || document.body.dataset.platform!=='pds')break;
-          msg.textContent=(action==='prepare'?'Preparing ':'Saving ')+row.customer;
-          try{await api(url(row,'/'+action),{revision:row.revision,number:row.number});}
+          msg.textContent=(action==='prepare'?'Preparing ':'Saving ')+(index+1)+' of '+targets.length+' · '+row.customer;
+          try{await api(url(row,'/'+action),action==='prepare'?draftBody(row):{revision:row.revision,number:row.number});}
           catch(error){errors.push(row.customer+' · '+error.message);}
         }
         if(errors.length){feedback.replaceChildren();errors.forEach(reason);feedback.append(button('Refresh board',reload));}
@@ -297,7 +500,8 @@
       const bin=el(folded?'details':'section',null,'moses-work-bin');
       const label=drafts?(mixed?'Drafts':kind==='invoice'?'Invoice drafts':'Estimate drafts'):bucket==='Saved document'?'Saved documents':bucket;
       bin.append(el(folded?'summary':'h4',bucket.startsWith('Marked ')?label:label+' ('+group.length+')'));(bucket.startsWith('Ready to ')?lanes:section).append(bin);if(folded)bin.addEventListener('toggle',controls);
-      for(const row of group){
+      for(const row of group)bin.append(ticket(row));
+      function ticket(row){
         const kind=row.kind;
         const card=el('article',null,'moses-center-card billing-board-ticket');
         card.dataset.mosesSearch=[row.customer,row.job_number,row.number,row.address,row.scope,...row.issues].join(' ').toLowerCase();
@@ -308,7 +512,7 @@
           pdf.target='_blank';pdf.rel='noopener';
           title.append(el('strong',identity),pdf);
           card.append(title,el('small',['Sent via '+row.sent_via,stamp(row.sent_at).replace(/^Updated /,'')].filter(Boolean).join(' · ')));
-          bin.append(card);continue;
+          return card;
         }
         async function change(action){
           if(action==='refresh' && row.scope && !confirm('Replace this draft description with fresh wording from the field forms?'))return;
@@ -352,7 +556,8 @@
         const lines=el('div',null,'billing-board-lines');
         for(const l of row.parts){const t=el('div');t.append(el('span',row.invoice_summary?[l.code,l.description!==l.code&&l.description].filter(Boolean).join(' · '):l.description||l.code),el('strong',(l.qty??'—')+' × '+price(l.rate)));lines.append(t);}
         if(row.parts.length)detail.append(lines);card.append(detail);
-        if(row.invoice_summary)card.append(invoiceSummary(row.invoice_summary));
+        const totals=row.invoice_summary||row.estimate_summary;
+        if(totals)card.append(invoiceSummary(totals,kind));
         if(row.followups?.length){
           const box=el('details',null,'billing-material-review');box.append(el('summary','Possible follow-up work ('+row.followups.length+')'));
           for(const note of row.followups){
@@ -396,6 +601,39 @@
         }));
         if(row.upload)card.append(el('small','Customer portal upload','billing-board-flag'));
         const actions=el('div',null,'moses-center-actions');
+        if(board.can_prepare&&row.quick_edit){
+          const edit=button('Quick edit',async()=>{
+            if(busy)return;
+            const token=window.MosesOffice613?.scopeToken();
+            const current=()=>card.isConnected&&document.body.dataset.platform==='pds'&&token===window.MosesOffice613?.scopeToken();
+            if(!current())return;
+            const oldKey=selectionKey(row),selected=choose.get(oldKey)?.checked;
+            busy=true;section.dataset.busy='true';edit.disabled=true;controls();
+            let reviewNext=false;
+            try{
+              const result=await quickEdit(section,row,current);
+              if(!current()||!result)return;
+              const saved=result.row;
+              if(!saved||key(saved)!==key(row)){await reload();return;}
+              // Both ready and held working copies are in this bin. Replace only
+              // this card so unrelated selections, filters and scroll survive.
+              choose.delete(oldKey);confirmations.delete(oldKey);
+              Object.assign(row,saved);
+              const next=ticket(row);card.replaceWith(next);
+              if(selected&&choose.has(selectionKey(row))&&!row.verify_lines)choose.get(selectionKey(row)).checked=true;
+              const message=el('small','Draft saved.'+(row.issues.length?' Review notes remain.':''),'billing-save-note');
+              message.setAttribute('role','status');next.querySelector('header').after(message);
+              next.querySelector('.billing-edit')?.focus({preventScroll:true});
+              reviewNext=result.review&&row.can_stage&&mailCandidate(row);
+            }catch(error){
+              if(current())edit.after(el('small',error.message,'billing-board-flag'),button('Refresh board',reload));
+            }finally{
+              busy=false;delete section.dataset.busy;edit.disabled=false;controls();
+            }
+            if(reviewNext)startReview([{row,verified:false}]);
+          },'btn billing-edit');
+          actions.append(edit);
+        }
         actions.append(button(row.deferred?'Resume draft':row.number?'Edit '+row.number:'Open '+kind,open));
         const draftEmail=!row.number && !row.upload && (row.can_stage||row.verify_lines);
         if(board.can_prepare && (row.number||row.can_stage||draftEmail)){
@@ -482,8 +720,8 @@
           actions.append(button('Refresh wording',()=>change('refresh')),button('Set aside',()=>change('defer')));
         }
         if(row.issues.some(s=>s.startsWith('Supplier pricing')))actions.append(button('Request supplier quote',()=>fire('moses-open-pds-jobflow-action',{job_id:row.job_id,action:'supplier'})));
-        card.addEventListener('click',e=>{if(!e.target.closest('button,input,label,a,summary,details')&&!window.getSelection()?.toString())open();});
-        extras.decorate?.(row,actions);card.append(actions);bin.append(card);
+        card.addEventListener('click',e=>{if(!busy&&!e.target.closest('button,input,label,select,a,summary,details')&&!window.getSelection()?.toString())open();});
+        extras.decorate?.(row,actions);card.append(actions);return card;
       }
     }
     if(mixed&&rows.length){
@@ -491,8 +729,8 @@
       search.type='search';search.placeholder='Customer, site, job or document';
       search.setAttribute('aria-label','Find batch documents');
       const matches=el('small','');matches.setAttribute('role','status');
-      const cards=Array.from(section.querySelectorAll('article.billing-board-ticket'));
       search.oninput=()=>{
+        const cards=Array.from(section.querySelectorAll('article.billing-board-ticket'));
         const query=search.value.trim().toLowerCase();
         for(const card of cards)card.hidden=!!query&&!card.dataset.mosesSearch.includes(query);
         for(const bin of section.querySelectorAll('.moses-work-bin'))bin.hidden=!bin.querySelector('article:not([hidden])');
@@ -513,5 +751,5 @@
     if(action==='schedule')fire('moses-ready-dispatch');
     if(action==='drafts')fire('pds-open-draft-library',{kind:'estimate',personal:!!document.querySelector('#workspaceBody .pds649-todo')});
   });
-  window.PDSBillingBoard={section,api,url,stamp,draftCount,confirmJobs};
+  window.PDSBillingBoard={section,api,url,stamp,draftCount,confirmJobs,draftBody};
 })();

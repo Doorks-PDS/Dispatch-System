@@ -18,7 +18,7 @@ SCREENS=[
     ("document library","Document"),("door records","Door"),("receipts","Receipt"),
     ("time card","Time Card"),("time off requests","Time Off"),("accounts receivable","Receivable"),
     ("accounts payable","Payable"),("supplier bills","Supplier"),("tax report","Tax"),
-    ("QuickBooks hub","QuickBooks"),("receptionist","Receptionist"),("technical library","Technical"),
+    ("QuickBooks hub","QuickBooks"),("receptionist","Refresh inbox"),("technical library","Technical"),
 ]
 
 
@@ -53,7 +53,7 @@ def check(base,chrome,screenshots):
         turn('Show me the daily schedule for Monday, December 7')
         board=panel.locator('.moses-inline-schedule').last
         stop=board.locator('details').filter(has_text='Route Technician').filter(has_text='Entrance 2')
-        stop.locator('summary').click()
+        stop.locator('summary .moses-ticket-scope').click()
         stop.get_by_role('button',name='Move earlier').click()
         expect(board.locator('.moses-route-preview li')).to_have_count(2)
         with p.expect_response(lambda r:'/route-order' in r.url and r.request.post_data_json.get("approval")) as rep:
@@ -72,6 +72,9 @@ def check(base,chrome,screenshots):
             from re import compile,I
             content='body' if key=='technical library' else '#workspaceBody'
             expect(frame.locator(content)).to_contain_text(compile(heading,I))
+            if key=='receptionist':
+                expect(frame.locator('#workspaceTitle')).to_have_text('Moses Center')
+                expect(frame.locator('[data-moses-inbox]')).to_be_visible()
             expect(frame.locator('#pdsBusinessCards')).not_to_be_visible()
             expect(frame.locator('#pdsAcctHubCards')).not_to_be_visible()
             expect(frame.locator('#workspaceMosesBubble')).not_to_be_visible()

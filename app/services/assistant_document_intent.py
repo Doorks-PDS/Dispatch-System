@@ -54,6 +54,12 @@ def handle(request,payload):
         recent=previous.get("content","") if previous.get("role")=="user" else ""
         if WORK.search(recent) and len(recent)>20 and not recent.endswith("?"):
             notes=recent
+    if not notes and heading and getattr(task,"thread","") and request.session.get("active_platform")=="pds":
+        # An explicit creation request in an office conversation should open a reviewable
+        # document. The task engine collects the customer and work in either order.
+        from app.services.moses_document_request import explicit_kind
+        if explicit_kind(text) in {"estimate","invoice"}:
+            return None
     if not notes:return {"answer":PROMPTS[doc],"read_only":True}
     scope=request.session["active_platform"]
     personal=shortcuts.read(shortcuts.location(request))

@@ -1,0 +1,369 @@
+diff --git a/static/app.js b/static/app.js
+index 812..813
+--- a/static/app.js
++++ b/static/app.js
+@@ -964,4 +964,22 @@
+         }
+         attachPublicReferences(reply,r);
++        history.querySelectorAll('[data-assistant-followup]').forEach(node=>node.remove());
++        const followups=[];
++        if(r.research_options)followups.push(['Check another source','Verify that online'],['Find documentation','Find the latest documentation online']);
++        if(workspace==='sdc'&&r.atlas_mail_context?.pending_ids?.length){
++          const ctx=r.atlas_mail_context;
++          if(ctx.selected!=null)followups.push(['Preview response','How would you respond to this?']);
++          if(ctx.pending_offset>0)followups.push(['Previous emails','Previous emails']);
++          if(ctx.pending_offset+5<ctx.pending_ids.length)followups.push(['Next emails','Next emails']);
++        }
++        if(followups.length){
++          const controls=document.createElement('div');controls.className='moses-review-actions';controls.dataset.assistantFollowup='1';
++          for(const [label,prompt] of followups){
++            const b=document.createElement('button');b.className='btn';b.type='button';b.textContent=label;
++            b.onclick=()=>{if(!send.disabled&&!input.value.trim()&&!pickedFile&&thread===currentThread&&workspace===document.body.dataset.platform&&requestScope===window.MosesOffice613?.scopeToken())submitMosesTurn(prompt);};
++            controls.append(b);
++          }
++          reply.append(controls);
++        }
+         const mailLinks=r.business_email_id ? [{id:r.business_email_id,label:'Open email'}] : r.business_email_matches || [];
+         for(const item of mailLinks){
+@@ -5298,5 +5316,12 @@
+ 
+   window.PDSOfficePanels = (title, draw) => openDrawer(title,draw,{stack:true,officeStack:true});
++  function fieldDirectoryFields(fields, existing=false){
++    if(activePlatform!=='pds'||currentUser?.role!=='tech')return fields;
++    return fields.filter(([key])=>!['invoice_email','invoice_cc','billing_address','payment_terms','tax_id_last4'].includes(key)
++      && !(existing && key==='notes'));
++  }
++
+   function directoryEditor(title, item, fields, persist, refresh) {
++    fields=fieldDirectoryFields(fields,!!item.id);
+     return window.PDSOfficePanels(title,(host,overlay)=>{
+       const form=document.createElement('form');
+@@ -6294,5 +6319,5 @@
+ 
+   function sessionUser(user) {
+-    return user?.role === 'hybrid' ? { ...user, accountRole: 'hybrid', role: 'lead' } : user;
++    return ['lead','hybrid'].includes(user?.role) ? { ...user, role: 'tech' } : user;
+   }
+ 
+@@ -6305,5 +6330,5 @@
+ 
+   function canReceivePdsOrders() {
+-    return pdsDocumentOffice() || (activePlatform === 'pds' && currentUser?.accountRole === 'hybrid');
++    return pdsDocumentOffice();
+   }
+ 
+@@ -6320,6 +6345,5 @@
+     if (role === "office_admin") return all;
+     if (role === "office") return { ...all, chat: false, atlas: false, moses: true, dataUpload: false };
+-    if (role === "lead") return { calendar: true, forms: true, jobFlow: true, office: true, chat: false, notifications: true, atlas: false, moses: true, payroll: false, employees: false, dataCenter: true, customers: true, estimates: false, parts: true, saddleback: false, dataUpload: false };
+-    if (role === "tech") return { calendar: true, forms: true, jobFlow: true, office: false, chat: false, notifications: true, atlas: false, moses: true, payroll: false, employees: false, dataCenter: true, customers: false, estimates: false, parts: false, saddleback: false, dataUpload: false };
++    if (role === "tech") return { calendar: true, forms: true, jobFlow: true, office: false, chat: false, notifications: true, atlas: false, moses: true, payroll: false, employees: false, dataCenter: true, customers: true, estimates: false, parts: true, saddleback: false, dataUpload: false };
+     return { calendar: false, forms: false, jobFlow: false, office: false, chat: false, notifications: false, atlas: false, moses: false, payroll: false, employees: false, dataCenter: false, customers: false, estimates: false, parts: false, saddleback: false, dataUpload: false };
+   }
+@@ -6348,4 +6372,9 @@
+     setVisible(navMoses, !!role && perms.moses);
+     setVisible(navCustomers, false); // Accessible from Business Hub
++    if(navEstimateInvoice){
++      const field = activePlatform === 'pds' && role === 'tech';
++      navEstimateInvoice.querySelector('span').textContent=field?'Tech Hub':'Business Hub';
++      navEstimateInvoice.querySelector('small').textContent=field?'Job paperwork & parts':'Sales & Purchasing';
++    }
+     setVisible(navEstimateInvoice, !!role && (perms.estimates || (activePlatform === "pds" && perms.customers)));
+     setVisible(navPartsList, false); // Available through Business Hub
+@@ -6359,5 +6388,5 @@
+       for(const [host,group,controls] of [
+         [pdsJobCol,'Job Flow',[[navJobFlow,'Job Flow'],[navMyAssignments,'To-Do List'],[navAllJobs,'All Jobs'],[navTechnicalLibrary,'Technical Library'],[navDoorLogs,'Door Records']]],
+-        [pdsOfficeCol,'Office Flow',[[navDataCenter,'Data Center'],[navEstimateInvoice,'Business Hub'],[navAccounting,'Accounting Hub'],[navQuickBooks,'QuickBooks Hub'],[navReceptionist,'Moses Center'],[navDataUpload,'Data Import']]],
++        [pdsOfficeCol,'Office Flow',[[navDataCenter,'Data Center'],[navEstimateInvoice,role==='tech'?'Tech Hub':'Business Hub'],[navAccounting,'Accounting Hub'],[navQuickBooks,'QuickBooks Hub'],[navReceptionist,'Moses Center'],[navDataUpload,'Data Import']]],
+         [pdsFormsCol,'Field Flow',[[navFormsTimeCard,'Time Card'],[navFormsReceipts,'Receipt Upload'],[navFormsTimeOff,'Time Off'],[navFormsSignOff,'Sign Off'],[navTakeoffs,'Takeoffs']]]
+       ]){
+@@ -8555,5 +8584,5 @@
+       ['Invoice #', 'invoice_number']
+     ]);
+-    if (job.kind === 'sales_lead' && !['office_admin','office','admin','lead'].includes(currentUser?.role)) return;
++    if (job.kind === 'sales_lead' && !['office_admin','office','admin','tech'].includes(currentUser?.role)) return;
+     const suggest=activePlatform==='pds'&&window.PdsAssignees?.source(()=>apiListEmployees());
+     // Serialize quick edits so two blur events cannot race on the same record.
+@@ -8631,5 +8660,5 @@
+ 
+   document.addEventListener('moses-pds-inventory',ev=>{
+-    if(activePlatform!=='pds'||!['office','office_admin','lead'].includes(currentUser?.role))return;
++    if(activePlatform!=='pds'||!['office','office_admin','tech'].includes(currentUser?.role))return;
+     document.getElementById('workspaceMosesPanel').hidden=true;
+     if(ev.detail==='stock')renderVanStockView();else renderPoReceiving('pds',()=>renderEstimatePage());
+@@ -8763,5 +8792,5 @@
+   // Moses draft review links to existing PDS ticket/estimator, not a duplicate editor.
+   document.addEventListener('moses-open-pds-job', async event => {
+-    if (activePlatform !== 'pds' || !(['office_admin','office','lead'].includes(currentUser?.role) || (currentUser?.role==='tech' && (event.detail?.fromSchedule || event.detail?.historyTicket)))) return;
++    if (activePlatform !== 'pds' || !['office_admin','office','tech'].includes(currentUser?.role)) return;
+     const jobId = String(event.detail?.job_id || '');
+     if (!/^[a-zA-Z0-9_-]{1,80}$/.test(jobId)) return;
+@@ -9068,5 +9097,5 @@
+       // existing one-field job API. This never rewrites the entire ticket.
+       if (['dispatch', 'sales_lead'].includes(String(job.kind || 'dispatch')) &&
+-          ['admin','lead','office','office_admin'].includes(currentUser?.role)) {
++          ['admin','tech','office','office_admin'].includes(currentUser?.role)) {
+         const dateGroup = document.createElement('div');
+         dateGroup.style.cssText = 'display:flex;align-items:center;gap:7px;flex-wrap:wrap';
+@@ -11510,5 +11539,5 @@
+     const intakeActions = document.createElement('div');
+     intakeActions.className = 'pds-calendar-intake';
+-    if(activePlatform!=="pds" || ["office_admin","office","lead"].includes(currentUser?.role))intakeActions.append(btnNew);
++    if(activePlatform!=="pds" || ["office_admin","office","tech"].includes(currentUser?.role))intakeActions.append(btnNew);
+     top.append(intakeActions);
+     const taskOffice=activePlatform==='pds' && ['office','office_admin'].includes(currentUser?.role);
+@@ -13788,4 +13817,5 @@
+       card.querySelector('.hint').textContent='Browse parts, check stock and open technical documents.';
+       card.querySelector('#pds_parts_import').remove();
++      card.querySelector('#parts_back_hub').textContent='← Tech Hub';
+       controls.querySelector('#parts_add').hidden=true;
+       controls.querySelector('#parts_add').style.display='none';
+@@ -16203,5 +16233,5 @@
+   }
+ 
+-  async function renderReceiptsView() {
++  async function renderReceiptsView(initialDocumentType='') {
+     setNavActive(navFormsReceipts);
+     setActiveChip("Receipts");
+@@ -16303,6 +16333,11 @@
+     form.addEventListener("input",()=>delete form.dataset.uploadId);
+     const docType=form.elements.document_type;
++    if(initialDocumentType==='Packing Slip'){
++      docType.value=initialDocumentType;
++      form.elements.notes.placeholder='Which parts arrived? Include counts and any missing or damaged items.';
++    }
+     const updateDocType=()=>{
+       const packing=docType.value==="Packing Slip";
++      form.elements.amount.closest('div').hidden=packing;
+       form.elements.amount.required=docType.value==='Receipt';
+       form.elements.amount.value=packing?"0":(form.elements.amount.value==="0"?"":form.elements.amount.value);
+@@ -16325,5 +16360,5 @@
+         const result = await res.json();
+         if (!res.ok) throw new Error(result.detail || `HTTP ${res.status}`);
+-        delete form.dataset.uploadId;feedback.textContent = 'Document saved to Accounting.';
++        delete form.dataset.uploadId;feedback.textContent = docType.value==='Packing Slip'?'Packing slip saved for office review. The office will confirm quantities.':'Document saved to Accounting.';
+         history.replaceChildren();
+         const message=document.createElement('p');message.textContent='Your upload was saved successfully.';history.append(message);
+@@ -17856,4 +17891,6 @@
+     }
+     function profileFields(host, entries){
++      if(activePlatform==='pds' && currentUser?.role==='tech')entries=entries.filter(([label])=>
++        !['Invoice email (AP)','Invoice CC','Bill-to address','Terms','AP email','Billing address'].includes(label));
+       const list=document.createElement('dl');list.className='pds654-details';
+       for(const [label,value] of entries){
+@@ -17876,5 +17913,5 @@
+         directoryEditAction(host,'Edit customer',()=>editCustomer(customer,refresh));
+         directoryHistory(host,'customer',customer);
+-        group('Account & billing');
++        group(activePlatform==='pds' && !pdsDocumentOffice()?'Customer details':'Account & billing');
+         if(activePlatform==='pds'&&['office_admin','office'].includes(currentUser?.role)&&customer.id)documentDelivery.profile(host,customer);
+         if(activePlatform==='pds' && currentUser?.role==='office_admin' && customer.id){
+@@ -17904,5 +17941,5 @@
+           };host.append(button,form);
+         }
+-        addForm('Edit billing',[['invoice_email','Invoice email (AP)','email'],['invoice_cc','Invoice CC'],['billing_address','Bill-to address'],['payment_terms','Terms']],
++        if(activePlatform!=='pds' || pdsDocumentOffice())addForm('Edit billing',[['invoice_email','Invoice email (AP)','email'],['invoice_cc','Invoice CC'],['billing_address','Bill-to address'],['payment_terms','Terms']],
+           data=>apiUpdateCustomer(customer.id,data),data=>{Object.assign(customer,data);drawAccount();},customer);
+         group('Contacts');const people=document.createElement('div');host.append(people);
+@@ -18143,5 +18180,6 @@
+               <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                 <div class="badge">${escapeHtml(a.source || "saved")}</div>
+-                ${isSaved ? `<button class="btn" data-edit> Edit </button><button class="btn" data-delete> Delete </button>` : ""}
++                ${isSaved ? `<button class="btn" data-edit> Edit </button>` : ""}
++                ${isSaved && (activePlatform!=='pds'||pdsDocumentOffice()) ? `<button class="btn" data-delete> Delete </button>` : ""}
+               </div>
+             </div>
+@@ -18193,4 +18231,5 @@
+     body.style.display='none';
+     const cards=header.querySelector('#pdsCustomerCards');cards.style.marginTop='18px';
++    if(activePlatform==='pds' && currentUser?.role==='tech')header.querySelector('#pdsCustomerHubBack').textContent='← Tech Hub';
+     header.querySelector('#pdsCustomerHubBack').onclick=()=>renderEstimatePage();
+     const sectionBack=document.createElement('button');sectionBack.className='btn';sectionBack.type='button';sectionBack.textContent='← Customers & Contacts';sectionBack.style.margin='0 0 12px';sectionBack.style.display='none';root.insertBefore(sectionBack,body);
+@@ -18204,5 +18243,5 @@
+       {icon:'🏢',label:'Customers & Contacts',description:'Customer profiles with their contacts.',open:()=>enter('combined')},
+       {icon:'📍',label:'Addresses',description:'Saved and historical job locations.',open:()=>enter('addresses')},
+-      {icon:'🛠️',label:'Vendors',description:'Subcontractors and service partners.',open:()=>renderPdsServiceVendors()}
++      ...(isOfficeUser()?[{icon:'🛠️',label:'Vendors',description:'Subcontractors and service partners.',open:()=>renderPdsServiceVendors()}]:[])
+     ]);
+     cards.classList.add('pds-directory-cards');if(!document.getElementById('pds-directory-style')){const style=document.createElement('style');style.id='pds-directory-style';style.textContent='.pds-directory-cards{display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr))!important;gap:10px!important}.pds-directory-cards button{min-height:90px!important;padding:12px!important;gap:5px!important}.pds-directory-cards button .hint{font-size:12px!important}@media(max-width:680px){.pds-directory-cards{grid-template-columns:1fr!important}}';document.head.append(style);}
+@@ -18231,5 +18270,5 @@
+     const card = document.createElement("div");
+     card.className = "card";
+-    card.innerHTML = `<h3>Employees / Users</h3><div class="hint">Create employee records for forms and matching login users for Doorks access. Leads can create/edit dispatches and sales leads. Office Admin can manage user credentials.</div>`;
++    card.innerHTML = `<h3>Employees / Users</h3><div class="hint">Create employee records for forms and matching login users for Doorks access. Techs can enter dispatches and sales leads and view job scope. Office staff handle billing. Office Admin manages sign-in and crew settings.</div>`;
+ 
+     const form = document.createElement("div");
+@@ -18241,7 +18280,5 @@
+       <div><div class="label">Role</div>
+         <select class="input" id="e_role">
+-          <option value="tech">Technician</option>
+-          <option value="lead">Lead</option>
+-            <option value="hybrid">Hybrid</option>
++          <option value="tech">Tech</option>
+           <option value="office">Office</option>
+           <option value="office_admin">Office Admin</option>
+@@ -18312,5 +18349,5 @@
+           for(const [id,label] of choices)input.add(new Option(label,id));input.value=value;label.append(input);form.append(label);return input;
+         };
+-        const duty=crewOption('Crew assignment',[['flexible','Solo or crew'],['solo_preferred','Prefer solo'],['partner_required','Always assign with a lead']],profile.crew_preference||'flexible');
++        const duty=crewOption('Crew assignment',[['flexible','Solo or crew'],['solo_preferred','Prefer solo'],['partner_required','Always assign with a crew leader']],profile.crew_preference||'flexible');
+         const priority=crewOption('Dispatch priority',[['standard','Standard'],['preferred','Preferred'],['first','First choice']],profile.dispatch_priority||'standard');
+         const partner=crewOption('Preferred partner',[['','No preference'],...result.partners.map(p=>[p.id,p.name])],profile.partner_id||'');
+@@ -18376,7 +18413,5 @@
+           roleSel.style.maxWidth = "180px";
+           roleSel.innerHTML = `
+-            <option value="tech">Technician</option>
+-            <option value="lead">Lead</option>
+-            <option value="hybrid">Hybrid</option>
++            <option value="tech">Tech</option>
+             <option value="office">Office</option>
+             <option value="office_admin">Office Admin</option>
+@@ -18531,5 +18566,5 @@
+             const nextName = prompt("Employee name:", e.name || "");
+             if (nextName === null) return;
+-            const nextRole = prompt("Employee role (tech, lead, hybrid, office, office_admin):", e.role || "tech");
++            const nextRole = prompt("Employee role (tech, office, office_admin):", e.role || "tech");
+             if (nextRole === null) return;
+             const nextPhone = prompt("Employee phone:", e.phone || "");
+@@ -18695,4 +18730,5 @@
+   // away or saving the estimate/invoice/PO. No generated number is allocated.
+   function pdsQuickRecordEditor(title, fields, onSave, options={}) {
++    fields=fieldDirectoryFields(fields);
+     return new Promise(resolve=>{
+       const backdrop=document.createElement('div');
+@@ -18825,5 +18861,5 @@
+       input.setAttribute('aria-activedescendant',choices[index].id);choices[index].scrollIntoView({block:'nearest'});
+     });
+-    if(['lead','office','office_admin'].includes(currentUser?.role)){
++    if(['tech','office','office_admin'].includes(currentUser?.role)){
+       const add=document.createElement('button');add.type='button';add.className='btn supplier-plus';add.textContent='+';
+       add.title='Add supplier';add.setAttribute('aria-label','Add supplier');
+@@ -18988,5 +19024,5 @@
+       for(const [value,label] of [['part','📦 Part / Product'],['service','🛠️ Service / Subcontractor']]){const opt=document.createElement('option');opt.value=value;opt.textContent=label;select.append(opt);}select.value=defaultType;type.replaceWith(select);
+       // Third option uses the existing supplier quote draft, not a catalog record.
+-      if(['office','office_admin','lead'].includes(String(currentUser?.role||''))){
++      if(['office','office_admin'].includes(String(currentUser?.role||''))){
+         const opt=document.createElement('option');opt.value='supplier_quote';opt.textContent='✉ Supplier Quote Request';select.append(opt);
+         select.addEventListener('change',async()=>{
+@@ -21628,4 +21664,6 @@
+     } : null;
+     window.PdsBusinessMail.mount(workspaceBody,fetchJSON,renderEstimatePage,id,voiceRecording,openAccounting);
++    const back=workspaceBody.querySelector('.pds-mail [data-back]');
++    if(currentUser?.role==='tech' && back)back.textContent='← Tech Hub';
+   }
+   function customerPortalCard() {
+@@ -21760,5 +21798,5 @@
+   }
+   function businessEmailCard(){
+-    return ['office_admin','office','lead'].includes(currentUser?.role) && activePlatform==='pds'
++    return ['office_admin','office','tech'].includes(currentUser?.role) && activePlatform==='pds'
+       ? [{icon:'✉️',label:'Email workspace',description:'Draft with Moses and review sent mail.',open:()=>renderBusinessEmail()}] : [];
+   }
+@@ -21770,5 +21808,5 @@
+       ...(currentUser?.role==='office_admin'?[
+         {icon:'◷',label:'Scheduling rules',description:'Crew capacity, travel and flexible stops.',open:()=>window.PDSOperations.rules('scheduling')},
+-        {icon:'♟',label:'Employee crew profiles',description:'Lead eligibility, preferred partners and dispatch priority.',open:()=>renderEmployeesView()}]:[]),
++        {icon:'♟',label:'Employee crew profiles',description:'Crew leadership, preferred partners and dispatch priority.',open:()=>renderEmployeesView()}]:[]),
+       ...businessEmailCard(),
+       ...(currentUser?.role==='office_admin'?[{icon:'⇄',label:'Document assignments',description:'Invoice owner, door specialties and estimate rotation.',open:()=>{
+@@ -21894,5 +21932,80 @@
+   }
+ 
++  // Independent from the office document builder. Never load prices, raw
++  // documents or download links into the field workspace.
++  function renderTechHub(){
++    setNavActive(primaryEstimateNav);
++    setActiveChip('Field Flow');
++    setWorkspace('Tech Hub');
++    clearWorkspaceActions();
++    const hub=document.createElement('section');
++    hub.className='card pds-office-business-hub';
++    hub.innerHTML=`
++      <h3 style="margin-top:0">Estimates &amp; invoices</h3>
++      <p class="hint">Choose a job to see its scope, parts and quantities. The office handles billing.</p>
++      <form role="search" style="display:flex;gap:8px;flex-wrap:wrap">
++        <input class="input" aria-label="Search job paperwork" type="search" maxlength="160" placeholder="Job, customer, address or document #" style="flex:1 1 180px;min-width:0">
++        <button type="submit" class="btn btn-orange">Search</button>
++      </form>
++      <label style="display:flex;align-items:center;gap:8px;margin-top:12px"><input type="checkbox" name="mine"> Assigned to me</label>
++      <p class="hint" role="status"></p>
++      <div data-tech-results style="max-height:45vh;overflow-y:auto;display:grid;gap:6px"></div>
++      <h3>Field tools</h3>
++      <nav id="pdsBusinessCards" aria-label="Field tools"></nav>`;
++    workspaceBody.replaceChildren(hub);
++    const results=hub.querySelector('[data-tech-results]');
++    const search=hub.querySelector('input[type=search]');
++    const mine=hub.querySelector('[name=mine]');
++    mine.onchange=refresh;
++    const status=hub.querySelector('[role=status]');
++    const identity=window.MosesOffice613.scopeToken();
++    let pending=0;
++    function current(){
++      return hub.isConnected && activePlatform==='pds' && currentUser?.role==='tech' && identity===window.MosesOffice613.scopeToken();
++    }
++    async function refresh(){
++      const version=++pending;
++      const query=search.value.trim();
++      status.textContent='Finding paperwork…';
++      results.replaceChildren();
++      try{
++        const data=await fetchJSON('/documents/field-index?mine='+mine.checked+'&q='+encodeURIComponent(query));
++        if(!current()||version!==pending)return;
++        status.textContent=data.more?'Showing 30 jobs. Search for a more specific match.':data.items.length?(query?'Matching jobs':'Recent jobs with paperwork'):'No matching paperwork. Try a different job or customer.';
++        for(const job of data.items){
++          const btn=document.createElement('button');
++          btn.className='btn';btn.type='button';
++          btn.style.cssText='display:grid;text-align:left;white-space:normal;gap:4px;width:100%;padding:12px;overflow-wrap:anywhere';
++          const title=document.createElement('strong'),site=document.createElement('span'),labels=document.createElement('span');
++          title.textContent=[job.job_number, job.customer].filter(Boolean).join(' · ') || 'Job';
++          site.className='hint';site.textContent=job.address;
++          labels.textContent=job.documents.join(' · ');
++          btn.append(title,site,labels);
++          btn.onclick=()=>{
++            if(current())openDrawer(title.textContent, body=>body.append(renderFieldDocumentScope(job)));
++          };
++          results.append(btn);
++        }
++      }catch(error){
++        if(current() && version===pending)status.textContent='Could not load job paperwork. Select Search to retry.';
++      }
++    }
++    hub.querySelector('form').onsubmit=event=>{event.preventDefault();refresh();};
++    search.addEventListener('search',()=>{if(!search.value)refresh();});
++    makeHubCards(hub.querySelector('nav'),[
++      {icon:'📋',label:'New dispatch',description:'Enter a service request for review.',open:()=>renderCalendarView(null,'Dispatch')},
++      {icon:'📅',label:'My assignments',description:'See scheduled work and forms due.',open:()=>navMyAssignments.click()},
++      {icon:'👥',label:'Customers & Contacts',description:'Find customer sites and contacts.',open:()=>renderCustomersView()},
++      {icon:'🧰',label:'Parts List',description:'Look up parts, stock and technical documents.',open:()=>renderPartsListView()},
++      {icon:'📦',label:'Report a delivery',description:'Upload a packing slip for office review. Include the PO and quantities.',open:()=>renderReceiptsView('Packing Slip')},
++      {icon:'🚪',label:'Door Records',description:'Review door history and details.',open:()=>navDoorLogs.click()},
++      ...businessEmailCard()
++    ]);
++    currentView={refresh};
++    refresh();
++  }
++
+   function renderEstimatePage(startSection) {
++    if(activePlatform==='pds' && currentUser?.role==='tech')return renderTechHub();
+     if(activePlatform==='pds' && !pdsDocumentOffice() && !accessForRole(currentUser?.role).customers)return;
+     setNavActive(primaryEstimateNav);
+@@ -22482,5 +22595,5 @@
+     container.innerHTML=`<div style="max-width:1300px;margin:auto;display:grid;gap:14px">
+       <div class="card" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap"><div><h2 style="margin:0">Purchase Orders</h2><p class="hint">Itemized PO documents and saved purchase-order tickets.</p></div><button class="btn" id="upoBack">← Business Hub</button></div>
+-      <div class="card"><div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px"><h3 style="margin:0">Saved Purchase Orders</h3><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="upoReceiving">Receiving & Inventory</button><button class="btn btn-orange" id="upoNew">+ New Purchase Order</button></div></div><input class="input" id="upoSearch" placeholder="Search PO number, supplier, job, item or status…" style="width:100%;box-sizing:border-box;margin:12px 0"><div id="upoList">Loading…</div></div>
++      <div class="card"><div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px"><h3 style="margin:0">Saved Purchase Orders</h3><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="upoReceiving" disabled>Receiving & Inventory</button><button class="btn btn-orange" id="upoNew" disabled>+ New Purchase Order</button></div></div><input class="input" id="upoSearch" placeholder="Search PO number, supplier, job, item or status…" style="width:100%;box-sizing:border-box;margin:12px 0"><div id="upoList">Loading…</div></div>
+       <section class="card" id="upoEditor" hidden><div style="display:flex;justify-content:space-between;align-items:center"><h3 id="upoEditorTitle">Purchase Order Generator</h3><button class="btn" id="upoClose">Close</button></div><p class="hint">Enter the supplier, delivery details and items. Additional references are optional.</p>
+ 
+@@ -22894,4 +23007,5 @@
+     q('upoReceiving').hidden=!canManagePO;
+     q('upoNew').onclick=()=>{if(canManagePO)edit(null);};
++    q('upoNew').disabled=q('upoReceiving').disabled=!canManagePO;
+ 
+     if(!isPds && canManagePO){const ai=document.createElement('button');ai.className='btn';ai.textContent='✨ AI Intake';ai.onclick=()=>renderBusinessAiIntake(platform,()=>renderUnifiedPurchaseOrders(platform,false,backAction,container));q('upoNew').before(ai);}
+@@ -23656,5 +23770,5 @@
+     const setup=panel('Van setup');
+     const setupControls=document.createElement('div');setupControls.style.cssText=rowStyle;
+-    const person=document.createElement('select');person.className='input';person.style.maxWidth='330px';person.setAttribute('aria-label','Select technician or lead');
++    const person=document.createElement('select');person.className='input';person.style.maxWidth='330px';person.setAttribute('aria-label','Select technician');
+     const existingIds=new Set((state.vans||[]).filter(v=>v.enabled).map(v=>String(v.employee_id)));
+     for(const employee of peopleList){const o=document.createElement('option');o.value=String(employee.id);o.textContent=(employee.name||employee.id)+(existingIds.has(String(employee.id))?' · Existing van':'');person.append(o);}

@@ -8,7 +8,7 @@ import re
 from uuid import uuid4
 
 from fastapi import HTTPException
-from app.services import pds_bill_reading, pds_center_intake, pds_inquiry_reading, sdc_paid_receipts, sdc_spending, statement_review
+from app.services import meta_ad_receipts, pds_bill_reading, pds_center_intake, pds_inquiry_reading, sdc_paid_receipts, sdc_spending, statement_review
 from app.services.pds_supplier_archive import write_guard
 from app.services.mail_filing_review import stop_requested
 
@@ -150,9 +150,14 @@ def auto_expense(req,platform,ident,f,original):
             verify_finance(req,f)
             current,legacy,_=sdc_spending.read_sources(req)
             entries=sdc_spending.canonical_rows(current,legacy,{})[0]
-            peers=[r for r in entries if sdc_paid_receipts.merchant_key(r.get('vendor'))==sdc_paid_receipts.merchant_key(f['vendor'])]
+            peers=[r for r in entries if meta_ad_receipts.expense_key(r.get('vendor'))==meta_ad_receipts.expense_key(f['vendor'])]
             same=[r for r in peers if r.get('reference','').casefold()==f['reference'].casefold()]
             matches=sdc_paid_receipts.matches(req,f,entries)
+            if f.get('meta_transaction'):
+                # Threshold payments can have the same date, amount and card. Only two
+                # individually identified transactions can clear this comparison.
+                separate = meta_ad_receipts.separate_transactions(current, f['reference'])
+                matches = [r for r in matches if r['id'] not in separate]
             if same or matches:
                 if len(matches)==len(same)==1 and matches[0]['exact'] and same[0]['date']==f['date'] and not same[0].get('conflict'):
                     if f.get('po_id') and same[0].get('po_id')!=f['po_id']:
@@ -164,6 +169,8 @@ def auto_expense(req,platform,ident,f,original):
                         return rid,any(r.get('id')==rid and r.get('atlas_ticket_id')==ident for r in current)
                 raise HTTPException(409,'Compare the possible existing expense.')
             data={k:f[k] for k in ('vendor','date','amount','category','reference','payment_method')}
+            if f.get('meta_transaction'):
+                data['description'] = meta_ad_receipts.description(f['reference'])
             data.update(expense_scope='business',request_id='atlas-'+ident)
             record=sdc_spending._write_expense(req,data,None,ident,dict(name='Atlas',id='atlas'),purchase_link=f.get('purchase_link'))['item']
             return record['id'],True
@@ -490,7 +497,20 @@ def finance_result(req,platform,ident,kind,subject,body,sender,files,warnings,*,
     if len(readings)>1:raise HTTPException(422,'Compare the attached documents before filing.')
     if any(stop_requested(text) for text in readings):
         raise HTTPException(422,'Check the filing instructions on the original document before posting.')
-    f=financial_fields(kind,subject,body,sender,'\n'.join(readings),platform=platform)
+    attachment = '\n'.join(readings)
+    ad = meta_ad_receipts.read(subject, body, sender, attachment)
+    if ad:
+        if kind != 'Expense receipt' or (platform == 'sdc' and direct and not meta_ad_receipts.is_sender(sender)):
+            raise HTTPException(422, 'Verify the original Meta sender and expense before filing.')
+        if ad.get('auto_reason'):
+            raise HTTPException(422, ad['auto_reason'])
+        brand, ending, conflict = instrument(ad['payment_method'])
+        f = dict(ad, paid=True, card_brand=brand, card_ending=ending, card_conflict=conflict,
+                 po_number='', bill_reference='')
+        if platform == 'pds':
+            _pds_purchase_evidence(kind, '\n'.join((subject, body, attachment)), f)
+    else:
+        f=financial_fields(kind,subject,body,sender,attachment,platform=platform)
     if platform == 'sdc':
         from app.services.sdc_mail_intake import expense_category
         f['category'] = expense_category('\n'.join((subject, body, *readings)), f.get('category'))
@@ -537,10 +557,13 @@ def process(req,platform,source):
                 files=db.execute('SELECT name,content FROM originals WHERE ticket=? ORDER BY idx',(row['id'],)).fetchall()
                 try:
                     if row['kind']=='Expense receipt':
-                        for other in db.execute("""SELECT id,fields FROM tickets WHERE id<>? AND kind='Expense receipt'
-                            AND state='Review' AND COALESCE(json_extract(fields,'$.auto_intake'),'')!='pending' """,(row['id'],)):
-                            prior=json.loads(other['fields'])
-                            same_merchant=sdc_paid_receipts.merchant_key(fields.get('vendor'))==sdc_paid_receipts.merchant_key(prior.get('vendor'))
+                        historic = meta_ad_receipts.suggestions(db) if fields.get('meta_ad_receipt') else {}
+                        for other in db.execute("""SELECT id,fields,kind FROM tickets WHERE id<>? AND (kind='Expense receipt' OR ?)
+                            AND state='Review' AND COALESCE(json_extract(fields,'$.auto_intake'),'')!='pending' """,(row['id'], bool(historic))):
+                            if other['kind'] != 'Expense receipt' and other['id'] not in historic:
+                                continue
+                            prior=historic.get(other['id']) or json.loads(other['fields'])
+                            same_merchant=meta_ad_receipts.expense_key(fields.get('vendor'))==meta_ad_receipts.expense_key(prior.get('vendor'))
                             same_ref=bool(fields.get('reference') and str(prior.get('reference','')).casefold()==str(fields['reference']).casefold())
                             same_charge=bool(fields.get('date') and fields['date']==prior.get('date') and fields.get('amount') and statement_review.cents(fields['amount'])==statement_review.cents(prior.get('amount')))
                             if fields.get('vendor') and same_merchant and (same_ref or same_charge):

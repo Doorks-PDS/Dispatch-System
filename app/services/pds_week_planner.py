@@ -81,6 +81,37 @@ def area_of(job):
     return str(city or (zipcode[1] if zipcode else "")).strip().casefold()
 
 
+WEEKDAYS = ('monday','tuesday','wednesday','thursday','friday','saturday','sunday')
+_DAY = r"(?:"+"|".join(WEEKDAYS)+r")s?\b"
+_DAYS = _DAY+r"(?:\s*(?:(?:,\s*)?(?:or|and|through|thru|to)|,|/|[-–])\s*"+_DAY+r")*"
+_AVAILABILITY = re.compile(
+    r"\b(?P<condition>not available|unavailable|closed|avoid|except|no visits|no access|cannot (?:do|meet|schedule)|"
+    r"can['’]t (?:do|meet|schedule)|do not schedule|don['’]t schedule|only available|available|only on|"
+    r"can only (?:do|meet)|schedule (?:only )?(?:for|on))\s+(?:on\s+)?(?P<days>"+_DAYS+r")", re.I)
+_BLOCKED = re.compile(r"not |unavailable|closed|avoid|except|no |cannot|can['’]t|do not|don['’]t",re.I)
+
+
+def weekday_constraints(job):
+    """Distinguish 'not available Monday' from 'available Monday' in office notes."""
+    note='\n'.join(str(job.get(k) or '') for k in ('description','job_notes','office_notes'))
+    allowed, blocked = set(), set()
+    for match in _AVAILABILITY.finditer(note):
+        days = match['days'].casefold()
+        target = blocked if _BLOCKED.match(match['condition']) else allowed
+        previous = None
+        for found in re.finditer(_DAY, days):
+            name=found[0].removesuffix('s')
+            if previous and re.search(r'through|thru|to|[-–]', days[previous.end():found.start()]):
+                start=WEEKDAYS.index(previous[0].removesuffix('s'))
+                for n in range((WEEKDAYS.index(name)-start)%7):
+                    target.add(WEEKDAYS[(start+n)%7])
+            target.add(name)
+            previous=found
+    if not allowed and not blocked:
+        return None
+    return (allowed or set(WEEKDAYS)) - blocked
+
+
 def propose(jobs, people, prefs, profiles, days, away, flex_count=2, rules=None):
     rules=rules or settings.Rules().model_dump()
     areas=defaultdict(set)
@@ -126,12 +157,7 @@ def propose(jobs, people, prefs, profiles, days, away, flex_count=2, rules=None)
     def urgent(job):
         return bool(job.get('emergency') or str(job.get('priority') or '').lower() in {'emergency','urgent'}
                     or re.search(r'\b(?:emergency|urgent)\b',str(job.get('description') or ''),re.I))
-    def allowed_weekdays(job):
-        note=' '.join(str(job.get(k) or '') for k in ('description','job_notes','office_notes'))
-        weekdays='monday|tuesday|wednesday|thursday|friday|saturday|sunday'
-        match=re.search(r'\b(?:only available|available|only on|can only (?:do|meet)|schedule (?:only )?(?:for|on))\s+(?:on\s+)?((?:'+weekdays+r')(?:(?:\s*(?:,|or|and|/)\s*)(?:'+weekdays+r'))*)\b',note,re.I)
-        return set(re.findall(weekdays,match[1].lower())) if match else set()
-    flexible=sorted((v for v in pending if v[2]==1 and v[3]<=2 and not urgent(v[0]) and not allowed_weekdays(v[0])),
+    flexible=sorted((v for v in pending if v[2]==1 and v[3]<=2 and not urgent(v[0]) and weekday_constraints(v[0]) is None),
                     key=lambda v:(v[0].get('kind')!='sales_lead',v[3],str(v[0].get('created_at',''))),reverse=False)
     hold={v[0]['id'] for v in flexible[:min(flex_count,max(0,len(pending)-2))]}
     held=[]
@@ -143,7 +169,7 @@ def propose(jobs, people, prefs, profiles, days, away, flex_count=2, rules=None)
             held.append(dict(job=job['id'],label=label))
             continue
         area=area_of(job)
-        weekdays=allowed_weekdays(job)
+        weekdays=weekday_constraints(job)
         skills=[*pds_trade_terms.families(scope),*(s for s,pat in ranks.WORK_SKILLS.items() if re.search(pat,scope,re.I))]
         other_dates={visit.get('date') for visit in job.get('schedule_visits') or []}
         def day_rank(day):
@@ -154,7 +180,7 @@ def propose(jobs, people, prefs, profiles, days, away, flex_count=2, rules=None)
                     rules['group_locations'] and bool(area) and not near,day)
         ordered_days=days if urgent(job) else sorted(days,key=day_rank)
         for day in ordered_days:
-            if day in other_dates or (weekdays and date.fromisoformat(day).strftime('%A').lower() not in weekdays):continue
+            if day in other_dates or (weekdays is not None and date.fromisoformat(day).strftime('%A').lower() not in weekdays):continue
             available=[p['id'] for p in people if p['id'] not in away[day] and fits(capacity[day,p['id']],hours,rules)]
             profile=lambda uid:profiles.get(uid,{})
             def merit(uid):
@@ -194,10 +220,13 @@ def propose(jobs, people, prefs, profiles, days, away, flex_count=2, rules=None)
             lead_visits[lead] += 1
             for uid in ids:totals[uid]+=occupied(hours,rules)
             rows.append(dict(job=job['id'],scope=scope[:300],updated=job.get('updated_at',''),label=label,
-                             day=day,staff=ids,hours=hours,area=area,stop=order,minimum_staff=size,other_dates=sorted(d for d in days if d in other_dates or (weekdays and date.fromisoformat(d).strftime('%A').lower() not in weekdays)),reason=reason))
+                             day=day,staff=ids,hours=hours,area=area,stop=order,minimum_staff=size,other_dates=sorted(d for d in days if d in other_dates or (weekdays is not None and date.fromisoformat(d).strftime('%A').lower() not in weekdays)),reason=reason))
             break
         else:
-            why='Needs a multi-day plan' if hours>8 else 'No available crew fits this week'
+            if weekdays is not None and not any(WEEKDAYS[date.fromisoformat(day).weekday()] in weekdays for day in days):
+                why='No working day matches the site’s availability'
+            else:
+                why='Needs a multi-day plan' if hours>8 else 'No available crew fits this week'
             unplaced.append(dict(job=job['id'],label=label,reason=why,hours=hours,minimum_staff=size))
     rows.sort(key=lambda row:row['day'])
     return dict(days=days,rows=rows,staff=staff,reserved=baseline,away={d:sorted(a) for d,a in away.items()},unplaced=unplaced,held=held,flex_count=flex_count,rules=rules,booked_order=booked_order)
@@ -217,7 +246,7 @@ def build(request, monday, jobs, flex_count=None):
     for day in days:
         names={r['employee_name'].strip().casefold() for r in request.app.state.timeoff_store.list_items(status='approved',calendar_range=(day,day),limit=100000)}
         away[day]={p['id'] for p in people if p['name'].strip().casefold() in names}
-    profiles=crew.profiles(people,request.app.state.employees_store.list())
+    profiles=crew.profiles(people,request.app.state.employees_store.list(), request.app.state)
     from app.services.pds_desktop_items import line_identity
     docs=defaultdict(list)
     for doc in request.app.state.documents_store.list_indexed_documents():

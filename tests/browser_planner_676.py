@@ -1,6 +1,6 @@
 """Exercise parts cards, office assignments, and spoken weekend moves on a disposable PDS server."""
 from datetime import datetime, timezone
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 from browser_calendar_664 import SERVER as BASE
 from browser_moses_office_662 import run_fixture
 
@@ -10,7 +10,7 @@ moses_schedule_lookup.office_today=lambda:date(2026,12,4)
 s.users_store.create_user(username='victoriafixture',email='victoria@example.test',name='Victoria Williamson',role='office',password='localtest-only-662',pin='8341',active=True)
 for name,kind in [('Counter Hardware','dispatch'),('Parts Pickup Lead','sales_lead')]:
  job(name,'19 Test Road','2026-12-02',kind,status='Parts on Order')
-job('Lilac Foods','23 Test Road','2026-12-12','sales_lead')
+job('Lilac Foods','23 Test Road','2026-12-12','sales_lead',status='Scheduled')
 uvicorn.run(""")
 
 
@@ -33,8 +33,11 @@ def check(base, chrome, screenshots):
                 back=card.get_by_role('button',name=button)
                 moses=card.get_by_role('button',name='Moses Quick Read')
                 back.wait_for()
-                assert abs(back.bounding_box()['y']-moses.bounding_box()['y'])<2
-                assert not card.get_by_role('button',name='Schedule',exact=True).count()
+                # The read action is above the separate reopen action and age footer.
+                expect(moses).to_be_visible()
+                assert moses.bounding_box()['y']+moses.bounding_box()['height']<=back.bounding_box()['y']+1
+                assert card.evaluate('e=>e.scrollWidth<=e.clientWidth+2'), (width,card.evaluate("e=>[e.scrollWidth,e.clientWidth,[...e.children].map(c=>[c.className,c.scrollWidth,c.clientWidth])]"))
+                expect(card.get_by_role('button',name='Schedule',exact=True)).to_have_count(0)
         card=rail.locator('article').filter(has_text='Parts Pickup Lead')
         with page.expect_response(lambda r:'/quick-read' in r.url):
             card.get_by_role('button',name='Moses Quick Read').click()

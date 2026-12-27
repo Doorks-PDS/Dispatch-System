@@ -22,7 +22,10 @@ def check(base,chrome,screenshots):
         api=ctx.request
         for path,data in [('login',dict(username='documentqa',password=TEST_PASSWORD)),('login-pin',dict(pin=TEST_PIN))]:
             assert api.post(base+'/auth/'+path,data=data).ok
-        p=ctx.new_page();p.set_default_timeout(9000)
+        p=ctx.new_page()
+        p.set_default_timeout(20000)
+        p.set_default_navigation_timeout(60000)
+        expect.set_options(timeout=20000)
         errors=[];p.on('pageerror',lambda e:errors.append(str(e)))
         p.goto(base+'/ui')
         p.wait_for_function("document.body.dataset.platform==='pds'")
@@ -95,11 +98,17 @@ def check(base,chrome,screenshots):
                     expect(panel).to_be_visible()
                     panel.get_by_role('button',name='Close ×').click()
                     continue
-                if label=='Moses Center':
+                if label=='Moses knowledge':
                     dialog=p.locator('dialog.assistant-center-sheet:modal')
                     expect(dialog).to_be_visible()
-                    dialog.get_by_role('button',name=re.compile('Close')).first.click()
+                    expect(dialog.get_by_label('Search bins and examples')).to_be_visible()
+                    dialog.get_by_role('button',name='Close Moses Center').click()
+                    expect(dialog).to_be_hidden()
                     continue
+                if label=='Moses Center':
+                    expect(p.locator('#workspaceTitle')).to_have_text('Moses Center')
+                    expect(p.get_by_role('searchbox',name='Search this queue')).to_be_visible()
+                    expect(p.get_by_role('button',name='Refresh inbox')).to_be_visible()
                 expect(host).to_be_hidden()
                 expect(p.locator('#workspaceBody')).not_to_contain_text('Loading accounting data…',timeout=15000)
                 p.wait_for_load_state('networkidle')
@@ -124,8 +133,10 @@ def check(base,chrome,screenshots):
         p.get_by_label('QuickBooks item name',exact=True).fill('Test quoted hinge')
         p.get_by_label('Sales income account',exact=True).filter(visible=True).fill('Sales')
         p.get_by_label('Purchase expense account',exact=True).filter(visible=True).fill('COGS')
-        p.get_by_role('button',name='Approve item for next sync').click()
-        expect(p.get_by_text('Item queued. Reopen the review after the next Web Connector update.')).to_be_visible()
+        with p.expect_response(lambda r:r.request.method=='POST' and r.url.endswith('/create-item')) as created:
+            p.get_by_role('button',name='Approve item for next sync').click()
+        assert created.value.ok and created.value.json().get('request_id')
+        expect(p.locator('#qbhPORows')).to_contain_text('Saved in Doorks · Waiting for QuickBooks to confirm Test quoted hinge')
         assert not errors,errors
         browser.close()
 

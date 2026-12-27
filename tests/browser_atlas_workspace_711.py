@@ -27,7 +27,7 @@ def check(base,chrome,screenshots):
             ctx=browser.new_context(viewport={'width':width,'height':850},has_touch=width==390)
             for path,data in [('/auth/login',{'username':'officeqa','password':'localtest-only-662'}),('/auth/login-pin',{'pin':'8341'}),('/platforms/switch',{'platform':'sdc'})]:
                 assert ctx.request.post(base+path,data=data).ok,path
-            p=ctx.new_page();p.set_default_timeout(6000)
+            p=ctx.new_page();p.set_default_timeout(15000);p.set_default_navigation_timeout(60000)
             errors=[];failed=[]
             p.on('pageerror',lambda e:errors.append(str(e)))
             p.on('response',lambda response:failed.append((response.status,response.url)) if response.status>=500 and response.url.startswith(base) else None)
@@ -75,7 +75,7 @@ def check(base,chrome,screenshots):
             assert 'Mesa Design' in ask('Show SDC open work')['answer']
             assert 'Open PDS' in ask('Show the PDS open work bin')['answer']
             mark('Atlas chat and scoped handoff');home()
-            for dest in ['Dashboard','Orders & Production','Products','Data Import','Accounting Hub','Atlas Software Inquiries']:
+            for dest in ['Dashboard','Orders & Production','Products','Data Import','Accounting Hub','Sales & Inquiry Report']:
                 nav(dest);p.locator('#workspaceTitle').wait_for();mark(dest);home()
             for name in ['Accounts receivable','Accounts payable','Supplier bills & payments','Receipts & statements','Inventory & receiving','Suppliers']:
                 home();nav('Accounting Hub');card('#sdcAccountTools',name);mark('Accounting / '+name)

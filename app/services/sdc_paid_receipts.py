@@ -213,7 +213,9 @@ def refresh_pending(req, db):
         groups.setdefault(parent,[]).append(row)
     for parent,rows in groups.items():
         first=rows[0]
-        facts=payment(first['subject'],first['body'],first['sender'])
+        # The ad reader already compared paid totals, dates, references and holds.
+        # A generic receipt-from label must not overwrite the transaction ID.
+        facts={} if json.loads(first['fields']).get('meta_ad_receipt') else payment(first['subject'],first['body'],first['sender'])
         split_packet=' · ' in first['subject'] and any(db.execute('SELECT 1 FROM tickets WHERE source=?',(parent+':1',)))
         primary=first if len(rows)==1 and not split_packet else None
         if facts and len(rows)==2:
@@ -254,15 +256,16 @@ def merchant_key(name):
 
 
 def matches(req, fields, entries=None):
+    from app.services.meta_ad_receipts import expense_key
     value=sdc_spending.money(str(fields.get('amount','')).replace(',',''))
-    vendor=merchant_key(fields.get('vendor'))
+    vendor=expense_key(fields.get('vendor'))
     if not vendor or value is None:
         return []
     if entries is None:
         entries=sdc_spending.overview(req,period='all')['items']
     result=[]
     for r in entries:
-        saved=merchant_key(r.get('vendor'))
+        saved=expense_key(r.get('vendor'))
         if not saved or sdc_spending.money(r.get('amount'))!=value:
             continue
         ref=str(fields.get('reference') or '').strip().casefold()

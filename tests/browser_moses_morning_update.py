@@ -14,7 +14,7 @@ class Clock(datetime):
     def now(cls,tz=None):
         return datetime(2026,12,17,17,tzinfo=timezone.utc).astimezone(tz)
 center.datetime=Clock
-request=SimpleNamespace(app=app)
+request=SimpleNamespace(app=app,state=SimpleNamespace())
 path,_=orders._paths(request)
 orders._write(path,[dict(id='a',po_number='PO-201',status='Ordered',supplier='Test Co')])
 for i,(subject,body) in enumerate([

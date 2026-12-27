@@ -26,9 +26,11 @@ def test_learning_help_keeps_only_public_selections(shop,language):
     for product in REG['products']:
         contact=unescape(shop.get('/software/contact',params={
             'topic':'Atlas Learning','locale':locale,'product':product['id']}).text)
-        assert '<option>Atlas Learning</option>' in contact
+        assert '<option selected>Atlas Learning</option>' in contact
+        assert '<input name="company" required' not in contact
         expected='' if product.get('salesChannel')=='inquiry' else product['name']+' · '+language['native']
         assert f'data-learning-note="{expected}"' in contact
+        assert contact.split('<textarea name="notes"',1)[1].split('>',1)[1].split('</textarea>',1)[0].strip()==expected
     for course in REG['courses']:
         if course.get('salesChannel')!='inquiry':
             assert course['durationLabel'] in html
@@ -44,3 +46,8 @@ def test_install_status_and_unsupported_inquiry(shop,tmp_path,monkeypatch):
     assert shop.get('/api/atlas-learning/catalog').json()['translatedCourses']
     html=shop.get('/software/contact',params={'topic':'Atlas Learning','product':'unknown-805'}).text
     assert 'unknown-805' not in html
+    html=shop.get('/software/contact',params={'topic':'On-site AI training','product':'teams'}).text
+    assert '<option selected>On-site AI training</option>' in html
+    assert '<input name="company" required' in html
+    assert 'Complete Business AI' not in html
+    assert 'unknown-805' not in shop.get('/software/contact',params={'topic':'unknown-805'}).text

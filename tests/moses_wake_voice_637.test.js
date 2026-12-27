@@ -3,7 +3,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs'), vm=require('node:vm'), path=require('node:path');
 const source=fs.readFileSync(path.join(__dirname,'../static/moses_wake_voice.js'),'utf8');
 const settle=()=>new Promise(resolve=>setImmediate(resolve));
-function fixture({platform="pds",native=true,check=async()=>'available', field=false,confirmReview}={}) {
+function fixture({platform="pds",native=true,check=async()=>'available', field=false,confirmReview,office=false}={}) {
   class El extends EventTarget {
     constructor(){super();this.children=[];this.attrs={};}
     append(...items){this.children.push(...items);}
@@ -26,9 +26,22 @@ function fixture({platform="pds",native=true,check=async()=>'available', field=f
   mic.isConnected=true;mic.closest=()=>null;mic.getClientRects=()=>[{}];area.value='';
   action.click=()=>action.dispatchEvent(new Event('click'));
   let actions=0;action.addEventListener('click',()=>{actions++;});
-  vm.runInNewContext(source,{window,document,MutationObserver:class {observe(){}},Date,Promise,Event,setTimeout:f=>{timers.set(++counter,f);return counter;},clearTimeout:id=>timers.delete(id)});
+  let observer, observerOptions,role='office_admin',signedIn=true;
+  if(office){
+    document.getElementById=document.querySelector=()=>null;
+    document.querySelectorAll=()=>[];
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../static/moses_office_613.js'),'utf8'),
+      {window,document,MutationObserver:class {observe(){}}});
+    window.MosesOffice613.attach({role:()=>role,userId:()=>account});
+  }
+  class MutationObserver {
+    constructor(callback){observer=callback;}
+    observe(body,options){observerOptions=options;}
+  }
+  vm.runInNewContext(source,{window,document,MutationObserver,Date,Promise,Event,setTimeout:f=>{timers.set(++counter,f);return counter;},clearTimeout:id=>timers.delete(id)});
   if(field) window.MosesWakeVoice.bind({button:mic,textarea:area,action,status});
-  const handle=window.MosesWakeVoice.mount({host,dock,allowed:()=>true,scope:()=>account,context:()=>version,
+  const scope=()=>office?window.MosesOffice613.scopeToken():account;
+  const handle=window.MosesWakeVoice.mount({host,dock,allowed:()=>signedIn,scope,context:()=>version,
     confirmReview,defaultField:()=>field?area:null,busy:()=>working,submit:async m=>{posted.push(m);}});
   const [toggle,hint]=host.children,[indicator]=dock.children;
   const feed=(...parts)=>{
@@ -39,8 +52,46 @@ function fixture({platform="pds",native=true,check=async()=>'available', field=f
   };
   return {opened,posted,toggle,hint,indicator,feed,handle,window,document,mic,area,action,actions:()=>actions,hold:dock.children[1],sendDraft:dock.children[2],
     tick:()=>{const next=Array.from(timers.values());timers.clear();next.forEach(f=>f());},
+    scope,changeRole:()=>{role='tech';},logout:()=>{signedIn=false;},
+    navigate(...platforms){
+      const records=platforms.map(value=>{
+        const oldValue=observerOptions.attributeOldValue?document.body.dataset.platform:null;
+        document.body.dataset.platform=value;
+        return {oldValue};
+      });
+      observer(records);
+    },
     account:()=>{account='other';},change:()=>{version='2';},occupied:()=>{working=true;}};
 }
+
+test('wake stays enabled across same-platform pages and revokes on role, account, workspace or logout',async()=>{
+  for(const why of ['platform','roundtrip','account','role','logout']){
+    const f=fixture({office:true});
+    const token=f.scope();
+    assert.equal(token.split(':').at(-1),'office');
+    await f.toggle.onclick();
+    f.navigate('pds','pds');
+    const rec=f.feed('Hey Moses, prepare a visit.');
+    assert.equal(f.toggle.attrs['aria-checked'],'true');
+    assert.equal(rec.aborted,undefined);
+    if(why==='platform')f.navigate('sdc');
+    if(why==='roundtrip')f.navigate('sdc','pds');
+    if(why==='account')f.account();
+    if(why==='role'){
+      f.changeRole();
+      assert.notEqual(f.scope(),token);
+      assert.equal(f.scope().split(':').at(-1),'office');
+    }
+    if(why==='logout')f.logout();
+    f.handle.sync();
+    assert.ok(rec.aborted,why);
+    assert.equal(f.toggle.attrs['aria-checked'],'false');
+    f.tick();
+    f.feed('Moses send message');
+    assert.equal(f.opened.length,1);
+    assert.deepEqual(f.posted,[]);
+  }
+});
 
 test('off initially, locally wake, keep embedded send request, submit exactly at Moses send chat',async()=>{
   const f=fixture();assert.equal(f.opened.length,0);await f.toggle.onclick();

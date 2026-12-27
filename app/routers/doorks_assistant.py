@@ -116,14 +116,17 @@ async def atlas_public_chat(payload: AtlasPublicQuestion, request: Request):
         hits.append(now)
         _atlas_chat_hits[who] = hits
         _atlas_chat_global[day] = total + 1
-    asks_about_a_visit = re.search(
-        r'\b(?:workshops?|(?:do|can) you travel|travel to (?:our|my|us)|come to (?:our|my) office)\b', payload.message, re.I
-    ) or (re.search(r'\b(?:on[- ]?site|in[- ]person)\b', payload.message, re.I)
-          and re.search(r'\b(?:train(?:ing|ers?)?|teach|classes|sessions?)\b', payload.message, re.I))
-    if asks_about_a_visit:
-        return {'answer': 'Yes. Atlas travels to your workplace for hands-on AI training. We tailor the session to tasks such as customer replies, meeting follow-ups and reviewing AI output. Choose “Ask about a workshop” and share your city, team size and goals so we can discuss dates, travel and pricing.', 'scope': 'public_product_only'}
-    if re.search(r'\b(?:courses?|training|atlas learning|AI101|SCORM)\b',payload.message,re.I):
-        return {'answer':'Atlas Learning offers six self-paced business AI courses, three bundles and a free sample lesson. Topics include prompting, privacy, research and workflow design. We also travel to offices for hands-on team workshops. See the Learning section for courses or choose “Ask about a workshop” to discuss a visit.', 'scope':'public_product_only'}
+    message = payload.message
+    in_person = (re.search(r'\b(?:(?:do|can) you travel|travel to (?:our|my|us)|come to (?:our|my) office)\b', message, re.I)
+                 or re.search(r'\b(?:on[- ]?site|in[- ]person|at (?:my|our) office)\b', message, re.I)
+                 and re.search(r'\b(?:workshops?|train(?:ing|ers?)?|teach|classes|sessions?)\b', message, re.I))
+    pilot = re.search(r'\b(?:pilot plan|plan (?:a|an|my|our) (?:AI )?pilot)\b', message, re.I)
+    if in_person:
+        return {'answer':'Yes. Atlas travels to your workplace for hands-on AI training. Choose “Ask about a workshop” and share your city, team size and goals so we can discuss dates, travel and pricing.', 'learning':'visit','scope':'public_product_only'}
+    if pilot or re.search(r'\b(?:business AI in practice|workshops?)\b',message,re.I):
+        return {'answer':'Try Business AI in Practice free online in 11 languages without signing in. Work through market research, sales and onboarding, then build a pilot plan with a reviewer and a way to measure results. For on-site training, choose “Ask about a workshop”.', 'learning':'plan' if pilot else 'workshop', 'scope':'public_product_only'}
+    if re.search(r'\b(?:courses?|training|atlas learning|AI101|SCORM)\b',message,re.I):
+        return {'answer':'Atlas Learning offers six self-paced business AI courses, three bundles and a free sample lesson. Try the free online Business AI in Practice workshop in 11 languages or choose “Ask about a workshop” for on-site training.', 'learning':'courses','scope':'public_product_only'}
     if _atlas_public_pricing_question(payload.message):
         return {'answer': _ATLAS_CUSTOM_INQUIRY_GUIDANCE, 'scope': 'public_product_only'}
     # Never send business records, secrets, private user sessions or file contents.
@@ -1867,12 +1870,21 @@ def _reviewed_chat(payload,request):
     started=monotonic()
     request.state.conversation_turn=payload.saved_turn or getattr(payload.task_context,"turn","")
     workspace=request.session.get("active_platform")
+    if workspace in ("pds","sdc") and (payload.saved_thread or getattr(payload.task_context,"thread","")):
+        # A simulated caller can mention a quote, an address or a service request.
+        # Keep the rehearsal out of the production draft and routing handlers.
+        from app.services.reception_chat import handle as rehearsal
+        if result := rehearsal(request,payload,workspace,practice_only=True):
+            return result
     if workspace=="sdc":
         from app.services import sdc_workspace_navigation
         if result := sdc_workspace_navigation.handle(request,payload):
             return result
     from app.services import assistant_dialogue
     if result := assistant_dialogue.research_turn(request,payload,workspace):
+        return result
+    from app.services import office_mail_health
+    if result := office_mail_health.chat(request,payload,workspace):
         return result
     from app.services import pds_employee_status
     if result := pds_employee_status.chat(request,payload):
@@ -2120,7 +2132,7 @@ def chat(payload: Message, request: Request):
             return {**result, 'workspace':'pds', 'read_only':True, 'navigation':[]}
     request.state.moses_ticket_candidates = {}
     result = _chat_answer(payload, request, platform)
-    if (platform == 'pds' and request.state.auth_role in {'office', 'office_admin', 'lead'}
+    if (platform == 'pds' and request.state.auth_role in {'office', 'office_admin'}
             and not result.get('matches') and not result.get('queue_cards')):
         selected = getattr(request.state, 'moses_job_context', {})
         if selected.get('verified'):
@@ -2173,7 +2185,7 @@ def _chat_answer(payload, request, platform):
     # Verified PDS business-record lookups and an explicit UNSENT email proposal.
     # Bypass the generic model fallback for these narrow intents so Moses never
     # claims it cannot access the inventory or estimate scopes it already has.
-    if platform == 'pds' and getattr(request.state, 'auth_role', None) in ('office_admin', 'office', 'lead'):
+    if platform == 'pds' and getattr(request.state, 'auth_role', None) in ('office_admin', 'office'):
         # When the guarded SDK agent is ready, let it interpret the request first.
         # Retain deterministic shortcuts for staff and offline/model-unavailable use.
         from app.services.moses_agent import readiness as _moses_chat_readiness
@@ -2194,9 +2206,9 @@ def _chat_answer(payload, request, platform):
         found=technical_bins.lookup(request,text,payload.history)
         if found:
             return {"workspace":platform,"matches":[],"navigation":[],**found}
-    # Staff and leads: natural-language insight without privileged tool execution.
+    # Office staff: natural-language insight without privileged tool execution.
     # A failed read-only AI call falls through to the existing deterministic search.
-    if platform == 'pds' and getattr(request.state, 'auth_role', None) in ('office','lead'):
+    if platform == 'pds' and getattr(request.state, 'auth_role', None) == 'office':
         try:
             from app.services.moses_agent import readiness, read_only_recovery
             if readiness('pds')['ready_for_live_check']:
@@ -2330,7 +2342,7 @@ def _chat_answer(payload, request, platform):
                     'job_proposals': request.state.moses_job_proposals}
     # Record lookup is restricted to office admins; technicians receive generic help.
     role=str(getattr(request.state,'auth_role',''))
-    can_search=role in ('office_admin','office','lead') if platform=='pds' else role=='office_admin'
+    can_search=role in ('office_admin','office') if platform=='pds' else role=='office_admin'
     matches=[]
     query=text.lower()
     # Deterministic PDS quote triage: run against saved forms, not model guesses.
@@ -3204,3 +3216,14 @@ def request_estimate_revision(payload:FieldEstimateRequest,request:Request):
     msg=center.Input(sender=user.get('email') or user['id'],subject='Review estimate '+str(doc.get('number') or ''),body=instruction)
     ident=center.store(request,msg,'revision-'+key,estimate=doc)
     return {'id':ident}
+
+
+@router.get('/{platform}/center-delivery')
+def center_delivery(platform: Literal['pds','sdc'], request: Request, case_id: str = ""):
+    from fastapi.responses import JSONResponse
+    from app.services import office_mail_health
+    if allowed(request)!=platform:
+        raise HTTPException(403,'Open the correct workspace to check delivery.')
+    result = (office_mail_health.delivery(request,platform,case_id) if case_id else
+              office_mail_health.chat(request,Message(message="Check email delivery"),platform))
+    return JSONResponse(result,headers={"Cache-Control":"no-store"})

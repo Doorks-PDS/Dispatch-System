@@ -41,7 +41,9 @@ def printed_text(raw, mime):
                     pages=sorted(prefix.parent.glob("page-*.pgm"))
                 lines=[]
                 for page in pages:
-                    result=subprocess.run(["tesseract",str(page),"stdout","--psm","6"],capture_output=True,timeout=6,check=True)
+                    result=subprocess.run(["tesseract",str(page),"stdout","--psm","6"],
+                                          env={"OMP_THREAD_LIMIT":"1", **os.environ},
+                                          capture_output=True,timeout=6,check=True)
                     lines.append(result.stdout.decode("utf-8",errors="replace")[:12000].strip())
                 text="\n".join(lines).strip()
                 if text:

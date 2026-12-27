@@ -20,7 +20,7 @@ def check(base,chrome,screenshots):
         drawer.get_by_role('button',name='Scheduler',exact=True).click()
         drawer.get_by_text('Technician preferences',exact=True).click()
         drawer.get_by_role('button',name='Avery Field · tech').click()
-        drawer.get_by_role('button',name='Morgan Field · lead').click()
+        drawer.get_by_role('button',name='Morgan Field · tech').click()
         drawer.get_by_label('Required staffing').select_option('crew')
         drawer.get_by_label('Total people including lead').fill('3')
         drawer.get_by_role('button',name='Save preferences').click()

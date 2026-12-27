@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 from fastapi import HTTPException
 
 from app.services.file_transaction import file_transaction
-from app.services.pds_roles import ACCOUNT_ROLES
+from app.services.pds_roles import STAFF_ROLES
 from app.services.pds_staff_email_613 import _locked_store, _read_store
 from app.services.pds_visit_slot import scheduled_visits
 
@@ -99,7 +99,7 @@ def _match(rows, users, name, actor):
             or mail and mail==_key(actor.get('email'))):
         raise HTTPException(409,'You cannot change your own employee status here.')
     for record in (emp,login):
-        if record and (record.get('role') not in ACCOUNT_ROLES or record.get('role')=='office_admin'
+        if record and (record.get('role') not in STAFF_ROLES or record.get('role')=='office_admin'
                 or record.get('deleted_at') or record.get('archived') or record.get('archived_at')
                 or record.get('intake_complete') is False or record.get('staff_intake_id') and not record.get('intake_complete')
                 or not isinstance(record.get('active',True),bool)):

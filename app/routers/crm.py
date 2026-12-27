@@ -5,6 +5,7 @@ from typing import Optional
 from fastapi import APIRouter, Header, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from app.services.directory_history import visible_row
+from app.services.pds_roles import can_view_prices
 
 router = APIRouter(prefix="/crm", tags=["crm"])
 
@@ -53,11 +54,23 @@ def _pds_intake(request, x_api_key):
     return _store(request)
 
 
+def _customer_input(request, payload, role=None, *, updating=False):
+    values = payload.model_dump(exclude_unset=updating)
+    if can_view_prices(request, role):
+        return values
+    # Empty fields in an old editor must not clear hidden billing details.
+    for key in ("invoice_email", "invoice_cc", "billing_address", "payment_terms"):
+        if key in values and (updating or values[key]):
+            raise HTTPException(403, "Office access is required to change customer billing.")
+        values.pop(key, None)
+    return values
+
+
 @router.post("/intake/customer")
 def intake_customer(request: Request, payload: CustomerCreate, x_api_key: Optional[str] = Header(default=None)):
     store = _pds_intake(request, x_api_key)
     try:
-        return {"item": visible_row(request, store.intake_customer(payload.model_dump()))}
+        return {"item": visible_row(request, store.intake_customer(_customer_input(request, payload)))}
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
 
@@ -85,7 +98,7 @@ def list_customers(request: Request, x_api_key: Optional[str] = Header(default=N
 def create_customer(request: Request, payload: CustomerCreate, x_api_key: Optional[str] = Header(default=None)):
     role = _require(request, x_api_key)
     try:
-        item = _store(request).create_customer(payload.dict())
+        item = _store(request).create_customer(_customer_input(request, payload, role))
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     return {"ok": True, "item": visible_row(request, item, role)}
@@ -95,7 +108,7 @@ def create_customer(request: Request, payload: CustomerCreate, x_api_key: Option
 def update_customer(request: Request, item_id: str, payload: CustomerCreate, x_api_key: Optional[str] = Header(default=None)):
     role = _require(request, x_api_key)
     try:
-        item = _store(request).update_customer(item_id, payload.model_dump(exclude_unset=True))
+        item = _store(request).update_customer(item_id, _customer_input(request, payload, role, updating=True))
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
     return {"ok": True, "item": visible_row(request, item, role)}
@@ -127,7 +140,7 @@ def create_contact(request: Request, payload: ContactCreate, x_api_key: Optional
 def update_contact(request: Request, item_id: str, payload: ContactCreate, x_api_key: Optional[str] = Header(default=None)):
     role = _require(request, x_api_key)
     try:
-        item = _store(request).update_contact(item_id, payload.dict())
+        item = _store(request).update_contact(item_id, payload.model_dump(exclude_unset=True))
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
     return {"ok": True, "item": visible_row(request, item, role)}

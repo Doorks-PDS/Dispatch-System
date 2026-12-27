@@ -26,7 +26,7 @@ async def extract(request: Request, file: Optional[UploadFile] = File(default=No
     if not getattr(request.state, "auth_user", None):
         request.app.state.require_key(x_api_key)
     role = str(getattr(request.state, "auth_role", "") or "")
-    if role not in {"office", "office_admin", "lead"}:
+    if role not in {"office", "office_admin", "lead", "tech", "hybrid"}:
         raise HTTPException(403, "Dispatch document intake requires dispatch access")
     if thread_question and request.session.get("active_platform") != "pds":
         raise HTTPException(403, "Select PDS to read this email.")

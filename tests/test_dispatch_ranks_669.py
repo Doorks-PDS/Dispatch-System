@@ -15,7 +15,7 @@ def test_competing_jobs_and_chat(ctx):
     ask=Conversation(req)
     assert 'date' in ask.send('Show me dispatch rankings').lower()
     ans=ask.send('2026-12-07')
-    assert 'Auto site · Tech D.H.' in ans and 'Dock site · Hybrid D.J.' in ans,ans
+    assert 'Auto site · Tech D.H.' in ans and 'Dock site · Tech D.J.' in ans,ans
     assert all(not req.app.state.calendar_store.get_job(j['id']).get('assigned_employee_ids') for j in jobs)
     with pytest.raises(HTTPException):ranks.save(req,jobs[0]['id'],['d2'],[])
     with pytest.raises(HTTPException):ranks.save(req,jobs[0]['id'],['j'],['d','d2'])

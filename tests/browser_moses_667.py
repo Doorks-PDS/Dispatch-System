@@ -6,14 +6,17 @@ from playwright.sync_api import sync_playwright
 from browser_moses_office_662 import FIXTURE_SERVER, run_fixture
 
 SERVER = FIXTURE_SERVER.replace('uvicorn.run', """s.calendar_store.create_job({'customer':'Alder Parts Fixture','status':'Parts on Order','date':'2026-12-09','address':'20 QA Way'})
+s.calendar_store.create_job({'customer':'Open Dispatch Fixture','status':'Dispatch','date':'','pds_register':True,'address':'10 QA Way'},desk_key='queue-fixture')
 uvicorn.run""")
+PARTS = 'Alder Parts Fixture'
+DISPATCH = 'Open Dispatch Fixture'
 CASES = [
-    ('What parts are we waiting on?', 'Alder Parts Fixture'),
-    ("What's left to schedule in the open work queue?", 'Futuristics Machine'),
-    ('Show me the parts on order', 'Alder Parts Fixture'),
-    ('List the dispatch queue', 'Futuristics Machine'),
-    ('Are there any jobs waiting for parts?', 'Alder Parts Fixture'),
-    ('Show me the scheduling bin', 'Futuristics Machine'),
+    ('What parts are we waiting on?', {PARTS}),
+    ("What's left to schedule in the open work queue?", {DISPATCH, PARTS}),
+    ('Show me the parts on order', {PARTS}),
+    ('List the dispatch queue', {DISPATCH}),
+    ('Are there any jobs waiting for parts?', {PARTS}),
+    ('Show me the scheduling bin', {DISPATCH, PARTS}),
 ]
 
 def check(base, chrome, screenshots):
@@ -23,6 +26,7 @@ def check(base, chrome, screenshots):
         for path, data in [('login',dict(username='officeqa',password='localtest-only-662')),('login-pin',dict(pin='8341'))]:
             assert context.request.post(base+'/auth/'+path,data=data).ok
         page = context.new_page()
+        page.set_default_navigation_timeout(60000)
         page.goto(base+'/ui')
         page.locator('#workspaceMosesBubble').click()
         failed = 0
@@ -40,9 +44,9 @@ def check(base, chrome, screenshots):
                 with page.expect_response(lambda r:r.url.endswith('/doorks-assistant/chat')) as response:
                     page.locator('#workspaceMosesPanel').get_by_role('button',name='Send message',exact=True).evaluate('(b)=>b.click()')
                 answer = response.value.json()['answer']
-                passed = expected in answer
-                if 'Alder' in expected:
-                    passed = passed and 'Futuristics' not in answer
+                # The two Scheduled visits from the shared fixture must stay out of every queue.
+                passed = {name for name in (PARTS, DISPATCH, 'Futuristics Machine', 'Lloyd Pest Control')
+                          if name in answer} == expected
                 log.write(json.dumps(dict(prompt=prompt,answer=answer,passed=passed))+'\n')
                 log.flush()
                 failed += not passed

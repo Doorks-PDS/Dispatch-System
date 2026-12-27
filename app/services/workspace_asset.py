@@ -8,12 +8,21 @@ from fastapi import Request
 from starlette.responses import Response
 
 BASE = "e24eac09e6f13737f7e6a246ed7684ec3faa48816f9fda1206c00315bf655966"
-RELEASE = "42c37b867c6358acabe2a31274dd80c9189409603703ab7d09ee5c4d5a6965b3"
+RELEASE = "53f04ce90bd507452fd63865ad6e1c6fc84c4efcde1f4870da6b3f06b2fe4073"
 ASSETS = Path(__file__).resolve().parents[1] / "assets"
+PATCHES = (
+    719, 760, 761, 762, 763, 764, 765, 766, 767, 771, 772, 773,
+    774, 775, 776, 777, 779, 780, 783, 784, 785, 788, 797, 799,
+    800, 801, 802, 803, 804, 805, 806, 807, 808, 809, 810, 811,
+    812, 813,
+)
 
 
 def apply_patch(original: bytes, patch: Path) -> bytes:
-    lines = original.splitlines(keepends=True)
+    return b"".join(_apply_lines(original.splitlines(keepends=True), patch))
+
+
+def _apply_lines(lines, patch):
     result = []
     offset = 0
     for line in patch.read_bytes().splitlines(keepends=True)[4:]:
@@ -37,7 +46,7 @@ def apply_patch(original: bytes, patch: Path) -> bytes:
         if marker in (b" ", b"+"):
             result.append(content)
     result.extend(lines[offset:])
-    return b"".join(result)
+    return result
 
 
 @lru_cache(maxsize=1)
@@ -48,43 +57,12 @@ def workspace_script(source: Path) -> bytes:
         return original
     if digest != BASE:
         raise ValueError("Workspace source differs from the release base")
-    previous = apply_patch(original, ASSETS / "workspace-719.patch")
-    previous = apply_patch(previous, ASSETS / "workspace-760.patch")
-    previous = apply_patch(previous, ASSETS / "workspace-761.patch")
-    previous = apply_patch(previous, ASSETS / "workspace-762.patch")
-    previous = apply_patch(previous, ASSETS / "workspace-763.patch")
-    previous = apply_patch(previous, ASSETS / "workspace-764.patch")
-    previous = apply_patch(previous, ASSETS / "workspace-765.patch")
-    previous = apply_patch(previous, ASSETS / "workspace-766.patch")
-    previous = apply_patch(previous, ASSETS / "workspace-767.patch")
-    previous = apply_patch(previous, ASSETS / "workspace-771.patch")
-    previous = apply_patch(previous, ASSETS / "workspace-772.patch")
-    previous = apply_patch(previous, ASSETS / "workspace-773.patch")
-    previous = apply_patch(previous, ASSETS / "workspace-774.patch")
-    previous = apply_patch(previous, ASSETS / "workspace-775.patch")
-    previous = apply_patch(previous, ASSETS / "workspace-776.patch")
-    previous = apply_patch(previous, ASSETS / "workspace-777.patch")
-    previous = apply_patch(previous, ASSETS / "workspace-779.patch")
-    previous = apply_patch(previous, ASSETS / "workspace-780.patch")
-    previous = apply_patch(previous, ASSETS / "workspace-783.patch")
-    previous = apply_patch(previous, ASSETS / "workspace-784.patch")
-    previous = apply_patch(previous, ASSETS / "workspace-785.patch")
-    previous = apply_patch(previous, ASSETS / "workspace-788.patch")
-    previous = apply_patch(previous, ASSETS / "workspace-797.patch")
-    bundle = apply_patch(previous, ASSETS / "workspace-799.patch")
-    bundle = apply_patch(bundle, ASSETS / "workspace-800.patch")
-    bundle = apply_patch(bundle, ASSETS / "workspace-801.patch")
-    bundle = apply_patch(bundle, ASSETS / "workspace-802.patch")
-    bundle = apply_patch(bundle, ASSETS / "workspace-803.patch")
-    bundle = apply_patch(bundle, ASSETS / "workspace-804.patch")
-    bundle = apply_patch(bundle, ASSETS / "workspace-805.patch")
-    bundle = apply_patch(bundle, ASSETS / "workspace-806.patch")
-    bundle = apply_patch(bundle, ASSETS / "workspace-807.patch")
-    bundle = apply_patch(bundle, ASSETS / "workspace-808.patch")
-    bundle = apply_patch(bundle, ASSETS / "workspace-809.patch")
-    bundle = apply_patch(bundle, ASSETS / "workspace-810.patch")
-    bundle = apply_patch(bundle, ASSETS / "workspace-811.patch")
-    bundle = apply_patch(bundle, ASSETS / "workspace-812.patch")
+    # Keep a single line array during assembly. Re-splitting the two-megabyte
+    # script after each patch delayed the first visit on a cold worker.
+    lines = original.splitlines(keepends=True)
+    for version in PATCHES:
+        lines = _apply_lines(lines, ASSETS / f"workspace-{version}.patch")
+    bundle = b"".join(lines)
     if sha256(bundle).hexdigest() != RELEASE:
         raise ValueError("Workspace script failed its release checksum")
     return bundle
