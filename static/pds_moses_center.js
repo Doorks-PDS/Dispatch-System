@@ -835,7 +835,8 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
     }});
   }
   function compose(row,selectedFile='',fresh=false,confirmation=''){panel('Review Moses reply',async box=>{
-    box.classList.add('moses-intake');const feedback=el('p');feedback.setAttribute('role','status');box.append(feedback);
+    const loading='Loading reply and checking attachments…';
+    box.classList.add('moses-intake');const feedback=el('p',loading);feedback.setAttribute('role','status');box.append(feedback);
     try{
       const url='/pds-business-mail/'+encodeURIComponent(row.reply_id);
       let draft=await fetchJSON(url);
@@ -873,7 +874,8 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
       showTicket();
       const form=el('div','','moses-review-fields');
       // Don't accept edits until the initial attachment and saved recipients are loaded.
-      form.inert=true;box.append(form);
+      // An inert field can still look editable on a slow connection.
+      form.style.display='none';form.inert=true;box.append(form);
       const to=field(form,'To',draft.to.join('; ')),cc=field(form,'CC',draft.cc.join('; ')),subject=field(form,'Subject',draft.subject),body=field(form,'Reply',draft.body,'area');
       body.closest('label').classList.add('moses-reply-body');
       if(['schedule','status','parts'].includes(replyTopic(row))||['Schedule inquiry','Job status inquiry'].includes(row.kind)){
@@ -889,10 +891,12 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
         const label=el('label','Choose current office PDFs');label.append(filePicker);form.append(label);
       }
       const docs=paperwork?[]:(await fetchJSON(base+'/cases/'+row.id+'/estimates')).items;
+      if(!box.isConnected||document.body.dataset.platform!=='pds')return;
       const select=field(form,'Saved estimate','','',['Select an estimate',...docs.map(d=>d.filename)]);
       const preview=el('a','View selected PDF','btn');preview.target='_blank';preview.rel='noopener';form.append(preview);
       const controls=el('div','','moses-case-actions'),approval=el('div','','moses-reply-origin');
-      controls.inert=true;approval.hidden=true;approval.setAttribute('role','status');box.append(approval,controls);
+      controls.style.display='none';controls.inert=true;
+      approval.hidden=true;approval.setAttribute('role','status');box.append(approval,controls);
       let reviewed=false;
       if(draft.status==='draft'){
         const use=text=>{
@@ -1047,6 +1051,8 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
       }
       if(!docs.length)select.closest('label').hidden=true;
       form.inert=controls.inert=false;update();
+      if(feedback.textContent===loading)feedback.textContent='';
+      form.style.removeProperty('display');controls.style.removeProperty('display');
     }catch(err){feedback.textContent=err.message;}
   });}
   const orderPath='/pds-purchase-orders?payables=true&case_link=true';

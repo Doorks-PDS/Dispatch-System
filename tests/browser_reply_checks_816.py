@@ -27,10 +27,22 @@ def check(base, chrome, shots):
             return api.get(base+'/local-out').json()
         p.goto(base+'/ui',wait_until='networkidle')
         p.locator('#navReceptionist').click()
-        click('Quick reply')
-        send = p.get_by_role('button',name='Approve and send',exact=True)
+        # Hold the attachment lookup. No field should invite typing before
+        # initial setup finishes, even when the draft itself is already visible.
+        pending = []
+        p.route('**/pds-moses-center/cases/*/estimates', lambda route: pending.append(route), times=1)
+        with p.expect_request('**/pds-moses-center/cases/*/estimates'):
+            click('Quick reply')
         drawer = p.locator('.drawer').last
-        drawer.get_by_label('Subject', exact=True).fill('Door status follow-up')
+        expect(drawer).to_contain_text('Loading reply and checking attachments')
+        subject = drawer.get_by_label('Subject', exact=True)
+        expect(subject).to_be_hidden()
+        expect(drawer.get_by_role('button',name='Save for approval')).to_be_hidden()
+        pending.pop().continue_()
+        send = p.get_by_role('button',name='Approve and send',exact=True)
+        expect(subject).to_be_visible()
+        subject.fill('Door status follow-up')
+        expect(subject).to_have_value('Door status follow-up')
         click('Save for approval')
         expect(send).to_be_enabled()
         expect(drawer).to_contain_text('Subject · Door status follow-up')
