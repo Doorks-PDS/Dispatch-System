@@ -1,0 +1,85 @@
+diff --git a/static/app.js b/static/app.js
+index 818..821
+--- a/static/app.js
++++ b/static/app.js
+@@ -20175,2 +20175,3 @@
+         dom.work.value = [String(dom.work.value || "").trim(), clean].filter(Boolean).join("\n\n");
++        dom.work.dispatchEvent(new Event('input',{bubbles:true}));
+       });
+@@ -20206,3 +20207,18 @@
+       }
++      // A form selection can start a read before the office clicks Rewrite.
++      // Keep that request tied to the current editor and let manual entry win.
++      let pendingRead=null;
++      function finishRead(request){
++        if(!pendingRead || pendingRead.id!==request)return;
++        pendingRead.cancel.remove();pendingRead=null;
++        autoFillButton.disabled=false;dom.work.removeAttribute('aria-busy');
++      }
++      function interruptRead(){
++        if(!pendingRead)return;
++        ++generation;
++        finishRead(pendingRead.id);
++        showDescriptionStatus('');
++      }
+       async function generateSelectedDescription(addDefaultCharges=false) {
++        interruptRead();
+         const request = ++generation;
+@@ -20210,2 +20226,10 @@
+         showDescriptionStatus("Reading selected field notes…");
++        if(pdsLinkedJob){
++          const cancel=document.createElement('button');
++          cancel.type='button';cancel.className='btn';cancel.textContent='Keep current description';
++          cancel.onclick=()=>{interruptRead();dom.work.focus();};
++          pendingRead={id:request,cancel};
++          autoFillButton.disabled=true;dom.work.setAttribute('aria-busy','true');
++          card.querySelector('.invoice-wording-review').after(cancel);
++        }
+         try {
+@@ -20235,2 +20259,3 @@
+           if(request !== generation || kind !== docType || !activeDescription())return;
++          if(pdsLinkedJob && dom.work.value!==workBeforeRequest){showDescriptionStatus('');return;}
+           applyDescription(resp, workBeforeRequest);
+@@ -20244,2 +20269,4 @@
+           if(request === generation)showDescriptionStatus("Description unavailable. Select Moses to retry. " + (e.message || ""));
++        } finally {
++          finishRead(request);
+         }
+@@ -20277,10 +20304,17 @@
+           event.preventDefault();event.stopImmediatePropagation();
+-          dom.sourceWrap.scrollIntoView({block:'center'});
+-          showDescriptionStatus('Finish reviewing the wording before saving.');
++          if(pendingRead){
++            pendingRead.cancel.scrollIntoView({block:'center'});
++            showDescriptionStatus('Wait for the selected wording or keep the current description before saving.');
++          }else{
++            dom.sourceWrap.scrollIntoView({block:'center'});
++            showDescriptionStatus('Finish reviewing the wording before saving.');
++          }
+         },true);
+-        dom.type.addEventListener('change',wording.clear);
+-        dom.scopeIntent?.addEventListener('input',wording.clear);
++        dom.work.addEventListener('input',interruptRead);
++        const changeSource=()=>{interruptRead();wording.clear();};
++        dom.type.addEventListener('change',changeSource);
++        dom.scopeIntent?.addEventListener('input',changeSource);
+       }else autoFillButton.onclick=()=>generateSelectedDescription();
+       dom.sourceForm?.addEventListener("change", ()=>{
+-        ++generation;wording?.clear();
++        interruptRead();++generation;wording?.clear();
+         if(!editDoc && !invoiceSource && (!dom.work.value.trim() || dom.work.value===generatedWork || dom.work.value===workTemplates[docType])){
+@@ -20771,3 +20805,3 @@
+             offeredSource=true;return true;
+-          },blank:()=>{if(boardInvoice)keepDraft();++generation;manualBilling=true;automatic.clear();items=[createDocLineItem({})];dom.work.value='';generatedWork=null;renderItems();},apply:async doc=>{
++          },blank:()=>{if(boardInvoice)keepDraft();interruptRead();wording?.clear();++generation;manualBilling=true;automatic.clear();items=[createDocLineItem({})];dom.work.value='';generatedWork=null;renderItems();},apply:async doc=>{
+             if(waitForBilling)await waitForBilling();
+@@ -20779,3 +20813,3 @@
+             if(!invoiceSource)initialIndependent=previous;
+-            ++generation;
++            interruptRead();++generation;
+             wording?.clear();
+@@ -20803,3 +20837,3 @@
+             if(!initialIndependent || !confirm('Restore the field-form invoice lines and wording?'))return;
+-            const saved=initialIndependent;initialIndependent=null;invoiceSource=null;++generation;items=saved.items;dom.work.value=saved.work;dom.po.value=saved.po;dom.ship.value=saved.ship;
++            const saved=initialIndependent;initialIndependent=null;invoiceSource=null;interruptRead();wording?.clear();++generation;items=saved.items;dom.work.value=saved.work;dom.po.value=saved.po;dom.ship.value=saved.ship;
+             window.PdsEstimateDefaults.setTerms(dom.terms,saved.terms);dom.taxRateSelect.value=saved.tax;dom.taxRateCustom.value=saved.custom;

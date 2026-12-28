@@ -4,6 +4,7 @@ from collections import defaultdict
 from functools import lru_cache
 from heapq import merge
 
+from app.services.pds_invoice_purpose import is_invoice_copy
 from app.services import pds_service_history as history
 from app.services.pds_job_visibility import visible_jobs
 from app.services.pds_document_brief import recommendation_text
@@ -88,6 +89,7 @@ def review_jobs(request, groups):
     documents = store.list_indexed_documents() if hasattr(store, "list_indexed_documents") else []
     directory = getattr(request.app.state, "data_dir", None)
     receipts = mail._load(mail._file(request)) if directory else []
+    receipts = [r for r in receipts if not is_invoice_copy(r.get('snapshot'))]
     delivered = {(s.get("job_id"), s.get("number")) for r in receipts
                  if r.get("state") == "sent" and (s := r.get("snapshot") or {}).get("kind") == "invoice"}
     # A receipt also settles a combined job when its calendar reference was never copied back.

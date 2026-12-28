@@ -13,6 +13,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from fastapi import HTTPException
+from app.services.pds_invoice_purpose import is_invoice_copy
 from app.services import pds_mail_routing as routing
 from app.services import moses_email_transport as transport, moses_pds_document_email as delivery
 from app.services import pds_desktop_directory as directory, pds_desktop_masters as masters
@@ -109,6 +110,7 @@ def sent(request):
         r["snapshot"]
         for r in delivery._load(delivery._file(request))
         if r.get("state") == "sent" and isinstance(r.get("snapshot"), dict)
+        and not is_invoice_copy(r["snapshot"])
     ]
 
 

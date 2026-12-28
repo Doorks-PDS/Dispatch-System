@@ -1,4 +1,4 @@
-window.PdsCustomerDelivery=function({fetchJSON,scope,listDocuments,canManage,documentTotal}){
+window.PdsCustomerDelivery=function({fetchJSON,scope,listDocuments,canManage,documentTotal,reviewInvoice}){
   let clickedTab=null;
   let cached=null,stamp=0,pending=null,lastScope='',generation=0;
   const base='/crm/document-delivery';
@@ -32,19 +32,44 @@ window.PdsCustomerDelivery=function({fetchJSON,scope,listDocuments,canManage,doc
     if(hits.length>1&&hits.some(c=>c[kind]))throw Error('Multiple customers share that name. Select the specific customer before delivering this document.');
     return hits.length===1?hits[0]:null;
   }
-  function bind(button,getDoc,getKind,save=false){
+  function copyActions(save,run){
+    return [['Email for PO update','po-update'],['Email copy','invoice-copy']].map(([label,mode])=>{
+      const b=btn(save?(mode==='po-update'?'Save & request PO update':'Save & email copy'):label);
+      b.title='Review the recipient, message and saved invoice PDF before sending.';
+      b.onclick=async event=>{
+        event.stopPropagation();
+        if(b.disabled||!b.isConnected||!canManage())return;
+        b.disabled=true;
+        try{await run(mode);}
+        catch(error){alert(error.message);}
+        finally{b.disabled=false;}
+      };
+      return b;
+    });
+  }
+  function bind(button,getDoc,getKind,save=false,saveReview){
     const token=scope(),original=button.textContent;if(!token)return ()=>{};
     if(!save)button.addEventListener('click',()=>{
       if(button.dataset.delivery==='upload'&&button.dataset.portal==='yes'){
         const tab=reserve();clickedTab=tab;queueMicrotask(()=>{if(clickedTab===tab){clickedTab=null;tab?.close();}});
       }
     },true);
-    let serial=0;
+    let serial=0,extra=[];
     async function refresh(){
       const seq=++serial,doc=getDoc(),kind=getKind();
+      extra.forEach(control=>control.remove());extra=[];
       try{
         const customer=await find(doc,kind);
         if(seq!==serial||scope()!==token)return;
+        if(kind==='invoice' && customer?.invoice && canManage() && reviewInvoice && (!save||saveReview)){
+          extra=copyActions(save,mode=>{
+            if(button.disabled||seq!==serial||scope()!==token||getKind()!==kind)return;
+            if(save)return saveReview(mode);
+            return reviewInvoice(doc,{poUpdate:mode==='po-update',invoiceCopy:mode==='invoice-copy'});
+          });
+          if(button.parentElement)button.parentElement.style.flexWrap='wrap';
+          button.after(...extra);
+        }
         button.textContent=customer?.[kind]?(save?'Save & Upload':'Upload'):original;
         button.dataset.delivery=customer?.[kind]?'upload':'email';button.dataset.portal=customer?.url?'yes':'no';
       }catch(e){if(seq===serial){button.textContent=save?'Save & deliver':'Deliver';button.dataset.delivery='unknown';button.title=e.message;}}
@@ -102,7 +127,16 @@ window.PdsCustomerDelivery=function({fetchJSON,scope,listDocuments,canManage,doc
     const status=el('p');status.setAttribute('role','status');
     const close=btn('Done');close.onclick=()=>dialog.close();
     dialog.append(heading,file,preview,copy,details,status);
+    let reviewing=false;
     if(canManage()){
+      if(kind==='invoice' && reviewInvoice){
+        dialog.append(...copyActions(false,mode=>{
+          if(scope()!==token||reviewing)return;
+          reviewing=true;
+          dialog.close();
+          return reviewInvoice(doc,{poUpdate:mode==='po-update',invoiceCopy:mode==='invoice-copy',afterClose:after});
+        }));
+      }
       const endpoint='/moses-action-center/pds/billing-board/'+kind+'/documents/'+encodeURIComponent(number)+'/upload-status';
       const mark=btn('Mark already uploaded');mark.disabled=true;dialog.append(mark);
       fetchJSON(endpoint).then(receipt=>{
@@ -136,7 +170,7 @@ window.PdsCustomerDelivery=function({fetchJSON,scope,listDocuments,canManage,doc
       status.textContent=!c.id?'Enter the portal address for this upload. Link a customer profile to remember it.':'Enter this customer’s portal address once. It will be available for their next upload.';
     }
     dialog.append(close);document.body.append(dialog);dialog.showModal();file.click();
-    dialog.onclose=()=>{dialog.remove();after?.();};
+    dialog.onclose=()=>{dialog.remove();if(!reviewing)after?.();};
     if(c.url)portal(c.url);
   }
   function takeTab(){const tab=clickedTab;clickedTab=null;return tab;}

@@ -368,7 +368,7 @@
   }
   // A card always edits its current unnumbered packet, never a reconstructed
   // list of displayed parts. Identity, source estimate and deposit stay server-side.
-  async function quickEdit(section,row,current,startRewrite=false){
+  async function quickEdit(section,row,current,startRewrite=false,preparedNow=false){
     const target=url(row,'/quick-edit');
     const {editor,rates,terms,checks,exemption}=await api(target,{revision:row.revision});
     if(!current())return;
@@ -402,10 +402,18 @@
       }
       const work=field(form,'Customer scope',editor.work,'textarea');
       work.rows=6;
+      if(preparedNow)header.append(el('small','Draft saved. Cancel keeps this draft without your edits.'));
+      if(row.source_estimate_number)work.setAttribute('aria-description','Pricing from estimate '+row.source_estimate_number+'. Check the completed work.');
       const wordingHost=el('div');
       form.append(wordingHost);
       const rewrite=button('Rewrite with Moses',()=>wording.run());
       wordingHost.append(rewrite);
+      if(row.form_dates?.length>1){
+        const dates=el('details');
+        dates.append(el('summary','Field forms from '+row.form_dates.length+' dates'),
+          el('small',[...row.form_dates].sort().join(' · ')));
+        wordingHost.append(dates);
+      }
       // Only live, unnumbered, single-scope drafts can enter Quick edit. Their
       // source is the complete job. Save still rechecks the packet revision.
       const wording=window.PdsWordingReview({
@@ -824,6 +832,55 @@
           }
           edit.classList.add('billing-edit');
           actions.append(edit);
+        }else if(board.can_prepare&&!draftsOnly&&!row.deferred&&!row.draft&&!row.number&&!row.multi&&row.bucket==='To prepare'){
+          const draft=button('Draft & review',async()=>{
+            if(busy)return;
+            const token=window.MosesOffice613?.scopeToken();
+            const current=()=>card.isConnected&&document.body.dataset.platform==='pds'&&token===window.MosesOffice613?.scopeToken();
+            if(!current())return;
+            busy=true;section.dataset.busy='true';draft.disabled=true;controls();
+            let created=false,next;
+            try{
+              // An estimate supplies the agreed charges. Never assume which
+              // estimate (or field paperwork) the office intended to invoice.
+              const [source]=kind==='invoice'&&row.estimate_choices?.length
+                ?await confirmJobs(kind,[row],section):[row];
+              if(!source||!current())return;
+              draft.textContent='Preparing draft…';
+              const packet=await api(url(row,'/prepare'),draftBody(source));
+              created=true;
+              if(!current())return;
+              // Preparing changes the revision. Re-read it and confirm this
+              // exact working copy before opening an editable form.
+              const fresh=await api(base+'?saved=true'+(row.personal?'&personal=true':''),undefined,'GET');
+              if(!current())return;
+              const active=fresh.rows.find(r=>key(r)===key(row));
+              if(!fresh.can_prepare||!active?.quick_edit||!packet.version||active.packet_version!==packet.version){
+                throw Error('The draft changed. Review its current version on the Draft Board.');
+              }
+              const result=await quickEdit(section,active,current,false,true);
+              if(!current()||!result?.review)return;
+              const saved=result.row;
+              if(saved?.can_stage&&key(saved)===key(active)){
+                if(result.review==='email'&&mailCandidate(saved))next=()=>startReview([{row:saved,verified:false}]);
+                if(result.review==='upload'&&portalCandidate(saved))next=()=>startUpload([saved],true);
+              }
+              if(!next)throw Error('Check the review notes and delivery settings before continuing.');
+            }catch(error){
+              if(current()){
+                if(created)alert('Draft saved. '+error.message);
+                else draft.after(el('small',error.message,'billing-board-flag'),button('Refresh board',reload));
+              }
+            }finally{
+              busy=false;delete section.dataset.busy;draft.disabled=false;draft.textContent='Draft & review';controls();
+              if(created&&current()){
+                if(next)next();
+                else await prepared();
+              }
+            }
+          },'btn btn-orange');
+          draft.title='Prepare an unnumbered draft and open it for review. Nothing is sent.';
+          actions.append(draft);
         }
         actions.append(button(row.deferred?'Resume draft':row.number?'Edit '+row.number:'Open '+kind,open));
         const draftEmail=!row.number && !row.upload && (row.can_stage||row.verify_lines);
@@ -874,7 +931,9 @@
             direct.append(compose,notice);card.append(direct);
           }else if(kind!=='invoice'||!row.issues.length){
             actions.append(deliver(row.upload?'Upload':'Review email',row.upload?'upload':'email'));
-            if(row.upload)actions.append(deliver('Email for PO update','po-update'));
+            const portal=row.upload || (row.upload_receipt?.uploaded && row.upload_receipt.method!=='email');
+            if(portal)actions.append(deliver('Email for PO update','po-update'));
+            if(portal && kind==='invoice')actions.append(deliver('Email copy','invoice-copy'));
           }
           if(row.number||row.can_stage)actions.append(deliver('Print PDF','print'));
         }

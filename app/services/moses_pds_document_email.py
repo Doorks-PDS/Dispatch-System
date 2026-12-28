@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Optional
 from fastapi import HTTPException
 from app.services.pds_roles import can_view_prices
+from app.services.pds_invoice_purpose import INVOICE_COPY_NOTE, PO_UPDATE_NOTE, is_invoice_copy
 
 from app.services.moses_delivery import _email
 from app.services.moses_mail_identity import identity
@@ -244,8 +245,56 @@ def _staff_contact_choices(request):
     return directory(request)['items']
 
 
+def selected_note(kind, po_update=False, invoice_copy=False):
+    if invoice_copy and (kind != 'invoice' or po_update):
+        raise HTTPException(422, 'Select just one invoice email action.')
+    return PO_UPDATE_NOTE if po_update else INVOICE_COPY_NOTE if invoice_copy else ''
+
+
+def _purpose(snap):
+    if is_invoice_copy(snap):
+        return 'po_update' if snap['service_note'] == PO_UPDATE_NOTE else 'invoice_copy'
+    return 'delivery'
+
+
+def _copy_message(content, number, doc, job, service_note):
+    """Only refer to the attached invoice. This email never requests payment."""
+    from app.services.pds_invoice_card import summary
+
+    def reference(row):
+        value = _message_value(str(row.get('po_number') or ''), 'PO number')
+        value = re.sub(r'^(?:P\.?O\.?(?:\s*#\s*|\s+)|#\s*)', '', value, flags=re.I)
+        return '' if value.casefold() in {'-', 'n/a', 'none', 'tbd', 'pending', 'na', 'po'} or len(value) > 100 else value
+
+    printed, current = reference(doc), reference(job)
+    po = printed or current
+    if printed and current and printed.casefold() != current.casefold():
+        content['message_warning'] = ' '.join(filter(None, [content.get('message_warning'),
+            f'The job lists PO #{current}. This email uses PO #{printed} from the saved invoice. Check the PDF before sending.']))
+    site = content.get('site_address', '').rstrip('. ')
+    job_number = _message_value(str(job.get('job_number') or ''), 'job number')
+    location = f' for {site}' if site else f' for job {job_number}' if job_number else ''
+    ref = f' · PO #{po}' if po else ''
+    if service_note == PO_UPDATE_NOTE:
+        amount = summary(doc).get('amount')
+        total = f' of ${float(amount):,.2f}' if amount else ''
+        order = f' (PO #{po})' if po else ''
+        content['subject'] = f'PO update requested · Invoice #{number}{ref}'
+        body = (f'I’ve attached invoice {number}{location}. '
+                f'Please update the purchase order{order} to match the invoice total{total} '
+                'and send us the revised PO.')
+    else:
+        content['subject'] = f'Copy of invoice #{number}{ref}'
+        body = f'Attached is a copy of invoice {number}{location} for your records.'
+    content['text'] = (f'Hello,\n\n{body}\n\nThank you,\nPriority Door Systems\n\n'
+                       '760-233-5037\nwww.prioritydoors.com')
+
+
 def _snapshot(request, kind, number, recipients=None, *, service_note="", billing_review=None, approving=False):
     _guard(request, kind)
+    copy_only = is_invoice_copy(dict(kind=kind, service_note=service_note))
+    if copy_only and request.state.auth_role not in ('office', 'office_admin'):
+        raise HTTPException(403, 'Only PDS office staff can email a copy.')
     prefix = KINDS.get(kind)
     if not prefix or not re.fullmatch(prefix + r'[0-9]{5,}', number or '', re.I):
         raise HTTPException(422, 'Use an exact saved estimate or invoice number')
@@ -319,7 +368,7 @@ def _snapshot(request, kind, number, recipients=None, *, service_note="", billin
             if standalone and ' '.join(str(account.get('company_name') or '').casefold().split()) != ' '.join(doc['customer'].casefold().split()):
                 raise HTTPException(409, 'Verify the saved customer name and account on this document.')
     allow_empty = billing_review is not None and (standalone or kind == 'invoice')
-    if billing_review is not None and kind == 'invoice':
+    if billing_review is not None and kind == 'invoice' and not copy_only:
         current = account.get('invoice_email') or ''
         site = job.get('invoice_email') or ''
         billing_review.update(customer_id=account.get('id') or '', current=current,
@@ -327,9 +376,19 @@ def _snapshot(request, kind, number, recipients=None, *, service_note="", billin
                            (not site or site.casefold().strip() == current.casefold().strip())),
             can_save=bool(account and not site and request.state.auth_role in ('office','office_admin')))
     default_to = []
-    if kind == 'invoice':
+    if copy_only:
+        # A PO contact can differ from AP. Never inherit the entire billing CC list.
+        for candidate in (job.get('contact_email'), job.get('email'), job.get('customer_email'),
+                          account.get('email'), job.get('invoice_email'), account.get('invoice_email')):
+            try:
+                default_to = _mailboxes(candidate, field='Customer contact')
+            except HTTPException:
+                continue
+            if default_to:
+                break
+    elif kind == 'invoice':
         default_to = _mailboxes(job.get('invoice_email') or account.get('invoice_email'), field='Invoice email')
-    if not default_to:
+    if not default_to and not copy_only:
         default_to = _mailboxes(recipient or account.get('email'), field='Customer contact email')
     if not allow_empty and not default_to and not (isinstance(recipients, dict) and recipients.get('to')):
         raise HTTPException(409, 'Save the site or primary customer contact, or select the intended To recipient.')
@@ -344,7 +403,7 @@ def _snapshot(request, kind, number, recipients=None, *, service_note="", billin
     to_list = _mailboxes(recipients.get('to', default_to), field='To')
     default_cc = [] if kind == 'invoice' else _mailboxes(mail['cc'], field='CC')
     saved_cc = []
-    if kind == 'invoice' and not job.get('invoice_email'):
+    if kind == 'invoice' and not job.get('invoice_email') and not copy_only:
         # A site-specific billing override replaces the company billing audience.
         saved_cc = _mailboxes(account.get('invoice_cc'), field='Invoice CC')
     cc_list = _mailboxes(recipients.get('cc', default_cc + saved_cc), field='CC')
@@ -365,7 +424,9 @@ def _snapshot(request, kind, number, recipients=None, *, service_note="", billin
             raise HTTPException(403, 'Technicians can select only saved customer contacts or active PDS staff emails')
     customer = _message_value(doc['customer'], 'customer name')
     content = _email_content(kind, qb_number or str(doc['number']), customer, {'address': doc.get('service_address')} if standalone else job)
-    if kind == 'invoice':
+    if copy_only:
+        _copy_message(content, qb_number or str(doc['number']), doc, job, service_note)
+    elif kind == 'invoice':
         from app.services.invoice_terms import due_date, display_date
         from app.services import pds_invoice_tracker as tracker
         due = doc.get('due_date')
@@ -377,7 +438,7 @@ def _snapshot(request, kind, number, recipients=None, *, service_note="", billin
             content['due_date'] = due
             content['text'] = content['text'].replace('Please remit payment at your earliest convenience.', 'Payment is due on '+display_date(due)+'.', 1)
     from app.services import pds_customer_portal as portal
-    if not standalone and portal.origin():
+    if not copy_only and not standalone and portal.origin():
         invitation=portal.email_fields(request,doc,job,to_list)
         content.update(invitation)
         content['text']+='\n\nCustomers with a registered PDS email can view work orders and issued documents here: '+portal.origin()+'/pds-portal'
@@ -388,8 +449,9 @@ def _snapshot(request, kind, number, recipients=None, *, service_note="", billin
         if not note or len(note)>1200:
             raise HTTPException(422,'Use a service update of 1–1200 characters.')
         content['service_note']=note
-        content['text']=content['text'].replace('Hello,\n\n','Hello,\n\n'+note+'\n\n',1)
-    if kind == 'invoice':
+        if not copy_only:
+            content['text']=content['text'].replace('Hello,\n\n','Hello,\n\n'+note+'\n\n',1)
+    if kind == 'invoice' and not copy_only:
         greeting = composer.invoice_greeting(request, doc, job, documents)
         content['text'] = content['text'].replace('Hello,', greeting, 1)
     from app.services.pds_mail_signature import signed_text
@@ -432,12 +494,10 @@ def confirm_billing(request, number, customer_id, email, expected):
     return {'email': saved}
 
 
-PO_UPDATE_NOTE = "Please update the purchase order for the attached document and send us the revised PO."
-
-
-def preview(request, kind, number, *, po_update=False):
+def preview(request, kind, number, *, po_update=False, invoice_copy=False):
     billing = {}
-    snap = _snapshot(request, kind, number, billing_review=billing, **({"service_note":PO_UPDATE_NOTE} if po_update else {}))
+    note = selected_note(kind, po_update, invoice_copy)
+    snap = _snapshot(request, kind, number, billing_review=billing, **({"service_note":note} if note else {}))
     choices = []
     available = []
     if snap.get('customer') and snap.get('job_id') and getattr(request, 'app', None):
@@ -458,7 +518,7 @@ def preview(request, kind, number, *, po_update=False):
         # employee directory needs repair. Never replace it with guessed emails.
         staff_warning = 'Staff emails could not be loaded. Review Employee Settings.'
     return {k: v for k, v in snap.items() if k != 'pdf_sha256'} | {
-        'content_fingerprint': _content_fingerprint(snap),
+        'email_purpose': _purpose(snap), 'content_fingerprint': _content_fingerprint(snap),
         **({'billing_review':billing} if billing else {}),
         'available_attachments': available,
         'available_recipients': choices,
@@ -477,7 +537,7 @@ def _fingerprint(snapshot):
 def _public(row):
     snap = row['snapshot']
     fingerprint = _content_fingerprint(snap)
-    return {'id': row['id'], 'state': row['state'], 'kind': snap['kind'],
+    return {'id': row['id'], 'state': row['state'], 'kind': snap['kind'], 'email_purpose': _purpose(snap),
             'number': snap['number'], 'job_number': snap['job_number'],
             'to': snap['to'], 'to_recipients': snap.get('to_recipients') or [snap['to']],
             'cc_recipients': snap.get('cc_recipients') or [],
@@ -511,13 +571,13 @@ def active_pending(request, rows):
     linked=[row['snapshot'] for row in pending if row.get('snapshot',{}).get('job_id')]
     jobs=job_index(request,linked) if linked else {}
     blocked = {(r["snapshot"]["kind"], r["snapshot"]["number"]) for r in rows if r.get("state") in ("sending", "uncertain")}
-    accepted = {(r["snapshot"]["kind"], r["snapshot"]["number"]):r["id"] for r in rows if r.get("state") == "sent"}
+    accepted = {(r["snapshot"]["kind"], r["snapshot"]["number"], _purpose(r["snapshot"])):r["id"] for r in rows if r.get("state") == "sent"}
     active=[]
     for row in pending:
         snap=row.get('snapshot',{})
         job=jobs.get(str(snap.get('job_id')))
         identity = (snap.get('kind'), snap.get('number'))
-        if identity in blocked or row.get('resend_of', '') != accepted.get(identity, ''):
+        if identity in blocked or row.get('resend_of', '') != accepted.get((*identity, _purpose(snap)), ''):
             continue
         if not job:
             if snap.get('standalone') and not snap.get('job_id'):
@@ -557,6 +617,7 @@ def review_queue(request):
 
 def propose(request, kind, number, recipients=None, *, service_note=""):
     snap = _snapshot(request, kind, number, recipients, **({"service_note":service_note} if service_note else {}))
+    number = snap['number']
     composer.customize(request, snap, recipients or {}, _content_fingerprint(snap))
     from app.services.pds_center_delivery import import_previous
     import_previous(request)
@@ -567,7 +628,8 @@ def propose(request, kind, number, recipients=None, *, service_note=""):
                and r.get('state') in ('sending', 'uncertain') for r in rows):
             raise HTTPException(409, 'Prior send outcome requires manual provider review')
         accepted = next((r['id'] for r in reversed(rows) if r.get('state') == 'sent'
-                         and r['snapshot'].get('kind') == kind and r['snapshot'].get('number') == number), '')
+                         and r['snapshot'].get('kind') == kind and r['snapshot'].get('number') == number
+                         and _purpose(r['snapshot']) == _purpose(snap)), '')
         resend = (recipients or {}).get('resend_of', '')
         if accepted != resend:
             raise HTTPException(409, 'Review the latest delivery before sending this document again.')
@@ -788,7 +850,8 @@ def decide(request, proposal_id, approve, *, use_saved_recipients=False):
         # always remains an uncertain hold instead of an automatic retry.
         from app.services import pds_desktop_auto
         first_invoice = (snap['kind'] == 'invoice' and not row.get('resend_of') and not snap.get('service_note')
-                         and not any(r.get('state') == 'sent' and r.get('snapshot', {}).get('number') == snap['number']
+                         and not any(r.get('state') == 'sent' and not is_invoice_copy(r.get('snapshot'))
+                                     and r.get('snapshot', {}).get('number') == snap['number']
                                      for r in rows))
         company = pds_desktop_auto.active_scope(request) if first_invoice else ''
         row.update(state='sending', decided_by=_actor(request), decided_at=_now())
@@ -822,7 +885,7 @@ def decide(request, proposal_id, approve, *, use_saved_recipients=False):
         _save(path, rows)
         # The email was already accepted. Never attempt another send if status
         # synchronization fails; show the follow-up rather than claiming success.
-        if snap.get('standalone') or row.get('resend_of') or snap.get('service_note')==PO_UPDATE_NOTE:
+        if snap.get('standalone') or row.get('resend_of') or snap.get('service_note')==PO_UPDATE_NOTE or is_invoice_copy(snap):
             row['status_sync'] = 'not_applicable'
         else:
             try:
@@ -847,7 +910,7 @@ def decide(request, proposal_id, approve, *, use_saved_recipients=False):
               'job_status': row.get('job_status')}
     if row.get("offer_followup"):
         result["followup_offer"] = {"id":row["id"], "kind":snap["kind"], "job_number":snap["job_number"]}
-    if snap['kind'] == 'invoice' and not row.get('resend_of'):
+    if snap['kind'] == 'invoice' and not row.get('resend_of') and not is_invoice_copy(snap):
         from app.services.pds_sent_handoffs import after_send
         result['accounting_review'] = after_send(request, 'invoice', row)
         if company and row['status_sync'] == 'verified':
@@ -858,6 +921,7 @@ def decide(request, proposal_id, approve, *, use_saved_recipients=False):
 def _other_sent_in_cycle(rows, row):
     snap = row["snapshot"]
     return any(other.get("state") == "sent" and not other.get("resend_of")
+               and not is_invoice_copy(other.get("snapshot"))
                and other.get("snapshot", {}).get("job_id") == snap["job_id"]
                and other["snapshot"].get("document_cycle") == snap.get("document_cycle")
                and other["snapshot"].get("kind") != snap["kind"] for other in rows)
@@ -869,7 +933,7 @@ def choose_followup(request, proposal_id, accept):
     with _locked(path):
         rows = _load(path)
         row = next((r for r in rows if r.get("id") == proposal_id), None)
-        if not row or row.get("state") != "sent" or not row.get("offer_followup") or row.get("resend_of"):
+        if not row or is_invoice_copy(row.get("snapshot")) or row.get("state") != "sent" or not row.get("offer_followup") or row.get("resend_of"):
             raise HTTPException(409, "No follow-up is available for this email.")
         snap = row["snapshot"]
         _guard(request, snap["kind"])

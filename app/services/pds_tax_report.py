@@ -10,6 +10,7 @@ import io
 import re
 
 from fastapi import HTTPException
+from app.services.pds_invoice_purpose import is_invoice_copy
 from app.services import pds_document_activity as activity
 from app.services.pds_tax_cities import REVIEW, city_for, classify
 from app.services.documents_store import document_amounts
@@ -101,6 +102,8 @@ def report(request, period="month", month="", year="", start="", end=""):
         snap = attempt.get("snapshot") or {}
         if not isinstance(snap, dict):
             raise HTTPException(503, "Document send history is invalid")
+        if is_invoice_copy(snap):
+            continue
         key = activity._key(snap.get("kind"), snap.get("number"))
         if key and snap.get("workspace") in (None, "", "pds") and attempt.get("state") == "sent" and attempt.get("provider_message_id"):
             accepted[key].append(snap)

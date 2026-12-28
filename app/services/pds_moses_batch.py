@@ -67,7 +67,7 @@ def snapshot(request, *, include_holds=False):
     accepted = defaultdict(list)
     for event in deliveries:
         snap = event.get("snapshot", {})
-        if event.get("state") == "sent" and snap.get("kind") in ("invoice", "estimate") and snap.get("service_note") != mail.PO_UPDATE_NOTE:
+        if event.get("state") == "sent" and snap.get("kind") in ("invoice", "estimate") and snap.get("service_note") != mail.PO_UPDATE_NOTE and not mail.is_invoice_copy(snap):
             accepted[snap["kind"],snap["number"]].append(event)
     sent = {}
     store = request.app.state.documents_store
@@ -152,7 +152,7 @@ def historical_invoice_number(request,job):
           and doc.get("invoice_purpose")!="materials_deposit"]
     if not docs:return ""
     sent={r["snapshot"].get("number") for r in mail._load(mail._file(request))
-          if r.get("state")=="sent" and (r.get("snapshot") or {}).get("job_id")==job["id"]
+          if r.get("state")=="sent" and not mail.is_invoice_copy(r.get("snapshot")) and (r.get("snapshot") or {}).get("job_id")==job["id"]
           and r["snapshot"].get("kind")=="invoice"}
     receipts=read_packet(upload_log(request))
     for doc in docs:

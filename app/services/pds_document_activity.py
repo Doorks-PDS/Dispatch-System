@@ -14,6 +14,7 @@ import re
 from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
+from app.services.pds_invoice_purpose import is_invoice_copy
 from app.services.pds_roles import can_view_prices
 
 from app.services import moses_pds_document_email as delivery
@@ -218,6 +219,8 @@ def report(request, month):
     by_attempt = defaultdict(list)
     for row in ledger:
         snap = row['snapshot']
+        if is_invoice_copy(snap) and row.get('state') not in ('sending', 'uncertain'):
+            continue
         if snap.get('workspace') not in (None, '', 'pds'):
             continue
         key = _key(snap.get('kind'), snap.get('number'))

@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import HTTPException
+from app.services.pds_invoice_purpose import is_invoice_copy
 from app.services.pds_roles import can_view_prices
 
 INVOICE_RE = re.compile(r"JS\d{5,}\Z", re.I)
@@ -145,7 +146,7 @@ def _invoice_snapshots_sent(request):
         if not isinstance(row, dict) or row.get('state') != 'sent':
             continue
         snap = row.get('snapshot')
-        if not isinstance(snap, dict) or snap.get('kind') != 'invoice':
+        if not isinstance(snap, dict) or snap.get('kind') != 'invoice' or is_invoice_copy(snap):
             continue
         number = str(snap.get('number') or '').upper()
         if INVOICE_RE.fullmatch(number):

@@ -9,6 +9,7 @@ import logging
 import os
 import re
 
+from app.services.pds_invoice_purpose import is_invoice_copy
 from app.services import pds_mail_routing as routing
 from app.services import pds_reminder_schedule as schedule
 from app.services.invoice_terms import payment_days
@@ -81,7 +82,7 @@ def accepted(request):
     for action in mail._load(path):
         snap = action.get('snapshot') or {}
         number = snap.get('number', '')
-        if (action.get('state') == 'sent' and snap.get('kind') == 'invoice' and
+        if (action.get('state') == 'sent' and snap.get('kind') == 'invoice' and not is_invoice_copy(snap) and
                 snap.get('workspace') == 'pds' and qb.INVOICE_RE.fullmatch(number) and action.get('completed_at')):
             grouped.setdefault(number, []).append(action)
     for actions in grouped.values():

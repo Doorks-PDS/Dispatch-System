@@ -1,0 +1,137 @@
+diff --git a/static/app.js b/static/app.js
+index 0000000..0000000 100644
+--- a/static/app.js
++++ b/static/app.js
+@@ -2092,4 +2092,5 @@
+   let assistantWorkspaceUser=null,platformLoad=null;
+   const documentDelivery=window.PdsCustomerDelivery({fetchJSON,documentTotal,listDocuments:apiListDocuments,
++    reviewInvoice:(doc,options)=>openEstimateInvoiceEmail(doc,'invoice',options),
+     canManage:()=>["office","office_admin"].includes(currentUser?.role),
+     scope:()=>activePlatform==='pds' && currentUser?.id ? String(currentUser.id) : ''});
+@@ -7968,4 +7969,8 @@
+   // Provider acceptance is never presented as confirmed inbox delivery.
+   function pdsEmailDeliveryLabel(item) {
++    const action=item?.email_purpose==='po_update'?'PO update request':item?.email_purpose==='invoice_copy'?'Invoice copy':'';
++    return (action?action+' · ':'')+pdsEmailStatusLabel(item);
++  }
++  function pdsEmailStatusLabel(item) {
+     const observed=String(item?.delivery_status||'').toLowerCase();
+     const state=String(item?.state||'').toLowerCase();
+@@ -8729,5 +8734,5 @@
+         if(!current() || (beforeUpload && !(await beforeUpload(doc,c))) || !current()){tab?.close();return;}
+         await documentDelivery.handoff(doc,row.kind,c||{name:doc.customer,url:''},tab,reload);
+-      }else await openEstimateInvoiceEmail(doc,row.kind,{poUpdate:mode==='po-update',afterClose:reload,onSent:reload});
++      }else await openEstimateInvoiceEmail(doc,row.kind,{poUpdate:mode==='po-update',invoiceCopy:mode==='invoice-copy',afterClose:reload,onSent:reload});
+     }catch(error){tab?.close();alert(error.message);await reload();}
+   });
+@@ -19110,5 +19115,8 @@
+     const kind = String(docType).toLowerCase() === "estimate" ? "estimate" : "invoice";
+     const portalTab=options.portalTab||documentDelivery.takeTab();
+-    if(activePlatform==='pds' && !options.poUpdate){
++    const purpose=kind==='invoice'?(options.poUpdate?'po_update':options.invoiceCopy?'invoice_copy':options.prior?.email_purpose||'delivery'):'delivery';
++    const copyOnly=purpose==='po_update'||purpose==='invoice_copy';
++    const poUpdate=purpose==='po_update'||!!options.poUpdate;
++    if(activePlatform==='pds' && !poUpdate && !copyOnly){
+       try{
+         const customer=await documentDelivery.find(doc,kind,true);
+@@ -19129,5 +19137,6 @@
+     panel.style.cssText = "width:100%;max-width:740px;max-height:88vh;overflow:auto;padding:20px;background:#fff;color:#172133;border-radius:16px;display:grid;gap:12px";
+     const heading = document.createElement("h3");
+-    heading.textContent = "Review & Send " + (kind === "estimate" ? "Estimate" : "Invoice");
++    heading.textContent = copyOnly ? (poUpdate?'Review PO update request':'Review invoice copy')
++      : "Review & Send " + (kind === "estimate" ? "Estimate" : "Invoice");
+     const details = document.createElement("div");
+     details.style.cssText = "display:grid;gap:8px;overflow-wrap:anywhere";
+@@ -19190,5 +19199,5 @@
+         const result = await request(base + "/history");
+         const records = Array.isArray(result.items) ? result.items : [];
+-        lastAccepted = records.filter(item=>item.state==='sent').at(-1)?.id || '';
++        lastAccepted = records.filter(item=>item.state==='sent' && (item.email_purpose||'delivery')===purpose).at(-1)?.id || '';
+         if(lastAccepted && maySend)send.textContent='Send again';
+         accountingNote.hidden=!accountingNote.textContent || !!lastAccepted;
+@@ -19232,6 +19241,16 @@
+     };
+     try {
+-      const previewURL = base + "/preview"+(options.poUpdate?"?po_update=true":"");
++      const previewURL = base + "/preview"+(poUpdate?"?po_update=true":copyOnly?"?invoice_copy=true":"");
+       const preview = await request(previewURL);
++      if(copyOnly){
++        const normalize=value=>String(value||'').trim().toLowerCase().replace(/\s+/g,' ');
++        if(preview.email_purpose!==purpose || !preview.attachment_verified || preview.number!==number ||
++           (doc.job_id && doc.job_id!==preview.job_id) || (doc.customer && normalize(doc.customer)!==normalize(preview.customer))){
++          throw Error('The invoice or customer changed. Reopen the saved invoice before emailing.');
++        }
++        const hint=document.createElement('strong');
++        hint.textContent='Sends the saved invoice PDF. Portal upload, billing contact and invoice status stay unchanged.';
++        details.append(hint);
++      }
+       if(options.draftJob && (!preview.attachment_verified || !preview.ready_for_approval || preview.job_id!==options.draftJob)){
+         throw Error("Document is not verified against this Moses ticket.");
+@@ -19325,5 +19344,11 @@
+         const addCc=document.createElement('button');addCc.type='button';addCc.className='btn';addCc.textContent='Add to CC';
+         addCc.onclick=()=>addRecipient(ccInput);
+-        contacts.append(select,addTo,addCc);details.append(contacts);
++        contacts.append(select);
++        if(copyOnly){
++          const use=document.createElement('button');use.type='button';use.className='btn';use.textContent='Use as To';
++          use.onclick=()=>{if(select.value){toInput.value=select.value;toInput.dispatchEvent(new Event('input'));}};
++          contacts.append(use);
++        }
++        contacts.append(addTo,addCc);details.append(contacts);
+       }
+       if(!pdsEmailHasMessagePreview(preview)){
+@@ -19352,5 +19377,5 @@
+       printChoice.hidden=technicianReview;
+       const directAdminSend = !technicianReview && currentUser?.role === 'office_admin';
+-      if(accounting && directAdminSend && preview.job_id && !options.poUpdate && !preview.quickbooks_number)
++      if(accounting && directAdminSend && preview.job_id && !poUpdate && !copyOnly && !preview.quickbooks_number)
+         accountingNote.textContent=accounting.notice;
+       status.textContent = technicianReview
+@@ -19365,5 +19390,5 @@
+         try{message=composer.payload();}
+         catch(error){status.textContent=error.message;return;}
+-        if(billing && !toInput.value.trim()){status.textContent='Enter the invoice recipient first.';toInput.focus();return;}
++        if((billing||copyOnly) && !toInput.value.trim()){status.textContent='Enter the invoice recipient first.';toInput.focus();return;}
+         if(billing && ![verifiedTo,acknowledgedTo].includes(toInput.value.trim().toLowerCase())){apLabel.hidden=false;apConfirmed.checked=false;status.textContent='Confirm the AP recipient before continuing.';apConfirmed.focus();return;}
+         if (!directAdminSend && !confirm(technicianReview
+@@ -19378,5 +19403,5 @@
+         try {
+           if(options.verifyScope)await options.verifyScope();
+-          const submittedRecipients={...message,to:toInput.value,cc:ccInput.value,resend_of:lastAccepted,...(options.poUpdate?{po_update:true}:{})};
++          const submittedRecipients={...message,to:toInput.value,cc:ccInput.value,resend_of:lastAccepted,...(poUpdate?{po_update:true}:copyOnly?{invoice_copy:true}:{})};
+           const proposed = await request(base + "/proposal", { method: "POST",
+             headers: { "Content-Type": "application/json" }, body: JSON.stringify(submittedRecipients) });
+@@ -19388,5 +19413,5 @@
+             return;
+           }
+-          if (proposal.number !== preview.number) {
++          if (proposal.number !== preview.number || (proposal.email_purpose||'delivery')!==purpose) {
+             status.textContent='The document number changed. Reopen the saved document to review it.';maySend=false;return;
+           }
+@@ -19424,5 +19449,5 @@
+             status.textContent = result.status_sync==='not_applicable' ? "Email accepted." : "Email accepted. " + (result.status_sync === "verified" ? "Job status: "+result.job_status+"." : "⚑ Check job status.");
+             await askDocumentFollowup(result,status);
+-            if(accounting?.show(status,result,()=>overlay.remove()))receiptShown=true;
++            if(!copyOnly && accounting?.show(status,result,()=>overlay.remove()))receiptShown=true;
+             try{await refreshOpenDocumentTickets(doc.job_id||options.job?.id);}
+             catch{status.textContent+=' Reopen the job to refresh the ticket.';}
+@@ -20889,8 +20914,9 @@
+       const generateButton=card.querySelector('#doc_generate'), emailButton=card.querySelector('#doc_save_email');
+       const deliveryFields=()=>({customer_id:account.id(),customer:dom.customer.value});
+-      const refreshDelivery=documentDelivery.bind(emailButton,deliveryFields,()=>dom.type.value,true);
++      const refreshDelivery=documentDelivery.bind(emailButton,deliveryFields,()=>dom.type.value,true,mode=>saveDocument(true,null,mode));
+       for(const event of ['input','change'])dom.customer.addEventListener(event,refreshDelivery);
+       dom.type.addEventListener('change',refreshDelivery);
+-      async function saveDocument(emailAfter=false,portalTab=null){
++      async function saveDocument(emailAfter=false,portalTab=null,reviewMode=''){
++        if(reviewMode && docType!=='invoice')return;
+         if(generateButton.disabled)return;
+         generateButton.disabled=emailButton.disabled=true;
+@@ -21014,5 +21040,6 @@
+       if(card.querySelector('#doc_print_saved').checked)savedDocumentPrint(saved)?.click();
+       const handoff=()=>offerSavedHandoff(docType,saved.number);
+-      if(emailAfter)await openEstimateInvoiceEmail(saved,docType,{afterClose:handoff,savedHandoff:true,portalTab,
++      if(emailAfter)await openEstimateInvoiceEmail(saved,docType,{afterClose:reviewMode?null:handoff,savedHandoff:true,portalTab,
++        poUpdate:reviewMode==='po-update',invoiceCopy:reviewMode==='invoice-copy',
+         fieldEmail:fieldEstimate && docType==='estimate' && dom.customer.value.trim()===fieldEstimate.customer ? fieldEstimate.email : ''});
+       else handoff();

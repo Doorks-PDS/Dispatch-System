@@ -3,6 +3,7 @@ import json
 import logging
 from collections import defaultdict
 
+from app.services.pds_invoice_purpose import is_invoice_copy
 from app.services import moses_pds_document_email as invoices, moses_po_delivery as orders
 from app.services import pds_quickbooks_bridge as qb, pds_quickbooks_purchase_orders as po
 from app.services import pds_desktop_posting as posting, pds_quickbooks_numbering as numbering, pds_sent_orders
@@ -13,6 +14,8 @@ def qualifies(kind, receipt):
     if receipt.get("state") != "sent" or not receipt.get("id") or not snap.get("to"):
         return False
     if kind == "invoice":
+        if is_invoice_copy(snap):
+            return False
         recipients = snap.get("to_recipients") or [snap["to"]]
         return (snap.get("kind") == "invoice" and snap.get("workspace", "pds") == "pds"
                 and qb.INVOICE_RE.fullmatch(str(snap.get("number", "")))

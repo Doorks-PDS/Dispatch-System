@@ -3,6 +3,7 @@ import os
 
 from fastapi import HTTPException
 
+from app.services.pds_invoice_purpose import is_invoice_copy
 from app.services import pds_moses_batch as board, pds_invoice_card
 from app.services import moses_pds_document_email as mail
 
@@ -91,6 +92,8 @@ def _preview(request, kind, job_id, number, current):
     for event in mail._load(mail._file(request)):
         previous = event.get('snapshot', {})
         if (previous.get('kind'),previous.get('number')) != (kind,number):
+            continue
+        if event.get('state') == 'sent' and is_invoice_copy(previous):
             continue
         _check(event.get('state') not in ('sending','uncertain','sent'),
                'A send is already on file. Check delivery history before trying again.')

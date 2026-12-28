@@ -580,7 +580,7 @@ def with_materials(title, scope, parts, review, restrictions=()):
                     veto = True
                     break
             suffix = key.endswith(" " + subject) and re.fullmatch(
-                r"(?:(?:top|bottom|surface|upper|lower) )?(?:closer|hinge|latch|lock|pivot|arm|sweep|threshold|strike|operator|controller)s?",
+                r"(?:(?:top|bottom|surface|upper|lower|brush) )?(?:closer|hinge|latch|lock|pivot|arm|sweep|threshold|strike|operator|controller)s?",
                 subject,
             )
             if subject == key or (subject in ("sweep", "bottom sweep") and key == "brush sweep") or suffix:
@@ -620,6 +620,35 @@ def with_materials(title, scope, parts, review, restrictions=()):
         ):
             continue
         additional.append(label)
+    # For a pair, merge "replace both" with the equivalent explicit supply
+    # and installation scope. No inferred count or material specification.
+    paired = {}
+    for i, line in enumerate(result):
+        m = re.fullmatch(
+            r"replace both (sweeps|hinges|closers|pivots|locks) with (?:new )?([a-z -]{1,45})\.", line, re.I
+        )
+        if m and m[2].lower().split()[-1] == m[1].lower():
+            paired[(i, m[1])] = _label(m[2])
+    for (i, subject), target in paired.items():
+        others = []
+        for j, line in enumerate(result):
+            match = _STOCK.fullmatch(line.rstrip("."))
+            if (
+                not match
+                or _CONDITION.search(line)
+                or match[1].lower()
+                not in {"furnish and install", "supply and install", "provide and install"}
+            ):
+                continue
+            count, item = _material(match[2])
+            if count == "2" and re.fullmatch(
+                r'(?:\d+(?:\.\d+)?(?:-inch| inch| in|") )?' + re.escape(target), _label(item)
+            ):
+                others.append(j)
+        if len(others) == 1:
+            j = others[0]
+            result[min(i, j)] = result[j].rstrip(".") + " in place of both existing " + subject.lower() + "."
+            result[max(i, j)] = ""
     result = [r for r in result if r]
     if additional:
         result.append("Proposed materials include " + ", ".join(additional) + ".")
@@ -630,8 +659,30 @@ def polished_actions(items):
     """Combine exact restatements while retaining conditions, handing and models."""
     result = []
     by_key = {}
+    # Split an explicit final test from a repeat of a hardware action. Keep
+    # conditions, exclusions and linked qualifications on their original line.
+    clauses = []
     for action in items:
+        if _CONDITION.search(action):
+            clauses.append(action)
+            continue
+        paired = re.fullmatch(
+            r"((?:replace|adjust|repair|install) [^,.]{1,100}?) and (test (?:operation|the door|closing and latching))\.",
+            action,
+            re.I,
+        )
+        if paired:
+            clauses.extend((paired[1] + ".", paired[2].capitalize() + "."))
+        else:
+            clauses.append(action)
+    for action in clauses:
         key = finding_key(action)
+        if not _CONDITION.search(action):
+            key = re.sub(
+                r"^replace existing (?=(?:closer|hinge|sweep|pivot|lock|arm|strike|operator)s?$)",
+                "replace ",
+                key,
+            )
         if key not in by_key:
             by_key[key] = len(result)
             result.append(action)

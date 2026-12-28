@@ -1,6 +1,13 @@
 // Render only the customer text in the work field. The review, warnings and
 // prior wording live in this editor instance and never enter document payloads.
 window.PdsWordingReview = function({host,work,current,source,request,preview,applied,busy}){
+  // Keep several visits legible at once, with a bounded field on small screens.
+  if(CSS.supports('field-sizing','content')){
+    work.style.setProperty('field-sizing','content');
+    work.style.height='auto';
+    work.style.maxHeight='max(160px,48vh)';
+    work.style.minHeight='132px';
+  }else work.rows=Math.max(8,work.rows);
   const node=(tag,text)=>{
     const n=document.createElement(tag);
     if(text)n.textContent=text;
@@ -25,7 +32,7 @@ window.PdsWordingReview = function({host,work,current,source,request,preview,app
     const div=node('div');div.style.cssText='display:flex;align-items:center;flex-wrap:wrap;gap:7px;margin-top:8px';
     div.append(...buttons);return div;
   };
-  let revision=0, internal=false, waiting=false;
+  let revision=0, internal=false, waiting=false, prior=null;
   function lock(value){
     if(waiting===value)return;
     waiting=value;busy?.(value);
@@ -33,6 +40,7 @@ window.PdsWordingReview = function({host,work,current,source,request,preview,app
   const valid=()=>panel.isConnected && current();
   function clear(){
     ++revision;
+    prior=null;
     panel.hidden=true;panel.replaceChildren();
     lock(false);
   }
@@ -42,6 +50,7 @@ window.PdsWordingReview = function({host,work,current,source,request,preview,app
   }
   function write(text){
     work.value=text;
+    work.scrollTop=0;
     internal=true;
     try{
       work.dispatchEvent(new Event('input',{bubbles:true}));
@@ -50,9 +59,15 @@ window.PdsWordingReview = function({host,work,current,source,request,preview,app
   }
   work.addEventListener('input',()=>{if(!internal)clear();});
   async function run(){
-    if(!valid())return;
+    if(!valid()||waiting)return;
     const id=++revision, key=source(), before=work.value;
+    const origin=document.activeElement;
     const here=()=>id===revision&&valid()&&source()===key;
+    // A slow reply must not jump away from charges the office is editing.
+    const reveal=target=>{
+      if(here() && (document.activeElement===origin || document.activeElement===document.body ||
+        host.contains(document.activeElement)))target.scrollIntoView({block:'nearest'});
+    };
     const cancel=()=>{if(id===revision)clear();};
     const stillEditing=()=>{
       if(here()&&work.value===before)return true;
@@ -61,6 +76,19 @@ window.PdsWordingReview = function({host,work,current,source,request,preview,app
     };
     lock(true);
     show(node('span','Reading field forms…'),actions(button('Cancel rewrite',cancel)));
+    reveal(panel);
+    // A second read of the same forms should not forfeit Undo.
+    function previousActions(){
+      if(!prior||prior.key!==key||prior.after!==work.value)return [];
+      const {before,after}=prior;
+      const previous=node('details');
+      previous.append(node('summary','Previous wording'),copy(before));
+      const undo=button('Undo wording',()=>{
+        if(!here()||work.value!==after){cancel();return;}
+        write(before);clear();work.focus();
+      });
+      return [...(before.trim()?[previous]:[]),undo];
+    }
     try{
       const result=await request();
       if(!stillEditing())return;
@@ -82,21 +110,18 @@ window.PdsWordingReview = function({host,work,current,source,request,preview,app
       if(!text||text===before.trim()){
         lock(false);
         show(node('p',text?'The wording already matches the field forms.':'No supported wording found. Your description was kept.'),
-          ...notes(),actions(button('Dismiss',cancel)));
+          ...notes(),actions(...previousActions(),button('Dismiss',cancel)));
+        reveal(panel);
         return;
       }
       function apply(){
         if(!stillEditing())return;
         write(text);
+        prior={key,before,after:text};
         lock(false);
-        const previous=node('details');
-        previous.append(node('summary','Previous wording'),copy(before));
-        const undo=button('Undo wording',()=>{
-          if(!here()||work.value!==text){cancel();return;}
-          write(before);clear();work.focus();
-        });
         show(node('strong','Description updated for review'),...notes(),
-          ...(before.trim()?[previous]:[]),actions(undo,button('Done',cancel)));
+          actions(...previousActions(),button('Done',cancel)));
+        reveal(work);
       }
       if(!preview()&&!warnings.length){apply();return;}
       const previous=node('details');
@@ -104,10 +129,13 @@ window.PdsWordingReview = function({host,work,current,source,request,preview,app
       show(node('strong','Suggested customer description'),copy(text),
         ...(before.trim()?[previous]:[]),...notes(),
         actions(button('Use wording',apply,true),button('Keep current wording',cancel)));
+      reveal(panel);
     }catch(error){
       if(!stillEditing())return;
       lock(false);
-      show(node('p',error.message||'Could not read the forms. Your description was kept.'),actions(button('Dismiss',cancel)));
+      show(node('p',error.message||'Could not read the forms. Your description was kept.'),
+        actions(...previousActions(),button('Try again',run,true),button('Dismiss',cancel)));
+      reveal(panel);
     }
   }
   return {run,clear};

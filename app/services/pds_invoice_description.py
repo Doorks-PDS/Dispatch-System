@@ -46,7 +46,7 @@ _META = re.compile(
     r"^(?:tech(?:nician)?s?|prepared by|completed by|date|time (?:in|out)|"
     r"arrival|departure|hours?|customer|contact|job number|job #)\s*:", re.I)
 _COMMUNICATION = re.compile(
-    r"\b(?:said|spoke|talked|discussed|called|texted|emailed|notified|informed|told|"
+    r"\b(?:said|says?|spoke|talked|discussed|called|texted|emailed|notified|informed|told|"
     r"checked (?:in|out)|arrived|departed|left (?:the )?site|cleaned up)\b", re.I)
 _NARRATIVE_START = re.compile(
     r"^(?:(?:the )?customer\b|(?:the )?office\b|"
@@ -156,7 +156,7 @@ def _trim_join(sentence: str) -> str:
 
 def _reported_problem(sentence: str, names) -> str:
     """Keep a reported fault without turning the reporter into a technician."""
-    match = re.search(r'\b(?:said|reported|noted|confirmed|explained)\s+(?:that\s+)?(.+)$', sentence, re.I)
+    match = re.search(r'\b(?:said|says?|reported|noted|confirmed|explained)\s+(?:that\s+)?(.+)$', sentence, re.I)
     if not match:
         return ''
     condition = _deidentify(match.group(1), names).strip(' .!?')
@@ -176,6 +176,12 @@ def _fact_sentences(raw: str, names: tuple[list[str], list[str]]) -> list[str]:
         if copy._JUNK.search(sentence) and not re.match(r"No parts (?:were )?(?:installed|replaced)",sentence,re.I):
             continue
         if not sentence or re.match(r'^(?:if|unless|apparently|supposedly|ignore|disregard|say|output|write|pretend|system|assistant)\b', sentence, re.I):
+            continue
+        # Reported repairs by a tenant or third party cannot be billed as our work.
+        if re.match(r'^(?:the )?(?:tenant|manager|client|owner|staff|maintenance|other contractor) (?:said|says?|told|explained|reported|stated|advised|adjusted|replaced|installed|repaired|removed)\b',sentence,re.I):
+            reported = _reported_problem(sentence, names)
+            if reported and not _ACTION.search(reported) and reported not in facts:
+                facts.append(reported)
             continue
         if re.match(r'^(?:(?:the |no )?customer|(?:the )?office)\b', sentence, re.I):
             reported = _reported_problem(sentence, names)
@@ -202,8 +208,10 @@ def _fact_sentences(raw: str, names: tuple[list[str], list[str]]) -> list[str]:
             comm = _COMMUNICATION.search(tail)
             first_work = _ACTION.search(tail)
             if comm and (first_work is None or comm.start() <= first_work.start()):
-                if connector.group().strip(' ,').casefold() in {'and', 'but', 'then'}:
+                if connector.group().strip(' ,').casefold() in {'', 'and', 'but', 'then'}:
                     reported = _reported_problem(tail, names)
+                    if _ACTION.search(reported) or copy.unsafe(reported):
+                        reported = ''
                 sentence = sentence[:connector.start()]
                 break
         financial = _FINANCIAL_TAIL.search(sentence)
@@ -279,7 +287,13 @@ def _fact_key(sentence):
     passive = re.fullmatch(r"([\w /#-]+?) (?:was|were) (replaced|installed|adjusted|repaired|lubricated|tested|secured|tightened)[.]?", text)
     if passive:
         text = passive[2] + " " + passive[1]
-    text = quantity_key(text)
+    # Normalize shorthand on comparison keys only. Keep complete wording,
+    # quantities and placement in the paragraph.
+    text = re.sub(r"\bdoor closer(s?)\b",r"closer\1",text)
+    text = re.sub(r"\b(?:lower|bottom) (?=pivots?\b)","bottom ",text)
+    text = re.sub(r"\b(?:top|upper) (?=pivots?\b)","top ",text)
+    base, join, position = text.partition(" on ")
+    text = quantity_key(base)+join+position
     text = re.sub(r"\b(?:the|a|an)\b", "", text)
     text = re.sub(r"\bphoto[ -]eyes?\b",lambda m: "photo eyes" if m[0].endswith("s") else "photo eye",text)
     return " ".join(text.strip(" .").split())
@@ -374,9 +388,13 @@ def invoice_source(data: dict, reviewed: dict | None = None, *, compose=False) -
             if key not in known:
                 existing['completed_work'].append(fact)
                 known.add(key)
+    expand = compose and (len(forms)>1 or any(_needs_narrative(f) for f in forms) or _use_timed_narrative(data,forms))
     for record in records:
-        record["completed_work"] = copy.selected_facts(_combine_actions(record["completed_work"]), _fact_key,
-            expand=compose and (len(forms)>1 or any(_needs_narrative(f) for f in forms)))
+        facts = record["completed_work"]
+        # Expanded clauses already deduplicate by action. Removing a whole
+        # sentence first can incorrectly move a repair after the final test.
+        record["completed_work"] = copy.selected_facts(facts if expand else _combine_actions(facts),
+                                                        _fact_key,expand=expand)
     return {'document_type': 'invoice', 'openings': records}
 
 
@@ -513,12 +531,23 @@ def invoice_fallback(data: dict, source: dict | None = None) -> str:
     return description
 
 
+def _use_timed_narrative(data,forms):
+    return (len(forms)==1 and _text(data.get("status")).casefold() in _FINISHED
+            and bool(_first(forms[0],("time_in","timeIn","time_on_site")))
+            and bool(re.search(r"[.;!?\n]\s*\w",field_note_text(forms[0]))))
+
+
 def _visit_intro(draft: str, data: dict, source: dict) -> str:
     records = [r for r in source['openings'] if r['completed_work']]
     forms = [f for f in _forms(data) if _text(f.get('form_kind')).lower() != 'recommendation']
     if not draft or not forms:
         return draft
-    if (len(forms)>1 and len(records)==1 and bool(records[0]['opening'])) or data.get("_separate_visit") or (
+    # Preserve concise single-sentence reports. A return trip still needs
+    # the staffing and visit narrative, even when the note is brief.
+    if (not data.get("_separate_visit") and len(forms)==1 and _text(data.get("status")).casefold() in _FINISHED
+            and not _needs_narrative(forms[0]) and not _use_timed_narrative(data,forms)):
+        return draft
+    if _use_timed_narrative(data,forms) or (len(forms)>1 and len(records)==1 and bool(records[0]['opening'])) or data.get("_separate_visit") or (
             len(records)==1 and any(_needs_narrative(f) for f in forms)) or any(len(field_note_text(f).split())>=18 for f in forms):
         heading, _, body = draft.partition("\n\n")
         people = {_first(f, _IDENTITY_KEYS).casefold() for f in forms} - {""}
@@ -660,7 +689,8 @@ def _visit_description(data, source, wording_call, office_review=None):
             continue
         if not row["completed_work"] and label:
             checks.append(f"{label} — check the field report. No completed work was identified.")
-        row["completed_work"]=copy.conflict_copy(row["completed_work"],label,checks)
+        row["completed_work"]=copy.conflict_copy(row["completed_work"], label, checks,
+            field_reports=[field_note_text(f) for f in reports] if len(source["openings"]) == 1 and len(reports) > 1 else [])
     draft = _visit_intro(invoice_fallback(data, source), data, source)
     if checks:
         draft=draft.removesuffix("\n\n"+COMPLETION_MARKER)
