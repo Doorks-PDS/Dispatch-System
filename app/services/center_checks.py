@@ -154,6 +154,7 @@ def verify_wording(app):
     from app.routers import documents
     from app.services.pds_invoice_description import invoice_description
 
+    from app.services.pds_wording_provider import trace_probe
     key = _key('DOORKS_WORDING_CHECK')
     if not key:
         return
@@ -164,20 +165,22 @@ def verify_wording(app):
     first = dict(door_location='Test entrance', form_date='2025-02-06',
                  tech_notes='I went ahead and inspected the closer. The closer was leaking oil.')
     second = dict(first, form_date='2025-02-07', tech_notes='I replaced the closer and adjusted the sweep speed.')
-    invoice, edited = invoice_description(
-        dict(status='Complete', completion_forms=[second, first]), documents.call_openai_text)
-    result = dict(invoice_ai=edited, trips=invoice.count('Trip '),
+    with trace_probe() as invoice_stages:
+        invoice, edited = invoice_description(
+            dict(status='Complete', completion_forms=[second, first]), documents.call_openai_text)
+    result = dict(invoice_stages=invoice_stages, invoice_ai=edited, trips=invoice.count('Trip '),
                   invoice_ok=0 < invoice.find('Trip 1') < invoice.lower().find('leaking')
                   < invoice.find('Trip 2') < invoice.lower().find('replaced') < invoice.find('JOB COMPLETE'))
     data = dict(doc_type='estimate', recommendation_forms=[
         dict(door_location='Test entrance', recommendations='Replace the closer.', ready_to_quote=True)])
     draft = documents.generate_description_from_data(data)
-    try:
-        edited_proposal = documents._ai_document_description(data, draft=draft)
-    except Exception:
-        edited_proposal = ''
+    with trace_probe() as estimate_stages:
+        try:
+            edited_proposal = documents._ai_document_description(data, draft=draft)
+        except Exception:
+            edited_proposal = ''
     proposal = edited_proposal or draft
-    result.update(estimate_ai=bool(edited_proposal),
+    result.update(estimate_stages=estimate_stages, estimate_ai=bool(edited_proposal),
                   estimate_ok=proposal.startswith('Proposal Includes - ') and 'replace' in proposal.lower()
                   and 'closer' in proposal.lower() and 'JOB COMPLETE' not in proposal)
     log.info('PDS synthetic wording check %s', json.dumps(result, sort_keys=True))

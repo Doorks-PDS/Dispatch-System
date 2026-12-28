@@ -764,6 +764,11 @@ Example with overlapping reports: 'Closer arm loose; snugged bolts' and 'Tighten
 checked latch, latched OK' becomes 'The closer arm was loose. Technicians tightened the arm
 bolts and verified that the door latched.' Example of a failed repair: 'Adjusted strike,
 still won't lock' becomes 'Adjusted the strike. The door still would not lock.'
+Retain the original service verbs in order, including "inspected", "replaced", "adjusted" and
+"tested". Do not turn verbs into nouns. Do not change "inspected" to "checked" or "installed"
+to "replaced". State a finding directly and combine actions on the same component, for example
+"Inspected the track. The track was bent." becomes "Inspected the track and found it was bent."
+Use no first-person wording. Avoid repeating hardware names unnecessarily.
 Each opening key represents a single opening during a single visit. Preserve every key in
 order. Never transfer a claim between keys. Do not include titles, dates, trip labels or
 completion stamps. Return JSON {"paragraphs":[{"opening":"exact supplied key","work":"plain paragraph"}]}."""
@@ -777,6 +782,9 @@ documented site finding in the past tense and the proposed remedy in a separate 
 Use 'Per our recent site visit, ...' only if there was a visit. Use 'We are proposing to ...'
 for new work. Example: 'The bottom sweep was rubbing against the threshold.' followed by
 'We are proposing to remove the existing sweep and furnish and install (1x) new brush sweep.'
+Keep all scope verbs and quantities as supplied. If the original says only "replace", leave it
+as "replace". Do not expand it into removal, supply or installation. Never infer (1x) or
+another quantity when a part has no stated quantity. Preserve short, clear proposals exactly.
 Only include removal, supply, installation, reuse, testing or adjustment where supported.
 Respect access limits and conditions. Do not add a title, dates, scheduling line or exclusions."""
 )
