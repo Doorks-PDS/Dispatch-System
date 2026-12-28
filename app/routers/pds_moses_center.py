@@ -1188,7 +1188,7 @@ def receive(req,event):
         from app.services import center_checks
         if not files and not warnings and center_checks.returned(req, item):
             return {'tracked': True, 'internal_check': True}
-        atlas_id = atlas.ingest(req,ident,item,files,warnings,automatic=mail_finance.atlas_automatic(req,email),
+        atlas_id = atlas.ingest(req,ident,item,files,warnings,automatic=mail_finance.atlas_automatic(req,email,body=body),
                                 issued_on=atlas.meta_ad_receipts.provider_day(email))
         mail_finance.process(req,'sdc',ident)
         probe = os.getenv('SDC_ATLAS_MAIL_CHECK')

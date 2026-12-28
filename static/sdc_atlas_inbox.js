@@ -92,6 +92,39 @@ window.SdcAtlasInbox = function ({fetchJSON, reviewDocument, openBills, openExpe
       }
       if(row.fields.auto_reason)body.append(el('p',row.fields.auto_reason,'atlas-mail-warning'));
       for(const line of row.warnings)body.append(el('p',line,'atlas-mail-warning'));
+      // Only the server can identify a verified, eligible forwarder. Never infer one from the email text.
+      const trusted=Boolean(row.trusted_forwarder);
+      const sender=trusted?row.trusted_forwarder:row.trust_forwarder;
+      if(typeof sender==='string'&&sender){
+        const section=el('section','',trusted?'atlas-filed':'atlas-mail-comparison');
+        const who=el('strong',sender);
+        who.dir='ltr';
+        const scope='Atlas can automatically file verified Meta ad receipts forwarded by this address, including eligible receipts already in Atlas Center. This never authorizes payments or grants mailbox access.';
+        const stop='Atlas will stop automatically filing forwards under this permission. Existing accounting records will stay in place.';
+        const change=button(trusted?'Stop trusting this forwarder':'Trust this forwarder',async()=>{
+          if(!active()||!d.open||body.inert||!change.isConnected)return;
+          if(ticketChanged||replyChanged){status.textContent='Save your edits before changing forwarder permissions.';return;}
+          if(!confirm((trusted?'Stop trusting ':'Trust ')+sender+'?\n\n'+(trusted?stop:scope)))return;
+          body.inert=true;
+          status.textContent=trusted?'Removing permission…':'Checking eligible forwards…';
+          try{
+            const path=api+'/'+encodeURIComponent(id)+(trusted?'/untrust-forwarder':'/trust-forwarder');
+            const updated=await fetchJSON(path,{method:'POST',headers:{'Content-Type':'application/json'},
+              body:JSON.stringify({version:row.version,sender})});
+            if(!active())return;
+            if(d.open&&change.isConnected){
+              await load(updated);
+              status.textContent=trusted?'Forwarder permission removed. Existing records are unchanged.':
+                'Forwarder trusted.'+(updated.state==='Review'?' This email still needs review.':'');
+            }
+            await refresh();
+          }catch(error){
+            if(d.open&&active())status.textContent=error.message+' Reopen the ticket to check the current permission.';
+          }finally{body.inert=false;}
+        });
+        section.append(el('small',trusted?'Trusted forwarder · ':'Forwarding address · '),who,el('p',scope),change);
+        body.append(section);
+      }
       const preview=mailPreview(row.body);
       if(preview)body.append(el('p',preview,'atlas-mail-preview'));
       if(row.fields.purchase_notice&&row.kind==='Inquiry'&&row.inbox_folder!=='Trash'){

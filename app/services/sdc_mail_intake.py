@@ -177,7 +177,14 @@ def ingest(req, source, item, files, warnings, *, automatic=False, issued_on="")
                 fields.update(reply_example=True,auto_reason='Reply example only. No accounting entry was created.')
             elif fields.get('meta_ad_receipt') and (not automatic or fields.get('auto_reason') or
                     automatic == 'direct' and not meta_ad_receipts.is_sender(item.sender)):
-                fields.setdefault('auto_reason', 'Verify the original Meta sender and payment before filing this receipt.')
+                # Preserve the provider verdict only for complete, clean Meta forwards. An
+                # office approval may later authorize this sender without requiring a resend.
+                if (automatic == 'direct' and original and meta_ad_receipts.is_sender(sender)
+                        and not (purchase_hold or attachments or warnings or issues or fields.get('auto_reason'))
+                        and fields.get('meta_transaction') and not meta_ad_receipts.missing_fields(fields)
+                        and not evidence.wrong_company('\n'.join((subject,item.body,text)))):
+                    fields['meta_forward_verified'] = True
+                fields.setdefault('auto_reason', meta_ad_receipts.FORWARD_REASON)
             elif kind=='Inquiry' and fields.get('purchase_notice'):
                 hints=sdc_purchase_mail.references(sdc_purchase_mail.layout(cover)) if original else set()
                 different=bool(hints and hints!={sdc_purchase_mail.number_key(fields.get('po_number'))})
@@ -192,6 +199,8 @@ def ingest(req, source, item, files, warnings, *, automatic=False, issued_on="")
                 fields["auto_intake"]="pending"
                 if automatic in ('direct','forward'):fields["direct_delivery"]=True
                 if automatic == 'forward' and fields.get('meta_ad_receipt'):fields['atlas_forward']=True
+                if fields.get('meta_ad_receipt') and original and meta_ad_receipts.is_sender(sender):
+                    fields['meta_forward_verified'] = True
             ident = uuid4().hex
             first = first or ident
             db.execute("""INSERT INTO tickets (id,source,received,subject,sender,original_sender,body,kind,fields,warnings)
@@ -305,7 +314,7 @@ def listing(req):
             FROM tickets ORDER BY received DESC""")]
         # Any remaining historical suggestions are previews only.
         checks = {}
-        suggestions = meta_ad_receipts.suggestions(db, checks=checks)
+        suggestions = meta_ad_receipts.suggestions(db, checks=checks, app=req.app)
         for row in rows:
             if row['id'] in suggestions:
                 row.update(kind='Expense receipt', **suggestions[row['id']])

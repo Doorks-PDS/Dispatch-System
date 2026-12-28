@@ -45,7 +45,7 @@ from typing import Literal
 from urllib.parse import quote
 from fastapi import HTTPException, Response
 from pydantic import Field
-from app.services import sdc_mail_intake as inbox
+from app.services import sdc_mail_intake as inbox, atlas_forwarders
 
 
 class MailReview(BaseModel):
@@ -79,8 +79,9 @@ def mail_ticket(request: Request, ident: str):
         inbox.sdc_paid_receipts.refresh_pending(request,db)
         index=sdc_purchase_mail.refresh(request,db)
         row=inbox.ticket(db,ident)
+        row.update(atlas_forwarders.option(request,db,ident))
         checks = {}
-        suggestion = inbox.meta_ad_receipts.suggestions(db, ident, checks=checks).get(ident)
+        suggestion = inbox.meta_ad_receipts.suggestions(db, ident, checks=checks,app=request.app).get(ident)
         if suggestion:
             row['kind'] = 'Expense receipt'
             row['fields'].update(suggestion)
@@ -109,6 +110,23 @@ def mail_ticket(request: Request, ident: str):
             if len(prior)==1 and 'Uncategorized' not in prior:
                 row['fields']['category']=prior.pop()
     return row
+
+
+class ForwarderDecision(BaseModel):
+    sender: str = Field(min_length=3, max_length=320)
+    version: int = Field(ge=1)
+
+
+@router.post('/inbox/{ident}/trust-forwarder')
+def trust_forwarder(request: Request, ident: str, payload: ForwarderDecision):
+    atlas_forwarders.decide(request,ident,payload,True)
+    return mail_ticket(request,ident)
+
+
+@router.post('/inbox/{ident}/untrust-forwarder')
+def untrust_forwarder(request: Request, ident: str, payload: ForwarderDecision):
+    atlas_forwarders.decide(request,ident,payload,False)
+    return mail_ticket(request,ident)
 
 
 class PurchaseSelection(BaseModel):

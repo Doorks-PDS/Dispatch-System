@@ -118,6 +118,10 @@ def provider_day(email):
         return ''
 
 
+def _account_ids(text):
+    return set(re.findall(r'\b(?:ads? account(?: id)?|account id)' + SEP + r'(\d{4,})', text, re.I))
+
+
 def read(subject, body, sender, attachment='', *, issued_on=''):
     """Return only labeled facts, with a blocking reason where evidence is incomplete."""
     if not is_sender(sender) and not re.search(r'\b(?:meta|facebook|instagram|ad account)\b', ' '.join((subject, sender, body, attachment)), re.I):
@@ -189,7 +193,7 @@ def read(subject, body, sender, attachment='', *, issued_on=''):
     labels = re.findall(r'(?im)^(?:merchant|vendor|supplier|sold by)\s*:\s*([^\n|]+)', content)
     balances = re.findall(r'\b(?:balance due|remaining balance|amount due|total due)\b' + SEP +
                           r'(?:USD\s*)?\$?\s*([\d,.]+)', content, re.I)
-    accounts = set(re.findall(r'\bad account(?: id)?' + SEP + r'(\d{4,})', text, re.I))
+    accounts = _account_ids(text)
     bill, conflicts = pds_bill_reading.fields(text)
     reason = ''
     if not is_sender(origin) and not (not forwarded.get('original_sender') and SELLER.search(content)):
@@ -276,12 +280,12 @@ def _protected(row, prior):
                     'related_ticket','customer_request','purchase_link','po_number','due_date')))
 
 
-def _preview(row, prior, db=None):
+def _preview(row, prior, db=None, *, app=None):
     """Suggestions never authorize payment or change a ticket. Only detail views inspect a single file."""
     from app.services.sdc_inquiry_review import billing_question
     if _protected(row, prior) or billing_question(row['subject']+'\n'+row['body']):
         return None
-    if prior.get('direct_delivery') and not is_sender(row['sender']):
+    if _sender_check(row, prior, app):
         return None
     warnings = []
     attached = ''
@@ -328,11 +332,11 @@ _MANUAL_HINTS = {
 }
 
 
-def _review_check(row, prior):
+def _review_check(row, prior, *, app=None):
     """Keep a possible match visible without changing the type or proposing financial data."""
     from app.services.sdc_inquiry_review import billing_question
     text = row['subject']+'\n'+row['body']
-    if prior.get('direct_delivery') and not is_sender(row['sender']):
+    if _sender_check(row, prior, app):
         return 'sender_check'
     if billing_question(text) or re.search(r'\b(?:please (?:send|provide)|can you (?:send|resend))\b',text,re.I):
         return 'question_check'
@@ -341,7 +345,7 @@ def _review_check(row, prior):
     return 'evidence_check'
 
 
-def suggestions(db, ident=None, *, checks=None):
+def suggestions(db, ident=None, *, checks=None, app=None):
     """Offer untouched historical tickets for explicit review only."""
     query = _SELECT + """t.state='Review' AND t.reviewed_by='' AND t.record_id='' AND """ + _CANDIDATE
     if ident is not None:
@@ -351,11 +355,11 @@ def suggestions(db, ident=None, *, checks=None):
         prior = json.loads(row['fields'])
         if prior.get('meta_ad_receipt') and not missing_fields(prior):
             continue
-        preview = _preview(row,prior,db if ident is not None else None)
+        preview = _preview(row,prior,db if ident is not None else None, app=app)
         if preview:
             results[row['id']] = preview
         elif checks is not None and not _protected(row,prior) and not prior.get('meta_ad_receipt'):
-            checks[row['id']] = _MANUAL_HINTS[_review_check(row,prior)]
+            checks[row['id']] = _MANUAL_HINTS[_review_check(row,prior,app=app)]
     return results
 
 
@@ -371,36 +375,101 @@ def _forward_identity(app):
     return configured, admins
 
 
+FORWARD_REASON = 'Verify the original Meta sender and payment before filing this receipt.'
+RETRY_REASONS = frozenset({
+    FORWARD_REASON,
+    'Verify the original Meta sender before filing this ad receipt.',
+    'Check the paid USD amount on the Meta receipt. A budget or billing threshold is insufficient.',
+})
+
+
+def _verified(prior):
+    return any(prior.get(key) is True for key in ('direct_delivery', 'atlas_forward', 'meta_forward_verified'))
+
+
+def _trusted(app, sender):
+    from app.services.atlas_forwarders import trusted
+    return app is not None and bool(trusted(app, sender))
+
+
+def _sender_check(row, prior, app):
+    if not _verified(prior) or is_sender(row['sender']):
+        return False
+    if not _trusted(app, row['sender']):
+        return True
+    forward, original, _ = mail.forward(row['subject'], row['body'], row['sender'])
+    return not original or not is_sender(forward.get('original_sender'))
+
+
+def _matches_draft(row, prior, facts, origin):
+    """The old Inquiry parser used the sender label as vendor. Accept only labels present in this message."""
+    if any(prior.get(k) and prior[k] != facts.get(k) for k in ('reference', 'date', 'payment_method')):
+        return False
+    if prior.get('amount') and sdc_spending.money(prior['amount']) != sdc_spending.money(facts['amount']):
+        return False
+    vendor = str(prior.get('vendor') or '').strip().casefold()
+    if not vendor or ad_merchant(vendor):
+        return True
+    header = mail.FROM.search(row['body'])
+    for address in (origin, row['sender'], header[1] if header else ''):
+        name, mailbox = mail.mailbox(address)
+        if vendor in {v.strip().casefold() for v in (address, name, mailbox, 'From: '+address)}:
+            return True
+    return False
+
+
 def retry_sources(db, app):
-    """Find untouched, already provider-checked forwards. Do not trust historical body text alone."""
-    configured, admins = _forward_identity(app)
+    """Retry untouched DMARC-verified copies only after approval of the exact outer sender."""
     query = _SELECT + """t.rowid IN (SELECT rowid FROM tickets ORDER BY rowid DESC LIMIT 1000)
-        AND t.state='Review' AND t.reviewed_by='' AND t.record_id='' AND t.version=2
-        AND t.warnings='[]' AND t.kind='Inquiry' AND json_extract(t.fields,'$.direct_delivery')=1
-        AND json_extract(t.fields,'$.auto_intake')='checked' AND """ + _CANDIDATE + ' ORDER BY t.rowid DESC LIMIT ?'
+        AND t.state='Review' AND t.reviewed_by='' AND t.record_id='' AND t.warnings='[]'
+        AND ((t.version=2 AND t.kind='Inquiry' AND json_extract(t.fields,'$.direct_delivery')=1
+                AND json_extract(t.fields,'$.auto_intake')='checked')
+          OR (t.version=1 AND t.kind='Expense receipt' AND json_extract(t.fields,'$.meta_forward_verified')=1))
+        AND """ + _CANDIDATE + ' ORDER BY t.rowid DESC LIMIT ?'
     for row in db.execute(query, (_AUDIT_LIMIT,)):
         prior = json.loads(row['fields'])
-        if (_protected(row, prior) or row['clipped'] or row['attachments'] or prior.get('auto_reason')
-                or prior.get('meta_retry') or prior.get('direct_delivery') is not True
-                or prior.get('amount')):
+        if (_protected(row, prior) or row['clipped'] or row['attachments'] or prior.get('meta_retry')
+                or not _SOURCE.fullmatch(row['source'] or '') or not _verified(prior)):
             continue
-        if not _SOURCE.fullmatch(row['source'] or ''):
+        if row['kind'] == 'Inquiry':
+            if prior.get('direct_delivery') is not True or prior.get('amount') or prior.get('auto_reason'):
+                continue
+        elif (prior.get('meta_forward_verified') is not True or prior.get('meta_ad_receipt') is not True
+              or prior.get('auto_intake') or prior.get('auto_reason') not in RETRY_REASONS):
             continue
-        sender = mail.mailbox(row['sender'])[1].casefold()
-        if not sender or (sender != configured and sender not in admins):
+        if not _trusted(app, row['sender']):
             continue
         forward, original, _ = mail.forward(row['subject'], row['body'], row['sender'])
-        if not original or not is_sender(forward.get('original_sender')):
+        origin = forward.get('original_sender')
+        if not original or not is_sender(origin):
             continue
         facts = read(row['subject'], row['body'], row['sender'])
         if not facts or facts.get('auto_reason') or not facts['meta_transaction'] or missing_fields(facts):
             continue
-        if any(prior.get(k) and prior[k] != facts.get(k) for k in ('reference', 'date', 'payment_method')):
-            continue
-        vendor = str(prior.get('vendor') or '').strip().casefold()
-        if vendor and vendor != parseaddr(forward['original_sender'])[0].casefold() and not ad_merchant(vendor):
-            continue
-        yield row, prior, facts
+        if _matches_draft(row, prior, facts, origin):
+            yield row, prior, facts
+
+
+def transaction_conflict(db, row):
+    """One transaction cannot be attributed to two accounts or two contradictory charges."""
+    fields = row['fields']
+    if not fields.get('meta_transaction') or not fields.get('reference'):
+        return ''
+    accounts = _account_ids(row['subject']+'\n'+row['body'])
+    rows = db.execute("""SELECT subject, body, fields FROM tickets
+        WHERE id<>? AND kind='Expense receipt' AND state IN ('Review','Filed','Linked expense')
+          AND json_extract(fields,'$.meta_transaction')=1
+          AND json_extract(fields,'$.reference')=? COLLATE NOCASE""", (row['id'], fields['reference']))
+    for saved in rows:
+        earlier = json.loads(saved['fields'])
+        previous = _account_ids(saved['subject']+'\n'+saved['body'])
+        if previous and accounts and accounts != previous:
+            return 'Compare the ad accounts. This transaction ID appears under different accounts.'
+        if any(earlier.get(k) and fields.get(k) and earlier[k] != fields[k] for k in ('date', 'payment_method')) or (
+                earlier.get('amount') and fields.get('amount') and
+                sdc_spending.money(earlier['amount']) != sdc_spending.money(fields['amount'])):
+            return 'Compare the receipt copies. The amount, date or card differs for this transaction ID.'
+    return ''
 
 
 def diagnostics(data_dir, app=None):
@@ -446,6 +515,20 @@ def diagnostics(data_dir, app=None):
         'usd_no_paid_label','unlabeled_dollars','inquiry_vendor','inquiry_reference','inquiry_payment_method',
         'inquiry_date','reader_sender','reader_hold','reader_conflict','reader_amount','reader_date',
         'reader_reference','reader_other','reader_complete','reader_none','date_from_forward','date_from_payment'),0))
+    # Only cardinalities are returned. Never include an address, ad account,
+    # receipt, amount, expense identifier or any fragment of an email in logs.
+    counts.update(dict.fromkeys((
+        'created_expenses', 'linked_expenses', 'retry_created', 'retry_linked', 'retry_held',
+        'duplicate_flags', 'conflict_flags', 'untrusted_forwards', 'verified_forwards',
+        'verified_awaiting_approval', 'approval_eligible', 'sender_trusted', 'v1_receipt', 'v1_verified',
+        'historical_field_conflict', 'different_account_flags', 'same_transaction_conflict',
+    ), 0))
+    distinct_expenses = set()
+    transaction_accounts = {}
+    transaction_counts = {}
+    authenticated_forwarders = set()
+    untrusted_forwarders = set()
+    authenticated_in_review = set()
     try:
         with closing(sqlite3.connect(path.resolve().as_uri()+'?mode=ro', uri=True, timeout=1)) as db:
             db.row_factory = sqlite3.Row
@@ -458,13 +541,53 @@ def diagnostics(data_dir, app=None):
                     counts['truncated'] = 1
                     break
                 counts['candidates'] += 1
-                if row['kind']=='Expense receipt' and row['state'] in ('Filed','Linked expense'):
-                    counts['expenses'] += 1
-                if row['state']!='Review' or row['folder']=='Reviewed':
-                    continue
-                counts['review'] += 1
                 prior = json.loads(row['fields'])
                 reason = str(prior.get('auto_reason') or '').casefold()
+                is_review = row['state']=='Review' and row['folder']!='Reviewed'
+                by = mail.mailbox(row['sender'] or '')[1].casefold()
+                forwarded,original,_=mail.forward(row['subject'],row['body'],row['sender'])
+                origin=forwarded.get('original_sender') or ''
+                check=read(row['subject'],row['body'],row['sender']) or {}
+                ref = (check.get('reference') if check.get('meta_transaction') else
+                       prior.get('reference') if prior.get('meta_transaction') else '')
+                if ref:
+                    key = str(ref).strip().casefold()
+                    transaction_counts[key] = transaction_counts.get(key, 0) + 1
+                    transaction_accounts.setdefault(key, set()).update(_account_ids(row['subject']+'\n'+row['body']))
+                if by and is_sender(origin) and _verified(prior):
+                    counts['verified_forwards'] += 1
+                    authenticated_forwarders.add(by)
+                    if is_review:
+                        authenticated_in_review.add(by)
+                        if _trusted(app, row['sender']):
+                            counts['sender_trusted'] += 1
+                        else:
+                            untrusted_forwarders.add(by)
+                            counts['untrusted_forwards'] += 1
+                            counts['verified_awaiting_approval'] += bool(check and not check.get('auto_reason'))
+                if row['kind']=='Expense receipt' and row['state'] in ('Filed','Linked expense'):
+                    counts['expenses'] += 1
+                    if row['record_id']:
+                        distinct_expenses.add(row['record_id'])
+                    result = prior.get('auto_filing') or {}
+                    if result.get('collection') == 'expenses':
+                        created = bool(result.get('created'))
+                        counts['created_expenses' if created else 'linked_expenses'] += 1
+                        if prior.get('meta_retry'):
+                            counts['retry_created' if created else 'retry_linked'] += 1
+                if not is_review:
+                    continue
+                counts['review'] += 1
+                counts['retry_held'] += bool(prior.get('meta_retry'))
+                counts['duplicate_flags'] += bool(prior.get('related_ticket') or
+                    any(v in reason for v in ('possible existing expense','receipt copies','duplicate','different accounts')))
+                counts['conflict_flags'] += bool('compare' in reason or 'conflict' in reason)
+                counts['different_account_flags'] += 'different accounts' in reason
+                counts['same_transaction_conflict'] += 'receipt copies' in reason
+                counts['v1_receipt'] += row['version']==1 and row['kind']=='Expense receipt'
+                counts['v1_verified'] += row['version']==1 and prior.get('meta_forward_verified') is True
+                if origin and check and not check.get('auto_reason'):
+                    counts['historical_field_conflict'] += not _matches_draft(row, prior, check, origin)
                 intake = prior.get('auto_intake')
                 counts['review_unverified'] += intake is None and 'verify' in reason and 'sender' in reason
                 counts['review_not_queued'] += intake is None and not reason
@@ -479,9 +602,6 @@ def diagnostics(data_dir, app=None):
                     counts['protected'] += 1
                     continue
                 content = _clean(row['body'])
-                by = parseaddr(row['sender'] or '')[1].casefold()
-                forwarded,original,_=mail.forward(row['subject'],row['body'],row['sender'])
-                origin=forwarded.get('original_sender') or ''
                 counts['forwarded'] += bool(forwarded)
                 counts['forwarded_meta_origin'] += bool(is_sender(origin))
                 counts['sender_is_meta'] += bool(is_sender(row['sender']))
@@ -489,7 +609,7 @@ def diagnostics(data_dir, app=None):
                 counts['sender_is_admin'] += bool(by and by in admins)
                 counts['sender_sdc_domain'] += bool(by and configured and by.partition('@')[2]==configured.partition('@')[2])
                 counts['sender_is_sdc_configured_forward'] += bool(forwarded and by and by==configured)
-                counts['authenticated_delivery'] += prior.get('direct_delivery') is True or prior.get('atlas_forward') is True
+                counts['authenticated_delivery'] += _verified(prior)
                 counts['source_uuid'] += bool(_SOURCE.fullmatch(row['source'] or ''))
                 counts['inquiry_v2'] += row['kind']=='Inquiry' and row['version']==2
                 counts['inquiry_v2_provider_id'] += row['kind']=='Inquiry' and row['version']==2 and bool(_SOURCE.fullmatch(row['source'] or ''))
@@ -512,7 +632,6 @@ def diagnostics(data_dir, app=None):
                 for label,pattern in indicators.items():
                     counts[label] += bool(re.search(pattern,content))
                 counts['summary_amount_read'] += bool(_BILLED.search(content))
-                check=read(row['subject'],row['body'],row['sender']) or {}
                 if check:
                     issue = check.get('auto_reason','')
                     category = next((name for name, wording in (
@@ -531,15 +650,25 @@ def diagnostics(data_dir, app=None):
                 counts['date_label'] += bool(DATE.search(content))
                 counts['transaction_label'] += bool(REF.search(content))
                 counts['subject_receipt'] += bool(re.search(r'\breceipts?\b',row['subject'],re.I))
-                facts = _preview(row,prior)
+                facts = _preview(row,prior,app=app)
                 if not facts:
                     counts['unrecognized'] += 1
-                    counts[_review_check(row,prior)] += 1
+                    counts[_review_check(row,prior,app=app)] += 1
                     continue
                 counts['recognized'] += 1
                 counts['ready_for_review'] += facts['meta_review_ready']
                 for key in facts['meta_missing']:
                     counts['missing_'+key] += 1
+            counts['approval_eligible'] = sum(1 for _ in retry_sources(db, app)) if app is not None else 0
+        counts.update(
+            distinct_expenses=len(distinct_expenses),
+            unique_transactions=len(transaction_counts),
+            duplicate_transactions=sum(n-1 for n in transaction_counts.values()),
+            conflicting_accounts=sum(len(accounts)>1 for accounts in transaction_accounts.values()),
+            unique_authenticated_forwarders=len(authenticated_forwarders),
+            unique_review_forwarders=len(authenticated_in_review),
+            unique_untrusted_forwarders=len(untrusted_forwarders),
+        )
         return dict(counts,available=1)
     except (OSError,sqlite3.Error,ValueError,TypeError):
         return {'available': 0}

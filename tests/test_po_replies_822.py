@@ -310,3 +310,77 @@ def test_same_po_does_not_silently_accept_a_different_current_number(inbox):
     inbox.doc["po_number"] = "DIFFERENT-44"
     result, = inbox.review()
     assert not result["po_number"] and result["warning"]
+
+
+@pytest.mark.parametrize("text", [
+    "PO-4432 is no longer valid.",
+    "PO #4432 was rejected.",
+    "This PO #4432 expired.",
+    "PO #4432 is still awaiting approval.",
+    "We haven’t approved PO #4432 yet.",
+    "PO #4432 hasn't been approved.",
+    "PO #4432 has not yet been authorized.",
+    "We are working on PO #4432.",
+    "The PO #4432 is being reviewed.",
+    "New PO #4432 will be approved next week.",
+    "Use PO #4432 once purchasing approves it.",
+    "Use PO #4432 if you receive approval.",
+    "PO #4432 requires manager approval.",
+    "We'll send PO #4432 tomorrow.",
+    "We’re working on the revision to PO #4432.",
+    "PO #4432 is under review.",
+    "Use PO #4432 after it is approved.",
+    "Use PO #4432 subject to final approval.",
+    "PO #4432 is valid only when authorized.",
+    "PO #4432 has been revoked.",
+    "PO #4432 needs to be approved.",
+    "PO #4432 has been submitted for final approval.",
+    "PO #4432 is with purchasing. We’ll issue it tomorrow.",
+    "Use PO #4432 upon final approval.",
+])
+def test_invalid_incomplete_or_future_authorization_is_never_prefilled(inbox, text):
+    inbox.incoming(body=text)
+    result, = inbox.review()
+    assert result["number"] == "JS00822" and result["warning"]
+    assert not result["po_number"] and not result["amount"]
+
+
+@pytest.mark.parametrize("text", [
+    "We raised the PO to 4550.50.",
+    "PO is 980.00 now, resubmit.",
+    "The PO is 4,550.50 for the job.",
+    "We increased the PO to 7000.",
+    "PO is 500 USD.",
+    "PO number: 99.95.",
+    "We increased our purchase order to 4500.",
+])
+def test_dollar_amount_is_not_an_order_number(inbox, text):
+    inbox.incoming(body=text)
+    result, = inbox.review()
+    assert result["warning"] and not result["po_number"]
+
+
+@pytest.mark.parametrize("excerpt", [
+    "Purchase order #NEW-421\nStatus: REJECTED",
+    "Purchase order #NEW-421\nPO still awaiting approval.",
+    "EXPIRED",
+    "NOT APPROVED",
+    "Status: under\nreview",
+])
+def test_attachment_status_must_not_be_overruled_by_a_cover_email(inbox, excerpt):
+    inbox.incoming(files=[("Purchase order.pdf", excerpt, b"%PDF")])
+    result, = inbox.review()
+    assert result["warning"] and not result["po_number"]
+
+
+def test_explicit_price_edit_requires_review_even_if_the_po_is_clear(inbox):
+    inbox.incoming(body="Use PO 123. Edit amount to $500.")
+    result, = inbox.review()
+    assert result["po_number"] == "123" and result["amount"] == "500.00"
+    assert "amount change" in result["warning"]
+
+
+def test_negative_status_only_in_older_quoted_text_does_not_override_latest_reply(inbox):
+    inbox.incoming(body="PO #NEW-421 has been approved.\nOn Tuesday, Buyer wrote:\nPO #NEW-421 is pending.")
+    result, = inbox.review()
+    assert result["po_number"] == "NEW-421" and not result["warning"]

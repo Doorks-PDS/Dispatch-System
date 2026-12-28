@@ -23,7 +23,7 @@ _REF = r"(?=[a-z0-9./_-]{0,60}\d)[a-z0-9](?:[a-z0-9./_-]{0,58}[a-z0-9])?(?![\w/-
 _LABEL = r"(?:\s*(?:number|num\.?|no\.?|id)\b\.?)?\s*(?:[:#=]\s*)*"
 _ORDER = re.compile(
     r"\b(PO-?\d[\w/-]{1,58})\b|" + _PO + _LABEL
-    + r"(?:(?:is(?: now)?|to|will be|should be|(?:has been )?(?:changed|revised|updated) to|now)\s+)?"
+    + r"(?:(?:is(?: now)?|to|should be|(?:has been )?(?:changed|revised|updated) to|now)\s+)?"
     + r"#?\s*(" + _REF + ")", re.I)
 
 _JS = re.compile(r"\bJS\d{5,}\b", re.I)
@@ -33,10 +33,25 @@ _CHANGE = re.compile(r"\b(?:updat(?:e|ed)|revis(?:e|ed|ion)|correct(?:ed|ion)?|n
                      r"re[- ]?(?:upload|submit)|resend|reflect)\b", re.I)
 _EXPLICIT = re.compile(r"\b(?:revised|updated|corrected|new|replacement|amended)\s+(?:customer\s+)?" + _PO, re.I)
 _ALTERNATIVE = re.compile(r"\s*(?:,|;|/|or|and|to|with|->|instead of|rather than)\s*#?\s*" + _REF, re.I)
-_RISK = re.compile(r"\b(?:do not|don't|not yet|not updated|not approved|unapproved|cancel(?:led|ed)?|"
-                   r"on hold|not (?:use|correct|approved|this|valid|changed|the right)|incorrect|wrong|old|previous(?:ly)?|invalid|disregard|superseded|"
-                   r"waiting (?:for|on)|pending|declined|unable to|will (?:update|revise|send)|"
-                   r"can(?:not|'t)|never|ignore|void(?:ed)?)\b|\?", re.I)
+_RISK = re.compile(
+    r"\b(?:not(?! to exceed)|no longer|no approval|unapproved|unauthori[sz]ed|"
+    r"cancel(?:led|ed)?|on hold|incorrect|wrong|old|previous(?:ly)?|invalid|"
+    r"disregard|superseded|expired|lapsed|rejected|denied|revoked|withdrawn|"
+    r"waiting (?:for|on|approval)|awaiting|pending|declined|unable to|working on|"
+    r"unreleased|draft only|draft (?:po|purchase order)|notified of rejection|"
+    r"(?:submitted|sent|out) for (?:\w+ ){0,2}approval|"
+    r"being (?:reviewed|processed|updated|revised|approved)|under review|"
+    r"in (?:process|progress|review)|(?:needs?|requires?|awaits?) (?:\w+ ){0,3}(?:approval|approved)|"
+    r"(?:will|['’]ll) (?:be|update|revise|send|request|issue|approve|change|increase)|"
+    r"subject to|contingent on|conditional(?:ly)?|unless|until|"
+    r"(?:if|once|when|after|upon|as soon as) (?:\w+ ){0,5}(?:approve[ds]?|approval|confirmed|issued|authorized)|"
+    r"cannot|never|ignore|void(?:ed)?)\b|n['’]t\b|\?", re.I)
+_PRICE_CHANGE = re.compile(
+    r"\b(?:change|correct|adjust|modify|reduce|raise|increase|edit|update|revise) "
+    r"(?:(?:the|your|our|invoice|billed) ){0,3}(?:amount|total|charges?|price|rate)\b", re.I)
+_RAISE = re.compile(
+    r"\b(?:rais(?:e|ed)|increas(?:e|ed)|reduc(?:e|ed)|bump(?:ed)?) "
+    r"(?:(?:the|our|your|this) )?" + _PO + r"\s+(?:to|by)\s*\d", re.I)
 _AMOUNT = re.compile(r"\b(?:grand total|total(?: amount)?|amount|revised to|increased to|raised to|"
                      r"updated to|now(?: covers| has)?|covers|for|changed to|limit)\s*(?:is |of |to )?[:=]?\s*(?:USD\s*|\$\s*)"
                      r"((?:\d{1,3}(?:,\d{3})+|\d{1,9})(?:\.\d{2})?)(?!\d|[.,]\d)", re.I)
@@ -220,7 +235,7 @@ def _read(db, row, budget):
             and not (_JS.search(context) or reply or _EXPLICIT.search(context)
                      or re.search(r"\bre[- ]?(?:submit|upload)\b", newest, re.I))):
         return
-    evidence, files = [], []
+    evidence, files, conditions = [], [], [title, newest]
     verify_file = False
     for file in attachments[:6]:
         text = _file_text(db, row["id"], file, budget)
@@ -228,6 +243,8 @@ def _read(db, row, budget):
         if not (_TOPIC.search(name + "\n" + text) or mentioned and name.lower().endswith(".pdf")):
             continue
         files.append(dict(id=file["id"], name=name))
+        # A status stamp may be the only legible part of a scanned PO.
+        conditions.extend((name, text))
         if (not text.strip() or len(text) in (1400, 24000) or any("Verify the scanned text" in warning and name in warning
                                    for warning in row.get("warnings", []))):
             verify_file = True
@@ -263,15 +280,26 @@ def _read(db, row, budget):
     # prefix as the field label. A separate PO label wins when nested.
     orders = {}
     alternative = False
+    monetary = bool(_RAISE.search(_text(content)))
     for match in _ORDER.finditer(content):
         value = match[1] or match[2]
+        # A revised dollar limit can look like an order identifier, including
+        # a thousands separator that ends the identifier match prematurely.
+        if (re.fullmatch(r"\d+\.\d+", value)
+                or value.isdigit() and re.match(r",\d|\s*(?:USD|dollars?)\b", content[match.end():], re.I)):
+            monetary = True
+            continue
         orders[value.casefold()] = value
         if _ALTERNATIVE.match(content, match.end()):
             alternative = True
     amounts = {format(Decimal(s.replace(",", "")), ".2f") for s in _AMOUNT.findall(content)}
-    if (_RISK.search(_ORDER.sub(" PO ", _SAME.sub(" PO ", newest))) or alternative or len(orders) > 1
-            or len(amounts) > 1 or len(attachments) > 6):
+    # Check the newest text and its supporting documents separately. A literal
+    # identifier such as OLD-1 is not itself a statement about validity.
+    caution = any(_RISK.search(_text(_ORDER.sub(" PO ", _SAME.sub(" PO ", part)))) for part in conditions)
+    if caution or alternative or len(orders) > 1 or len(amounts) > 1 or len(attachments) > 6:
         item["warning"] = "Check the original reply for conflicting numbers, conditions or amounts."
+    elif monetary:
+        item["warning"] = "This may be a dollar limit. Confirm the PO number in the original reply."
     else:
         if orders:
             po = next(iter(orders.values()))
@@ -279,7 +307,9 @@ def _read(db, row, budget):
                 item["po_number"] = po
         if amounts:
             item["amount"] = amounts.pop()
-        if verify_file:
+        if _PRICE_CHANGE.search(_text(newest)):
+            item["warning"] = "Check the requested amount change. Updating the PO leaves invoice charges unchanged."
+        elif verify_file:
             item["warning"] = "Verify the original attachment before confirming the PO and amount."
     if not item["evidence"]:
         item["evidence"] = _text("\n".join(evidence))[:420] or "Check the attached PO."

@@ -257,7 +257,7 @@ def office_forward(req,email,platform):
                               str(u.get('email') or '').strip().casefold()==sender for u in users.list_users()))
 
 
-def atlas_automatic(req, email):
+def atlas_automatic(req, email, *, body=None):
     if office_forward(req, email, 'sdc'):
         return True
     # Direct supplier mail may file evidence. Only an office forward can
@@ -265,10 +265,14 @@ def atlas_automatic(req, email):
     auth = email.get('authentication') or {}
     if not isinstance(auth, dict) or auth.get('dmarc') != 'pass':
         return False
-    from app.services.sdc_atlas_delivery import sender as configured_sender
-    address=parseaddr(email.get('from') or '')[1].casefold()
-    if address and address==configured_sender() and pds_inquiry_reading.FORWARD.match(email.get('subject') or ''):
-        return 'forward'
+    from app.services.atlas_forwarders import trusted
+    sender = email.get('from') or ''
+    subject = email.get('subject') or ''
+    body = email.get('text') or '' if body is None else body
+    if pds_inquiry_reading.FORWARD.match(subject) or pds_inquiry_reading.DIVIDER.search(body):
+        forwarded, original, _ = pds_inquiry_reading.forward(subject, body, sender)
+        if original and meta_ad_receipts.is_sender(forwarded.get('original_sender')) and trusted(req.app, sender):
+            return 'forward'
     return 'direct'
 
 
@@ -592,7 +596,10 @@ def process(req,platform,source,*,recover_meta=False):
                 files=db.execute('SELECT name,content FROM originals WHERE ticket=? ORDER BY idx',(row['id'],)).fetchall()
                 try:
                     if row['kind']=='Expense receipt':
-                        historic = meta_ad_receipts.suggestions(db) if fields.get('meta_ad_receipt') else {}
+                        conflict = meta_ad_receipts.transaction_conflict(db, row)
+                        if conflict:
+                            raise HTTPException(409, conflict)
+                        historic = meta_ad_receipts.suggestions(db, app=req.app) if fields.get('meta_ad_receipt') else {}
                         for other in db.execute("""SELECT id,fields,kind FROM tickets WHERE id<>? AND (kind='Expense receipt' OR ?)
                             AND state='Review' AND COALESCE(json_extract(fields,'$.auto_intake'),'')!='pending' """,(row['id'], bool(historic))):
                             if other['kind'] != 'Expense receipt' and other['id'] not in historic:
@@ -601,6 +608,10 @@ def process(req,platform,source,*,recover_meta=False):
                             same_merchant=meta_ad_receipts.expense_key(fields.get('vendor'))==meta_ad_receipts.expense_key(prior.get('vendor'))
                             same_ref=bool(fields.get('reference') and str(prior.get('reference','')).casefold()==str(fields['reference']).casefold())
                             same_charge=bool(fields.get('date') and fields['date']==prior.get('date') and fields.get('amount') and statement_review.cents(fields['amount'])==statement_review.cents(prior.get('amount')))
+                            # Ads can reach the same payment threshold several times on a single day.
+                            if (same_charge and not same_ref and fields.get('meta_transaction') and prior.get('meta_transaction')
+                                    and fields.get('reference') and prior.get('reference')):
+                                continue
                             if fields.get('vendor') and same_merchant and (same_ref or same_charge):
                                 fields['related_ticket']=other['id']
                                 raise HTTPException(409,'An earlier receipt for this purchase is waiting for review.')
