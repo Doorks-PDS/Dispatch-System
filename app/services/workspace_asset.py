@@ -8,13 +8,13 @@ from fastapi import Request
 from starlette.responses import Response
 
 BASE = "e24eac09e6f13737f7e6a246ed7684ec3faa48816f9fda1206c00315bf655966"
-RELEASE = "181bd90992534d1b7f2e1f1e6e08497c10e0b720c5e36db093c31578f8c62a57"
+RELEASE = "99246d5ec09ee3956d1e4eb619a1b4a89c3f10cba2ff1465eaf1391b1f0b2406"
 ASSETS = Path(__file__).resolve().parents[1] / "assets"
 PATCHES = (
     719, 760, 761, 762, 763, 764, 765, 766, 767, 771, 772, 773,
     774, 775, 776, 777, 779, 780, 783, 784, 785, 788, 797, 799,
     800, 801, 802, 803, 804, 805, 806, 807, 808, 809, 810, 811,
-    812, 813, 814, 816,
+    812, 813, 814, 816, 818,
 )
 
 

@@ -1,0 +1,160 @@
+diff --git a/static/app.js b/static/app.js
+index 816..818
+--- a/static/app.js
++++ b/static/app.js
+@@ -19610,3 +19610,3 @@
+     }
+-    if(activePlatform==='pds' && job?.id && !job.__docEdit && initialType==='estimate'){
++    if(activePlatform==='pds' && job?.id && !job.__docEdit && (initialType==='estimate' || initialType==='invoice' && !ctx.batchDraft && !ctx.mosesOfficeDraft)){
+       job={...job,...await apiGetJob(job.id)};
+@@ -19839,2 +19839,4 @@
+       }
++      const splitEstimate=ctx.estimateSeries?.rows.filter(row=>row.included!==false).length>1;
++      const assignedScope=splitEstimate && ctx.estimateSeries.rows[ctx.estimateSeries.index]?.text;
+       function selectedDescriptionForms() {
+@@ -19852,3 +19854,3 @@
+           : `<option value="">No saved Completion/Recommendation Forms</option>`;
+-        dom.sourceForm.value = jobFormsForDescriptions.length === 1 ? "idx:0" : "";
++        dom.sourceForm.value = !splitEstimate && jobFormsForDescriptions.length === 1 ? "idx:0" : "";
+         if(ctx.helperPrefill?.sourceIndex!=null)dom.sourceForm.value='idx:'+ctx.helperPrefill.sourceIndex;
+@@ -19870,3 +19872,6 @@
+         if(combined && jobFormsForDescriptions.length)combined.textContent=dom.type.value==='invoice'?'Combine saved forms by visit':'Combine saved scope';
+-        dom.sourceWrap.hidden=!jobFormsForDescriptions.length;
++        if(splitEstimate&&combined){
++          combined.textContent=assignedScope?'This estimate’s saved scope':'Choose a form for this estimate';
++        }
++        dom.sourceWrap.hidden=!jobFormsForDescriptions.length&&!assignedScope;
+         if (dom.scopeWrap) dom.scopeWrap.style.display = dom.type.value === "estimate" ? "block" : "none";
+@@ -20173,2 +20178,7 @@
+       const autoFillButton = card.querySelector("#doc_auto_fill");
++      let invoiceSource=(!editDoc && docType==='invoice' && ctx?.invoiceSourceEstimate)||null;
++      const activeDescription=()=>card.isConnected && pdsDocumentOffice() &&
++        card.dataset.mosesScope===window.MosesOffice613?.scopeToken();
++      const selectedPaperwork=()=>docType==='invoice'
++        ?selectedDescriptionForms().filter(f=>!isRecommendationLikeForm(f)):selectedDescriptionForms();
+       function showDescriptionStatus(message) {
+@@ -20201,4 +20211,7 @@
+         try {
+-          const completionForms = selectedDescriptionForms();
+-          const crew = completionForms.length > 1 || /crew/i.test(JSON.stringify(completionForms || []));
++          if(kind==='estimate'&&splitEstimate&&!dom.sourceForm.value){
++            showDescriptionStatus('Choose the field form for this estimate or use its saved scope.');
++            return;
++          }
++          const completionForms = selectedPaperwork();
+           const workBeforeRequest = dom.work.value;
+@@ -20217,4 +20230,2 @@
+             scope_intent: String(dom.scopeIntent?.value || "").trim(),
+-            crew: !!crew,
+-            trips: 1,
+             type: docType,
+@@ -20222,5 +20233,4 @@
+             kind: docType,
+-            dates: [dom.date.value || ""],
+           });
+-          if(request !== generation || kind !== docType)return;
++          if(request !== generation || kind !== docType || !activeDescription())return;
+           applyDescription(resp, workBeforeRequest);
+@@ -20236,9 +20246,45 @@
+       }
+-      autoFillButton.onclick=()=>generateSelectedDescription();
++      let wording=null;
++      if(pdsLinkedJob){
++        autoFillButton.textContent='Rewrite with Moses';
++        autoFillButton.title='Use selected field forms for the description only. Prices and terms stay unchanged.';
++        const rewrite=()=>{
++          ++generation;
++          showDescriptionStatus('');
++          const kind=docType;
++          // A split estimate may only use its own typed scope or a specific form.
++          if(kind==='estimate'&&splitEstimate&&!dom.sourceForm.value){
++            const text=assignedScope;
++            if(!text?.trim())throw Error('Choose a single field form for this estimate.');
++            return apiAutoFillDescription({doc_type:kind,completion_forms:[{recommendations:text}]});
++          }
++          const forms=selectedPaperwork();
++          if(!forms.length)throw Error(kind==='invoice'?'Choose a completion form to write an invoice.':'Choose a field form for this estimate.');
++          return apiAutoFillDescription({job_id:job.id,doc_type:kind,completion_forms:forms,
++            recommendation_forms:forms.filter(isRecommendationLikeForm),scope_intent:dom.scopeIntent?.value?.trim()||''});
++        };
++        wording=window.PdsWordingReview({
++          host:dom.sourceWrap,work:dom.work,current:activeDescription,
++          source:()=>[docType,dom.sourceForm.value,invoiceSource?.number,dom.job.value].join('/'),
++          request:rewrite,preview:()=>Boolean(editDoc?.source_estimate_number || invoiceSource || ctx.externalEstimate || splitEstimate || ctx.batchDraft || ctx.mosesOfficeDraft || ctx.queueDraft || ctx.mosesDraft),
++          busy:value=>{autoFillButton.disabled=value;if(!value)showDescriptionStatus('');},
++          applied:()=>{editorChanged=true;generatedWork=null;}
++        });
++        autoFillButton.onclick=wording.run;
++        // Never submit an older copy while a proposed change awaits a decision.
++        card.querySelector('.billing-actions').addEventListener('click',event=>{
++          if(!autoFillButton.disabled||!event.target.closest('button:not(#doc_cancel)'))return;
++          event.preventDefault();event.stopImmediatePropagation();
++          dom.sourceWrap.scrollIntoView({block:'center'});
++          showDescriptionStatus('Finish reviewing the wording before saving.');
++        },true);
++        dom.type.addEventListener('change',wording.clear);
++        dom.scopeIntent?.addEventListener('input',wording.clear);
++      }else autoFillButton.onclick=()=>generateSelectedDescription();
+       dom.sourceForm?.addEventListener("change", ()=>{
+-        ++generation;
+-        if(!dom.work.value.trim() || dom.work.value===generatedWork || dom.work.value===workTemplates[docType]){
++        ++generation;wording?.clear();
++        if(!editDoc && !invoiceSource && (!dom.work.value.trim() || dom.work.value===generatedWork || dom.work.value===workTemplates[docType])){
+           generateSelectedDescription();
+         }else{
+-          showDescriptionStatus("Select Moses to replace your edited description with this form.");
++          showDescriptionStatus("Use Rewrite with Moses to update only the description from this selection.");
+         }
+@@ -20325,2 +20371,6 @@
+         if (helper.autoFill) {
++          if(splitEstimate && !dom.sourceForm.value){
++            showDescriptionStatus('Choose the field form for this estimate or enter this scope separately.');
++            return;
++          }
+           const request=++generation;
+@@ -20329,3 +20379,3 @@
+               ? jobFormsForDescriptions.slice(helper.sourceIndex,helper.sourceIndex+1)
+-              : selectedDescriptionForms();
++              : selectedPaperwork();
+             const crew = helper.laborType === "crew" || helper.laborType === "other" || !!helper.visitLabor?.some(v=>v.crew);
+@@ -20351,3 +20401,2 @@
+               kind: docType,
+-              dates: [dom.date.value || ""],
+             });
+@@ -20393,3 +20442,2 @@
+       }
+-      let invoiceSource=(!editDoc && docType==='invoice' && ctx?.invoiceSourceEstimate)||null;
+       if(invoiceSource){
+@@ -20600,2 +20648,3 @@
+         actions.append(save);
++        dom.work.addEventListener('input',()=>{checked.checked=false;});
+         const persistBoard=async()=>{
+@@ -20715,3 +20764,3 @@
+           const keepDraft=()=>{
+-            invoiceSource=null;independentChoice=true;
++            wording?.clear();invoiceSource=null;independentChoice=true;
+             linkedState.value='';linkedState.dispatchEvent(new Event('change'));
+@@ -20731,2 +20780,3 @@
+             ++generation;
++            wording?.clear();
+             invoiceSource=doc;independentChoice=false;linkedState.value='estimate';linkedState.dispatchEvent(new Event('change'));
+@@ -20734,2 +20784,3 @@
+             dom.work.value=remaining.deposit_number?'Invoice Includes - Remaining work for estimate '+doc.number+' (materials deposit '+remaining.deposit_number+')':pdsCompletedInvoiceText(doc.work);
++            showDescriptionStatus(jobFormsForDescriptions.length?'Using the selected estimate. Rewrite with Moses lets you review the completed work while keeping quoted charges.':'Verify the completed work against this estimate.');
+             // Do not carry fields from a different estimate when switching sources.
+@@ -20755,3 +20806,3 @@
+             dom.taxRateCustom.style.display=saved.tax==='__custom__'?'block':'none';
+-            dom.type.disabled=!!boardInvoice;keepDraft();renderItems();drawOptions();
++            dom.type.disabled=!!boardInvoice;keepDraft();showDescriptionStatus('');renderItems();drawOptions();
+           };section.append(back);
+@@ -20986,3 +21037,3 @@
+       let v=line.trim();
+-      if (!v || /^\*+\s*JOB COMPLETE\s*\*+$/i.test(v) || /^please allow\b/i.test(v)) return '';
++      if (!v || /^\*+\s*JOB COMPLETE\s*\*+$/i.test(v) || /^please allow\b/i.test(v) || /^\**\s*EXCLUDES\s*:/i.test(v)) return '';
+       v=v.replace(/^proposal includes\s*[-:]/i,'Invoice Includes -')
+@@ -21001,3 +21052,4 @@
+     }).filter(Boolean).join('\n').trim();
+-    return work?work+'\n\n    ***** JOB COMPLETE *****':'';
++    // The quoted price and proposed work cannot certify completion.
++    return work;
+   }

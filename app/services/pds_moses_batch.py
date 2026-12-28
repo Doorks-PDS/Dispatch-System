@@ -513,7 +513,7 @@ def build(request, job, kind, *, field_checks=None):
     guard(request)
     forms=form_sources(job,kind)
     pricing=request.app.state.pricing_store.load()
-    data={**job,"completion_forms":forms,"recommendation_forms":[],"doc_type":kind}
+    data={**job,"completion_forms":forms,"recommendation_forms":[],"doc_type":kind,"notes":"","work":""}
     wording=documents.auto_description({**data,"job_id":job["id"]},request,None)
     work=wording.get("description","")
     issues, items=list(wording.get("office_review") or []), []
@@ -632,9 +632,11 @@ def current_packet(job,kind,path):
             and not packet.get("reviewed") and not packet["editor"].get("work")
             and packet.get("source")==source_key(job,kind)
             and "Select another form or enter the completed work." in packet.get("issues",[])):
-        work,_=invoice_description({**job,"completion_forms":form_sources(job,kind)})
+        checks=[]
+        work,_=invoice_description({**job,"completion_forms":form_sources(job,kind),"notes":"","work":""},office_review=checks)
         if work:
             packet["editor"]["work"]=work
+            packet["issues"]=list(dict.fromkeys([*packet.get("issues",[]),*checks]))
             packet["issues"]=[i for i in packet["issues"] if i not in
                               ("Select another form or enter the completed work.","Enter the customer description.")]
     if (kind=="estimate" and packet and not packet.get("number") and not packet.get("edited")
@@ -662,7 +664,8 @@ def change_draft(request,kind,job_id,revision,action):
     wording=""
     if action=="refresh":
         args={**job,"job_id":job_id,"doc_type":kind,"completion_forms":form_sources(job,kind),"recommendation_forms":[]}
-        wording=documents.auto_description(args,request,None).get("description","")
+        result=documents.auto_description({**args,"notes":"","work":""},request,None)
+        wording=result.get("description","")
         if not wording:
             raise HTTPException(422,"The selected paperwork needs a written scope.")
     with file_transaction(path):
@@ -678,7 +681,15 @@ def change_draft(request,kind,job_id,revision,action):
             os.replace(path,archive/(path.stem+"-"+uuid.uuid4().hex+".json"))
             return {"removed": True}
         if action=="refresh":
+            previous=packet["editor"].get("work","")
+            deposit=re.search(r"(?m)^Remaining work for estimate RE\d+ \(materials deposit JS\d+\)$",previous)
+            if deposit and packet["editor"].get("source_estimate_number"):
+                heading,_,rest=wording.partition("\n\n")
+                wording="\n\n".join([heading,deposit[0],rest])
             packet["editor"]["work"]=wording
+            packet.pop("reviewed",None)
+            packet.pop("reviewed_by",None)
+            packet["issues"]=list(dict.fromkeys([*packet.get("issues",[]),*result.get("office_review",[])]))
             packet["issues"]=[v for v in packet.get("issues",[]) if v not in
                               ("Select another form or enter the completed work.","Enter the customer description.")]
         else:

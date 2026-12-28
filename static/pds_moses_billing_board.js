@@ -368,7 +368,7 @@
   }
   // A card always edits its current unnumbered packet, never a reconstructed
   // list of displayed parts. Identity, source estimate and deposit stay server-side.
-  async function quickEdit(section,row,current){
+  async function quickEdit(section,row,current,startRewrite=false){
     const target=url(row,'/quick-edit');
     const {editor,rates,terms,checks,exemption}=await api(target,{revision:row.revision});
     if(!current())return;
@@ -378,7 +378,7 @@
       dialog.setAttribute('aria-label',title);
       const header=el('header'),footer=el('footer'),form=el('form'),notice=el('small'),totals=el('strong');
       const items=editor.items,acknowledgments=[];
-      let saving=false,dirty=false;
+      let saving=false,dirty=false,rewriting=false;
       function close(result){
         dialog.close();dialog.remove();resolve(result);
       }
@@ -401,7 +401,20 @@
         return control;
       }
       const work=field(form,'Customer scope',editor.work,'textarea');
-      work.rows=4;
+      work.rows=6;
+      const wordingHost=el('div');
+      form.append(wordingHost);
+      const rewrite=button('Rewrite with Moses',()=>wording.run());
+      wordingHost.append(rewrite);
+      // Only live, unnumbered, single-scope drafts can enter Quick edit. Their
+      // source is the complete job. Save still rechecks the packet revision.
+      const wording=window.PdsWordingReview({
+        host:wordingHost,work,current:()=>current()&&dialog.open&&!saving,
+        source:()=>row.revision,preview:()=>true,
+        request:()=>api('/documents/auto-description',{job_id:row.job_id,doc_type:row.kind}),
+        busy:value=>{rewriting=value;rewrite.disabled=value;update();},
+        applied:()=>{for(const {box} of acknowledgments)box.checked=false;update();}
+      });
       const settings=el('div',null,'billing-quick-settings');
       const term=field(settings,'Payment terms',editor.terms),options=el('datalist');
       options.id='billing-terms-'+row.revision;
@@ -521,11 +534,12 @@
           'Review opens a numbered PDF. Sending requires your approval.';
         notice.textContent=ready?(canReview?hint:'Saves an unnumbered draft.'):
           count?'Confirm all review notes or clear the selections to save for later.':'Save for later or check all review notes to finish.';
-        review.disabled=saving||!ready||!valid;
-        save.disabled=saving||(!ready&&count>0);
+        if(rewriting)notice.textContent='Review the suggested wording or keep the current description.';
+        review.disabled=saving||rewriting||!ready||!valid;
+        save.disabled=saving||rewriting||(!ready&&count>0);
       }
       async function submit(next){
-        if(saving||!current()||!form.reportValidity())return;
+        if(saving||rewriting||!current()||!form.reportValidity())return;
         if(!items.length){notice.textContent='Add a charge before saving.';return;}
         if(next&&(!canReview||review.disabled))return;
         const data={revision:row.revision,acknowledged:checked(),editor:{items,
@@ -541,6 +555,7 @@
       }
       footer.append(totals,notice,back,save);if(canReview)footer.append(review);
       dialog.append(header,form,footer);render();section.append(dialog);dialog.showModal();
+      if(startRewrite)wording.run();
     });
   }
   function section(kind,board,reload,prepared=reload,draftsOnly=false,extras={}){
@@ -683,7 +698,6 @@
           return card;
         }
         async function change(action){
-          if(action==='refresh' && row.scope && !confirm('Replace this draft description with fresh wording from the field forms?'))return;
           if(action==='remove' && !confirm('Remove this set-aside working draft for '+row.customer+'?'))return;
           try{
             await api(url(row,'/draft/'+action),{revision:row.revision});await reload();
@@ -769,8 +783,11 @@
         }));
         if(row.upload)card.append(el('small','Customer portal upload','billing-board-flag'));
         const actions=el('div',null,'moses-center-actions');
+        let reviewWording;
         if(board.can_prepare&&row.quick_edit){
-          const edit=button('Quick edit',async()=>{
+          const edit=button('Quick edit',()=>editDraft(false));
+          reviewWording=()=>editDraft(true);
+          async function editDraft(rewrite){
             if(busy)return;
             const token=window.MosesOffice613?.scopeToken();
             const current=()=>card.isConnected&&document.body.dataset.platform==='pds'&&token===window.MosesOffice613?.scopeToken();
@@ -779,7 +796,7 @@
             busy=true;section.dataset.busy='true';edit.disabled=true;controls();
             let reviewNext=false;
             try{
-              const result=await quickEdit(section,row,current);
+              const result=await quickEdit(section,row,current,rewrite);
               if(!current()||!result)return;
               const saved=result.row;
               if(!saved||key(saved)!==key(row)){await reload();return;}
@@ -804,7 +821,8 @@
             }
             if(reviewNext==='email')startReview([{row,verified:false}]);
             if(reviewNext==='upload')startUpload([row],true);
-          },'btn billing-edit');
+          }
+          edit.classList.add('billing-edit');
           actions.append(edit);
         }
         actions.append(button(row.deferred?'Resume draft':row.number?'Edit '+row.number:'Open '+kind,open));
@@ -890,7 +908,8 @@
         }
         if(row.job_id)actions.append(button('Moses · Job brief',()=>fire('pds-billing-board-brief',{row})));
         if(board.can_prepare && row.draft && !row.number && !row.deferred){
-          actions.append(button('Refresh wording',()=>change('refresh')),button('Set aside',()=>change('defer')));
+          if(reviewWording)actions.append(button('Refresh wording',reviewWording));
+          actions.append(button('Set aside',()=>change('defer')));
         }
         if(row.issues.some(s=>s.startsWith('Supplier pricing')))actions.append(button('Request supplier quote',()=>fire('moses-open-pds-jobflow-action',{job_id:row.job_id,action:'supplier'})));
         card.addEventListener('click',e=>{if(!busy&&!e.target.closest('button,input,label,select,a,summary,details')&&!window.getSelection()?.toString())open();});

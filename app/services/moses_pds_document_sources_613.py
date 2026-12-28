@@ -408,7 +408,7 @@ def _build_document(request, job, document_type, details):
         raise HTTPException(422, 'Select valid saved completion form indices')
     forms = [raw_forms[index] for index in indices]
     opening = details.get('opening', '').strip() or _text(job.get('door_location'), 240)
-    from app.routers.documents import generate_description_from_data
+    from app.routers.documents import generate_description_from_data, call_openai_text, _ai_document_description
     if document_type == 'estimate':
         scope = details.get('scope', '').strip()
         if scope:
@@ -416,12 +416,32 @@ def _build_document(request, job, document_type, details):
         else:
             # Keep selected proposals separate without disclosing incidental field or office notes.
             keys = ('recommendations','additional_recommendations','additionalRecommendations','recommendation')
-            recommendations = [{k:form[k] for k in (*keys,'door_id','doorId','opening_id','door_location',
-                                'doorLocation','door_type','doorType','ready_to_quote') if k in form}
-                               for form in forms if form.get('ready_to_quote') is True and any(form.get(k) for k in keys)]
+            from app.services.pds_proposal_edit import proposal_findings
+            recommendations = []
+            for form in forms:
+                if form.get('ready_to_quote') is not True:
+                    continue
+                explicit = any(form.get(k) for k in keys)
+                if not explicit and form.get("form_kind") != "recommendation":
+                    continue
+                selected={k:form[k] for k in (*keys,'door_id','doorId','opening_id','door_location',
+                          'doorLocation','door_type','doorType','ready_to_quote','parts_required','partsRequired') if k in form}
+                if explicit:
+                    selected["tech_notes"]=proposal_findings(form)
+                else:
+                    # Parse only the actionable portions of a marked recommendation.
+                    from app.services.pds_invoice_description import field_note_text
+                    selected["tech_notes"]=field_note_text(form)
+                    selected["form_kind"]="recommendation"
+                recommendations.append(selected)
         review = []
-        work = generate_description_from_data({'doc_type':'estimate', 'door_location':opening,
-            'recommendation_forms':recommendations}, office_review=review) if recommendations else ''
+        source_data={'doc_type':'estimate','door_location':opening,'recommendation_forms':recommendations}
+        work = generate_description_from_data(source_data, office_review=review) if recommendations else ''
+        if work and not review and not scope:
+            try:
+                work=_ai_document_description(source_data,draft=work) or work
+            except Exception:
+                pass  # The office can use the local draft if the provider is down.
         if not work:
             missing.append('Proposed work scope')
         missing.extend(review)
@@ -438,7 +458,7 @@ def _build_document(request, job, document_type, details):
             source_data['technician_name'] = [str(form.get('technician_name') or form.get('tech_name') or '')
                                                for form in forms if form.get('technician_name') or form.get('tech_name')]
         review = []
-        work, _ = invoice_description(source_data, office_review=review)
+        work, _ = invoice_description(source_data, None if completed else call_openai_text, office_review=review)
         missing.extend(review)
         if not work:
             missing.append('Completed-work notes; proposed repairs cannot establish completed work')

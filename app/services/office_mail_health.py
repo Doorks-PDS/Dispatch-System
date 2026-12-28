@@ -230,6 +230,12 @@ def _audit(app):
         output['role_audit_incomplete']=1
     output['events_configured'] = bool(os.getenv('RESEND_WEBHOOK_SECRET','').startswith('whsec_'))
     logging.getLogger('uvicorn.error').info('Office delivery totals %s', json.dumps(output, sort_keys=True))
+    if os.getenv('DOORKS_WORDING_CHECK'):
+        from app.services import center_checks
+        try:
+            center_checks.verify_wording(app)
+        except Exception:
+            logging.getLogger('uvicorn.error').warning('PDS synthetic wording check unavailable')
     if os.getenv('DOORKS_CENTER_REVIEW_816'):
         from app.services import center_checks
         try:
