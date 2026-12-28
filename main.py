@@ -319,6 +319,8 @@ from app.routers.atlas_campaigns import router as atlas_campaigns_router
 app.include_router(atlas_campaigns_router)
 from app.services.sdc_atlas_delivery import verify_once as verify_atlas_mail
 app.router.add_event_handler("startup", lambda: verify_atlas_mail(app))
+from app.services.sdc_mail_intake import recover_meta_forwards
+app.router.add_event_handler("startup", lambda: recover_meta_forwards(app))
 from app.services import office_mail_health
 app.router.add_event_handler("startup", lambda: office_mail_health.start(app))
 from app.routers.pds_takeoffs import router as pds_takeoffs_router

@@ -216,7 +216,7 @@ def _audit(app):
         except Exception:
             output.setdefault(platform, {})['audit_incomplete'] = 1
     try:
-        output['meta'] = meta_ad_receipts.diagnostics(app.state.data_dir)
+        output['meta'] = meta_ad_receipts.diagnostics(app.state.data_dir, app=app)
         output['atlas_addresses_configured'] = bool(sdc_atlas_delivery.sender() and sdc_mail_intake.receiving_address())
     except Exception:
         output['atlas_audit_incomplete'] = 1

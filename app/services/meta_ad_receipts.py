@@ -1,6 +1,8 @@
 """Extract paid advertising receipts. A campaign budget or billing threshold is never a charge."""
 from contextlib import closing
-from email.utils import parseaddr
+from datetime import datetime
+from email.utils import parseaddr, parsedate_to_datetime
+from zoneinfo import ZoneInfo
 import json
 from pathlib import Path
 import re
@@ -68,7 +70,55 @@ _DESCRIPTOR = re.compile(
 _EXCLUSION = re.compile(r'\b(?:please (?:send|provide)|can you (?:send|resend)|receipt of|card statement|bank statement)\b',re.I)
 
 
-def read(subject, body, sender, attachment=''):
+
+# Meta's ad receipt is distinct from its invoice. This disclaimer is printed
+# on the receipt itself. Never remove an instruction in the forwarding note.
+_DISCLAIMER = re.compile(r"(?im)^[ \t]*(?:this is not an invoice|this (?:receipt|email) is not an invoice)\.?[ \t]*$")
+_HELP = re.compile(
+    r"(?im)^[ \t]*(?:why (?:am i|was i|were you|you['’]re) (?:being )?(?:billed|charged)|"
+    r"questions about (?:your |this )?(?:bill|payment|receipt)|need (?:more )?help|"
+    r"was this email helpful|have (?:any )?questions|what is a (?:payment|billing) threshold)\?[ \t]*$")
+_BILLED = re.compile(r"(?im)^[ \t]*amount billed" + SEP + MONEY)
+_PAID_SENTENCE = re.compile(r"(?i)\b(?:your )?payment of " + MONEY + r" (?:has been |was |is )?(?:successful|received|processed)\b")
+_SENT = re.compile(r"(?im)^[ \t>]*(?:sent|date):[ \t]*([^\r\n]+)")
+_SUMMARY = re.compile(r"(?i)\bpayment summary\b")
+_AD_RECEIPT = re.compile(r"(?i)\b(?:ads?|advertising) receipt\b")
+_RECEIPT_FOR_ADS = re.compile(r"(?i)\breceipt for (?:your )?(?:(?:meta|facebook|instagram) )?(?:ads?|advertising)\b")
+_SOURCE = re.compile(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', re.I)
+
+
+def review_text(text):
+    return _HELP.sub('',_DISCLAIMER.sub('',text))
+
+
+def sent_day(stamp):
+    """Read the calendar date printed in a single original Date/Sent header."""
+    if not isinstance(stamp,str) or not stamp.strip():
+        return ''
+    try:
+        value=parsedate_to_datetime(stamp)
+        return value.date().isoformat()
+    except (TypeError,ValueError,OverflowError):
+        # Outlook: Tue, December 1, 2026 at 3:00 PM. No date-range fallback.
+        m=re.match(r'(?i)^(?:[a-z]+,?\s+)?('+STAMP+r')(?=\s|,|$)',stamp.strip())
+        return sdc_paid_receipts.iso_date(m[1]) if m else ''
+
+
+def provider_day(email):
+    """Only direct authenticated Meta mail may use its original provider issue date."""
+    if not is_sender(email.get('from') or '') or mail.FORWARD.match(email.get('subject') or ''):
+        return ''
+    headers=email.get('headers') or {}
+    if isinstance(headers,dict) and headers.get('date'):
+        return sent_day(headers['date'])
+    try:
+        stamp=datetime.fromisoformat(email.get('created_at') or '')
+        return stamp.astimezone(ZoneInfo('America/Los_Angeles')).date().isoformat() if stamp.tzinfo else ''
+    except (TypeError,ValueError,OverflowError):
+        return ''
+
+
+def read(subject, body, sender, attachment='', *, issued_on=''):
     """Return only labeled facts, with a blocking reason where evidence is incomplete."""
     if not is_sender(sender) and not re.search(r'\b(?:meta|facebook|instagram|ad account)\b', ' '.join((subject, sender, body, attachment)), re.I):
         return None
@@ -93,15 +143,38 @@ def read(subject, body, sender, attachment=''):
     # A currency header can appear over the amount in an emailed table.
     labeled = re.sub(r'(?im)^((?:amount |total )?(?:paid|charged)) (?:in USD|\(USD\))' + SEP,
                      r'\1 USD ', content)
-    amounts = _amounts(CHARGE.findall(labeled))
+    amounts = _amounts(CHARGE.findall(labeled)) | _amounts(_PAID_SENTENCE.findall(labeled))
     totals = _amounts(TOTAL.findall(content))
     if re.search(r'(?im)^(?:(?:payment |transaction )?status:?\s*)?'
                  r'(?:paid|payment successful|paid in full|payment completed|payment received|successful payment)$', content):
         amounts |= _amounts(re.findall(r'^(?:payment |transaction )?amount' + SEP + MONEY, content, re.I | re.M))
         amounts = amounts or totals
+    # "Amount billed" by itself can be an outstanding bill. Require a
+    # complete, source-identified transaction receipt with its card details.
+    billed = _amounts(_BILLED.findall(content))
+    receipt = bool(is_sender(origin) and (_AD_RECEIPT.search(text) or _RECEIPT_FOR_ADS.search(text))
+                   and _SUMMARY.search(content) and re.search(r'\bpayment method\b',content,re.I)
+                   and re.search(r'\btransaction\s*(?:number|id|#)',content,re.I)
+                   and re.search(r'\b(?:billing reason|reference number|transaction for)\b',content,re.I)
+                   and ending and billed)
+    if receipt:
+        amounts |= billed
     amount = next(iter(amounts)) if len(amounts) == 1 else None
     dates = {sdc_paid_receipts.iso_date(value) for value in DATE.findall(content)}
     date = next(iter(dates)) if len(dates) == 1 else ''
+    date_source=''
+    if not dates and receipt and not re.search(
+            r'(?im)^(?:(?:invoice\s*/\s*)?(?:payment|transaction|receipt) date|date (?:paid|charged))\b', content):
+        if forwarded:
+            # A forward may be days later. Use only its original sent header.
+            header = re.split(r'(?im)^[ \t>]*subject:', original[:1600], maxsplit=1)[0]
+            stamps = _SENT.findall(header)
+            date = sent_day(stamps[0]) if len(stamps)==1 else ''
+        else:
+            date = sdc_spending.expense_date(issued_on)
+        if date:
+            date_source='Original Meta receipt date'
+
     ids = {}
     for label, value in REF.findall(text):
         ids.setdefault(label.casefold(), {})[value.casefold()] = value
@@ -111,6 +184,8 @@ def read(subject, body, sender, attachment=''):
                   amount=str(amount) if amount and amount > 0 else '', reference=reference,
                   payment_method=' '.join(filter(None, [brand, '••'+ending if ending else ''])),
                   meta_ad_receipt=True, meta_transaction=bool(ids.get('transaction')))
+    if date_source:
+        fields.update(meta_date_source=date_source, meta_issued_on=date)
     labels = re.findall(r'(?im)^(?:merchant|vendor|supplier|sold by)\s*:\s*([^\n|]+)', content)
     balances = re.findall(r'\b(?:balance due|remaining balance|amount due|total due)\b' + SEP +
                           r'(?:USD\s*)?\$?\s*([\d,.]+)', content, re.I)
@@ -119,7 +194,7 @@ def read(subject, body, sender, attachment=''):
     reason = ''
     if not is_sender(origin) and not (not forwarded.get('original_sender') and SELLER.search(content)):
         reason = 'Verify the original Meta sender before filing this ad receipt.'
-    elif (ISSUES.search(text + '\n' + cover) or needs_review(text) or needs_review(cover)
+    elif (ISSUES.search(text + '\n' + cover) or needs_review(review_text(text) if is_sender(origin) else text) or needs_review(cover)
           or conflicts or bill.get('bill_number') or bill.get('po_number') or bill.get('due_date')
           or any(sdc_spending.money(b.replace(',', '')) != 0 for b in balances)
           or re.search(r'\b(?:balance due|remaining balance|amount due|total due)\b', content, re.I) and not balances
@@ -181,7 +256,7 @@ def separate_transactions(rows, reference):
 # Limit startup work to recent mail and a small number of bounded text previews.
 _AUDIT_LIMIT = 100
 _TEXT_LIMIT = 32000
-_SELECT = f"""SELECT t.id, t.kind, t.state, t.sender, t.reviewed_by, t.record_id, t.fields, t.warnings,
+_SELECT = f"""SELECT t.id, t.source, t.version, t.kind, t.state, t.sender, t.reviewed_by, t.record_id, t.fields, t.warnings,
         t.subject, substr(t.body,1,{_TEXT_LIMIT}) AS body, length(t.body)>{_TEXT_LIMIT} AS clipped,
         (SELECT folder FROM inbox_folders WHERE ticket=t.id) AS folder,
         EXISTS (SELECT 1 FROM replies WHERE ticket=t.id) AS replied,
@@ -284,7 +359,51 @@ def suggestions(db, ident=None, *, checks=None):
     return results
 
 
-def diagnostics(data_dir):
+def _forward_identity(app):
+    from app.services.sdc_atlas_delivery import sender as configured_sender
+    configured = configured_sender()
+    users = getattr(getattr(app, 'state', None), 'users_store', None)
+    try:
+        admins = {str(u.get('email') or '').strip().casefold() for u in users.list_users()
+                  if u.get('active', True) and u.get('role') == 'office_admin'} if users else set()
+    except (AttributeError, ValueError, TypeError, OSError):
+        admins = set()
+    return configured, admins
+
+
+def retry_sources(db, app):
+    """Find untouched, already provider-checked forwards. Do not trust historical body text alone."""
+    configured, admins = _forward_identity(app)
+    query = _SELECT + """t.rowid IN (SELECT rowid FROM tickets ORDER BY rowid DESC LIMIT 1000)
+        AND t.state='Review' AND t.reviewed_by='' AND t.record_id='' AND t.version=2
+        AND t.warnings='[]' AND t.kind='Inquiry' AND json_extract(t.fields,'$.direct_delivery')=1
+        AND json_extract(t.fields,'$.auto_intake')='checked' AND """ + _CANDIDATE + ' ORDER BY t.rowid DESC LIMIT ?'
+    for row in db.execute(query, (_AUDIT_LIMIT,)):
+        prior = json.loads(row['fields'])
+        if (_protected(row, prior) or row['clipped'] or row['attachments'] or prior.get('auto_reason')
+                or prior.get('meta_retry') or prior.get('direct_delivery') is not True
+                or prior.get('amount')):
+            continue
+        if not _SOURCE.fullmatch(row['source'] or ''):
+            continue
+        sender = mail.mailbox(row['sender'])[1].casefold()
+        if not sender or (sender != configured and sender not in admins):
+            continue
+        forward, original, _ = mail.forward(row['subject'], row['body'], row['sender'])
+        if not original or not is_sender(forward.get('original_sender')):
+            continue
+        facts = read(row['subject'], row['body'], row['sender'])
+        if not facts or facts.get('auto_reason') or not facts['meta_transaction'] or missing_fields(facts):
+            continue
+        if any(prior.get(k) and prior[k] != facts.get(k) for k in ('reference', 'date', 'payment_method')):
+            continue
+        vendor = str(prior.get('vendor') or '').strip().casefold()
+        if vendor and vendor != parseaddr(forward['original_sender'])[0].casefold() and not ad_merchant(vendor):
+            continue
+        yield row, prior, facts
+
+
+def diagnostics(data_dir, app=None):
     """Bounded read-only audit of email text. Return counters only. Never open attachments or write data."""
     path = Path(data_dir) / 'business_workspaces/sdc/atlas_inbox.sqlite'
     if not path.is_file():
@@ -293,6 +412,40 @@ def diagnostics(data_dir):
         'review_checked review_incomplete recognized ready_for_review missing_amount missing_date missing_reference '
         'has_attachment multiple_attachments warnings protected unrecognized direct truncated '
         'sender_check question_check statement_check evidence_check paid_label date_label transaction_label subject_receipt').split(), 0)
+    configured, admins = _forward_identity(app)
+    indicators={
+        'raw_sent':r'(?im)^sent\s*:',
+        'raw_date':r'(?im)^date\s*:',
+        'raw_from':r'(?im)^from\s*:',
+        'raw_subject':r'(?im)^subject\s*:',
+        'raw_meta_domain':r'(?i)@(?:[a-z0-9.-]+\.)?(?:meta\.com|facebook(?:mail)?\.com|instagram\.com)\b',
+        'raw_dollar_amount':r'\$\s*[\d,.]+',
+        'date_plain':r'(?im)^date\s*[:|]?\s*\d',
+        'payment_method_label':r'(?i)\bpayment method\b',
+        'amount_billed':r'(?i)\bamount billed\b',
+        'payment_summary':r'(?i)\bpayment summary\b',
+        'date_range':r'(?i)\bdate range\b',
+        'reference_number':r'(?i)\breference number\b',
+        'currency_usd':r'(?i)\bUSD\b',
+        'amount_label':r'(?im)^amount\s*[:|]?\s*(?:USD|\$|\d)',
+        'card_descriptor':r'(?i)\b(?:FACEBK|META ADS)\s*\*',
+        'paid_status':r'(?im)^(?:(?:payment )?status[: ]+)?paid\b',
+        'receipt_disclaimer':_DISCLAIMER,
+        'text_questions':r'\?',
+        'card_digits':r'(?i)\b(?:master ?card|amex|american express|visa|discover|card)\b[\s*•·:x-]*\d{4,5}\b',
+        'forwarded_sent':_SENT,
+        'successful_payment':_PAID_SENTENCE,
+        'payment_heading':r'(?im)^payment(?: amount)?[: ]*$',
+        'statement_descriptor':_DESCRIPTOR,
+    }
+    counts.update(dict.fromkeys((*indicators,'forwarded','forwarded_meta_origin','sender_is_meta',
+        'sender_is_configured','sender_is_admin','sender_sdc_domain','summary_amount_read','has_card',
+        'recognized_summary','sender_is_sdc_configured_forward','has_date_header','header_date_only',
+        'authenticated_delivery','source_uuid','inquiry_v2','inquiry_v2_provider_id','receipt_after_brand',
+        'receipt_before_brand','forward_label','forward_separator','from_line','original_with_text',
+        'usd_no_paid_label','unlabeled_dollars','inquiry_vendor','inquiry_reference','inquiry_payment_method',
+        'inquiry_date','reader_sender','reader_hold','reader_conflict','reader_amount','reader_date',
+        'reader_reference','reader_other','reader_complete','reader_none','date_from_forward','date_from_payment'),0))
     try:
         with closing(sqlite3.connect(path.resolve().as_uri()+'?mode=ro', uri=True, timeout=1)) as db:
             db.row_factory = sqlite3.Row
@@ -326,6 +479,54 @@ def diagnostics(data_dir):
                     counts['protected'] += 1
                     continue
                 content = _clean(row['body'])
+                by = parseaddr(row['sender'] or '')[1].casefold()
+                forwarded,original,_=mail.forward(row['subject'],row['body'],row['sender'])
+                origin=forwarded.get('original_sender') or ''
+                counts['forwarded'] += bool(forwarded)
+                counts['forwarded_meta_origin'] += bool(is_sender(origin))
+                counts['sender_is_meta'] += bool(is_sender(row['sender']))
+                counts['sender_is_configured'] += bool(by and by==configured)
+                counts['sender_is_admin'] += bool(by and by in admins)
+                counts['sender_sdc_domain'] += bool(by and configured and by.partition('@')[2]==configured.partition('@')[2])
+                counts['sender_is_sdc_configured_forward'] += bool(forwarded and by and by==configured)
+                counts['authenticated_delivery'] += prior.get('direct_delivery') is True or prior.get('atlas_forward') is True
+                counts['source_uuid'] += bool(_SOURCE.fullmatch(row['source'] or ''))
+                counts['inquiry_v2'] += row['kind']=='Inquiry' and row['version']==2
+                counts['inquiry_v2_provider_id'] += row['kind']=='Inquiry' and row['version']==2 and bool(_SOURCE.fullmatch(row['source'] or ''))
+                counts['receipt_after_brand'] += bool(_AD_RECEIPT.search(row['subject']))
+                counts['receipt_before_brand'] += bool(_RECEIPT_FOR_ADS.search(row['subject']))
+                counts['forward_label'] += bool(mail.FORWARD.match(row['subject']))
+                counts['forward_separator'] += bool(mail.DIVIDER.search(row['body']))
+                counts['from_line'] += bool(mail.FROM.search(row['body']))
+                counts['original_with_text'] += bool(origin and original)
+                counts['usd_no_paid_label'] += bool(re.search(r'\$\s*[\d,.]+',content) and not CHARGE.search(content))
+                counts['unlabeled_dollars'] += bool(re.search(r'\$\s*[\d,.]+',content)
+                                                     and not (TOTAL.search(content) or CHARGE.search(content)))
+                counts['inquiry_vendor'] += bool(prior.get('vendor'))
+                counts['inquiry_reference'] += bool(prior.get('reference'))
+                counts['inquiry_payment_method'] += bool(prior.get('payment_method'))
+                counts['inquiry_date'] += bool(prior.get('date'))
+                dates=_SENT.findall(original)
+                counts['has_date_header'] += bool(len(dates)==1 and sent_day(dates[0]))
+                counts['header_date_only'] += bool(dates and not DATE.search(content))
+                for label,pattern in indicators.items():
+                    counts[label] += bool(re.search(pattern,content))
+                counts['summary_amount_read'] += bool(_BILLED.search(content))
+                check=read(row['subject'],row['body'],row['sender']) or {}
+                if check:
+                    issue = check.get('auto_reason','')
+                    category = next((name for name, wording in (
+                        ('sender','Verify the original Meta sender'), ('hold','Review the Meta email'),
+                        ('conflict','Compare the merchant'), ('amount','Check the paid USD amount'),
+                        ('date','Check the payment date'), ('reference','Check the transaction ID'))
+                        if issue.startswith(wording)), 'other' if issue else 'complete')
+                    counts['reader_'+category] += 1
+                    counts['date_from_forward'] += bool(forwarded and check.get('meta_date_source'))
+                    counts['date_from_payment'] += bool(check.get('date') and not check.get('meta_date_source'))
+                else:
+                    counts['reader_none'] += 1
+                counts['has_card'] += bool(check.get('payment_method'))
+                counts['recognized_summary'] += bool(check.get('meta_date_source'))
                 counts['paid_label'] += bool(CHARGE.search(content))
                 counts['date_label'] += bool(DATE.search(content))
                 counts['transaction_label'] += bool(REF.search(content))

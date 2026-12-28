@@ -1,0 +1,32 @@
+diff --git a/static/app.js b/static/app.js
+index 821..822
+--- a/static/app.js
++++ b/static/app.js
+@@ -1132,3 +1132,3 @@
+             });
+-          },email_activity:()=>workspace==='pds'&&pdsDocumentOffice()&&renderBusinessEmail(),personal_draft_board:()=>openPdsJobFlowWorkQueue({drafts:true,personal:true,kind:n.kind}),billing_board:()=>n.kind==='mail'?openPdsJobFlowWorkQueue({drafts:true,kind:'mail'}):document.dispatchEvent(new CustomEvent('moses-billing-board',{detail:n.kind})),sdc_orders:()=>{if(workspace==="sdc")return renderBusinessCollection('sdc','orders');},sdc_sales_report:()=>{if(workspace==="sdc")openSdcSalesReport();},job_invoice:async()=>{const job=await apiGetJob(n.job_id);openEstimateInvoiceHelper(job,'invoice',null,{spokenInvoice:n.fields});},moses_case:()=>renderPdsReceptionist(n.lane,n.case_id),receptionist:()=>renderPdsReceptionist(),quickbooks_queue:()=>renderJobFlowView('__QB__'),quickbooks:()=>renderQuickBooksHub(),new_part:()=>renderPartsListView({id:'',...(n.part||{})}),history_estimate:()=>window.open('/documents/download/'+encodeURIComponent(n.filename)+'?inline=1','_blank','noopener'),door_records:()=>renderDoorLogsView(n.query||"",!!n.intake,n.source||"",fileChoice?.raw),receipt_upload:()=>renderReceiptsView(),accounts_receivable:()=>renderAccountingView('receivables'),statements:()=>renderAccountingView("statements"),job:()=>document.dispatchEvent(new CustomEvent('moses-open-pds-job',{detail:{job_id:n.job_id,fromChat:true,historyTicket:!!n.history_ticket,trigger:button,scope:requestScope}})),purchase_editor:()=>openMosesPurchaseEditor(n.editor),supplier_bills:()=>renderManualAccountingLedger('pds','bills'),time_card:()=>renderTimeCardView(),time_off:()=>renderTimeOffView(),all_jobs:()=>renderAllJobsView(n.query||"",n.record_id||""),calendar:()=>renderCalendarView(),payroll:()=>renderPayrollView(),customers:()=>renderCustomersView(),estimates:()=>renderEstimatePage(),invoices:()=>renderInvoicePage(),supplier_quotes:()=>renderJobFlowView("__SUPPLIER__"),sales_tax:()=>renderDataCenterView("tax",n.period||{}),employee_activity:()=>renderDataCenterView("estimator",n.period||{}),accounting:()=>navAccounting?.click()};try{Promise.resolve(actions[n.target]?.()).catch(e=>showDoorksToast(e.message))}catch(e){console.error('Navigation failed',e)}};history.append(button)}
++          },email_activity:()=>workspace==='pds'&&pdsDocumentOffice()&&renderBusinessEmail(),personal_draft_board:()=>openPdsJobFlowWorkQueue({drafts:true,personal:true,kind:n.kind}),billing_board:()=>n.kind==='invoice'&&n.drafts?openPdsJobFlowWorkQueue({drafts:true,kind:'invoice'}):n.kind==='mail'?openPdsJobFlowWorkQueue({drafts:true,kind:'mail'}):document.dispatchEvent(new CustomEvent('moses-billing-board',{detail:n.kind})),sdc_orders:()=>{if(workspace==="sdc")return renderBusinessCollection('sdc','orders');},sdc_sales_report:()=>{if(workspace==="sdc")openSdcSalesReport();},job_invoice:async()=>{const job=await apiGetJob(n.job_id);openEstimateInvoiceHelper(job,'invoice',null,{spokenInvoice:n.fields});},moses_case:()=>renderPdsReceptionist(n.lane,n.case_id),receptionist:()=>renderPdsReceptionist(),quickbooks_queue:()=>renderJobFlowView('__QB__'),quickbooks:()=>renderQuickBooksHub(),new_part:()=>renderPartsListView({id:'',...(n.part||{})}),history_estimate:()=>window.open('/documents/download/'+encodeURIComponent(n.filename)+'?inline=1','_blank','noopener'),door_records:()=>renderDoorLogsView(n.query||"",!!n.intake,n.source||"",fileChoice?.raw),receipt_upload:()=>renderReceiptsView(),accounts_receivable:()=>renderAccountingView('receivables'),statements:()=>renderAccountingView("statements"),job:()=>document.dispatchEvent(new CustomEvent('moses-open-pds-job',{detail:{job_id:n.job_id,fromChat:true,historyTicket:!!n.history_ticket,trigger:button,scope:requestScope}})),purchase_editor:()=>openMosesPurchaseEditor(n.editor),supplier_bills:()=>renderManualAccountingLedger('pds','bills'),time_card:()=>renderTimeCardView(),time_off:()=>renderTimeOffView(),all_jobs:()=>renderAllJobsView(n.query||"",n.record_id||""),calendar:()=>renderCalendarView(),payroll:()=>renderPayrollView(),customers:()=>renderCustomersView(),estimates:()=>renderEstimatePage(),invoices:()=>renderInvoicePage(),supplier_quotes:()=>renderJobFlowView("__SUPPLIER__"),sales_tax:()=>renderDataCenterView("tax",n.period||{}),employee_activity:()=>renderDataCenterView("estimator",n.period||{}),accounting:()=>navAccounting?.click()};try{Promise.resolve(actions[n.target]?.()).catch(e=>showDoorksToast(e.message))}catch(e){console.error('Navigation failed',e)}};history.append(button)}
+         history.scrollTop+=reply.getBoundingClientRect().top-history.getBoundingClientRect().top-8;
+@@ -8711,3 +8711,3 @@
+   });
+-  document.addEventListener('pds-billing-deliver',async({detail:{row,mode,reload,beforeUpload}})=>{
++  document.addEventListener('pds-billing-deliver',async({detail:{row,mode,reload,beforeUpload,reservedTab}})=>{
+     if(!pdsDocumentOffice())return;
+@@ -8723,3 +8723,3 @@
+     const scope=window.MosesOffice613?.scopeToken();
+-    const tab=mode==='upload'?documentDelivery.reserve():null;
++    const tab=mode==='upload'?(reservedTab||documentDelivery.reserve()):null;
+     try{
+@@ -8734,3 +8734,3 @@
+         if(!current() || (beforeUpload && !(await beforeUpload(doc,c))) || !current()){tab?.close();return;}
+-        await documentDelivery.handoff(doc,row.kind,c||{name:doc.customer,url:''},tab,reload);
++        await documentDelivery.handoff(doc,row.kind,c||{name:doc.customer,url:''},tab,reload,row.reuploadVersion);
+       }else await openEstimateInvoiceEmail(doc,row.kind,{poUpdate:mode==='po-update',invoiceCopy:mode==='invoice-copy',afterClose:reload,onSent:reload});
+@@ -12896,2 +12896,7 @@
+         if(personal)for(const row of board.rows)row.personal=true;
++        if(draftsOnly && !personal && currentUser?.role==='office_admin' && ['invoice','estimate'].includes(draftKind)){
++          const host=make('div');host.style.minWidth='0';body.append(host);
++          window.pdsPOReplies?.({host,invoices:draftKind==='invoice',reload:draw,reserve:documentDelivery.reserve,
++            showInvoices:()=>openDrafts('invoice',false,true),openCase:id=>{veil.remove();renderPdsReceptionist(null,id);}});
++        }
+         body.append(window.PDSBillingBoard.section(draftKind,board,draw,()=>{draftsOnly=true;return draw();},draftsOnly));

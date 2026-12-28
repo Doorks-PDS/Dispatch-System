@@ -1155,6 +1155,11 @@ def receive(req,event):
     if not body.strip():
         body=''.join(parser.parts).strip()
     files=[];warnings=[]
+    sender=email.get('from') or ''
+    if atlas_delivery:
+        from app.services import sdc_finance_evidence as evidence
+        sender=evidence.original_sender(email)
+        body=evidence.readable_body(email.get('subject') or '',body,''.join(parser.parts).strip(),sender,warnings)
     if meta.get('attachments') or email.get('attachments'):
         listing=provider(ident+'/attachments')
         used=0
@@ -1177,13 +1182,14 @@ def receive(req,event):
         if listing.get('has_more'):
             warnings.append('Additional attachments are available in Outlook.')
     if len(body)>100000:warnings.append('See original email for the complete message.')
-    item=Input(lane='Accounting' if 'Accounting' in lanes else 'Reception',sender=(email.get('from') or '')[:320],
+    item=Input(lane='Accounting' if 'Accounting' in lanes else 'Reception',sender=sender[:320],
                subject=(email.get('subject') or '(No subject)')[:500],body=body[:100000])
     if atlas_delivery:
         from app.services import center_checks
         if not files and not warnings and center_checks.returned(req, item):
             return {'tracked': True, 'internal_check': True}
-        atlas_id = atlas.ingest(req,ident,item,files,warnings,automatic=mail_finance.atlas_automatic(req,email))
+        atlas_id = atlas.ingest(req,ident,item,files,warnings,automatic=mail_finance.atlas_automatic(req,email),
+                                issued_on=atlas.meta_ad_receipts.provider_day(email))
         mail_finance.process(req,'sdc',ident)
         probe = os.getenv('SDC_ATLAS_MAIL_CHECK')
         if probe and item.subject == 'Atlas mailbox check '+probe:

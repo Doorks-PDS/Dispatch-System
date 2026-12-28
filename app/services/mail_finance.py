@@ -70,6 +70,11 @@ def auto_bill(req,platform,ident,fields,verified_order=None):
         if platform=='sdc':
             from app.services.sdc_purchase_mail import verify_finance
             verify_finance(req,fields)
+            current, _, _ = sdc_spending.read_sources(req)
+            if any(str(r.get('description') or '').casefold() == ('Paid invoice · '+ref).casefold()
+                   and sdc_paid_receipts.merchant_key(r.get('vendor')) == sdc_paid_receipts.merchant_key(vendor)
+                   for r in current):
+                raise HTTPException(409,'Compare this invoice with the paid receipt in Expenses.')
         rows=ledger.load(ledger.path(req,platform,'bills'))
         existing=[r for r in rows if str(r.get('bill_number') or '').strip().casefold()==ref.casefold() and
                   sdc_paid_receipts.merchant_key(r.get('supplier'))==sdc_paid_receipts.merchant_key(vendor)]
@@ -171,6 +176,8 @@ def auto_expense(req,platform,ident,f,original):
             data={k:f[k] for k in ('vendor','date','amount','category','reference','payment_method')}
             if f.get('meta_transaction'):
                 data['description'] = meta_ad_receipts.description(f['reference'])
+            elif f.get('paid_invoice'):
+                data['description'] = 'Paid invoice · ' + f['paid_invoice']
             data.update(expense_scope='business',request_id='atlas-'+ident)
             record=sdc_spending._write_expense(req,data,None,ident,dict(name='Atlas',id='atlas'),purchase_link=f.get('purchase_link'))['item']
             return record['id'],True
@@ -256,7 +263,13 @@ def atlas_automatic(req, email):
     # Direct supplier mail may file evidence. Only an office forward can
     # automatically record a payment against an outstanding bill.
     auth = email.get('authentication') or {}
-    return 'direct' if isinstance(auth, dict) and auth.get('dmarc') == 'pass' else False
+    if not isinstance(auth, dict) or auth.get('dmarc') != 'pass':
+        return False
+    from app.services.sdc_atlas_delivery import sender as configured_sender
+    address=parseaddr(email.get('from') or '')[1].casefold()
+    if address and address==configured_sender() and pds_inquiry_reading.FORWARD.match(email.get('subject') or ''):
+        return 'forward'
+    return 'direct'
 
 
 def _pds_purchase_evidence(kind, text, fields):
@@ -342,7 +355,10 @@ def _receipt_compatible(saved, incoming):
 
 
 def financial_fields(kind,subject,body,sender,attachment,*,platform=None):
-    if platform in ('sdc','pds'):
+    if platform=='sdc':
+        from app.services.sdc_finance_evidence import normalize
+        subject,body,attachment=map(normalize,(subject,body,attachment))
+    elif platform=='pds':
         from app.services.mail_filing_review import layout
         subject,body,attachment=map(layout,(subject,body,attachment))
     forward,original,cover=pds_inquiry_reading.forward(subject,body,sender)
@@ -376,6 +392,9 @@ def financial_fields(kind,subject,body,sender,attachment,*,platform=None):
     if merchant:f['vendor']=merchant
     elif not f['vendor']:f['vendor']=parseaddr(forward.get('original_sender',''))[0]
     f['po_number']=bills.get('po_number','')
+    if platform=='sdc':
+        from app.services.sdc_finance_evidence import verify
+        verify(kind,subject,body,sender,attachment,f)
     if platform=='sdc' and kind=='Supplier bill':
         due_dates=re.findall(r'\bdue(?: date)?'+pds_bill_reading.SEP+pds_bill_reading.DATE,text,re.I)
         if (any(not pds_bill_reading.date_value(date) for date in due_dates)
@@ -400,7 +419,7 @@ def supplier_payment(req,platform,ident,f,*,direct=False):
                       sdc_paid_receipts.merchant_key(b.get('supplier'))==sdc_paid_receipts.merchant_key(f.get('vendor'))]
         bills=[b for b in vendor_bills if f.get('bill_reference') and str(b.get('bill_number') or '').casefold()==f['bill_reference'].casefold()]
         if not bills:
-            if platform=='sdc' and (f.get('bill_reference') or f.get('po_id') and any(
+            if platform=='sdc' and ((f.get('bill_reference') and not f.get('paid_invoice')) or f.get('po_id') and any(
                     b.get('status')!='Voided' and b.get('po_id')==f['po_id'] for b in vendor_bills)):
                 raise HTTPException(409,'Check which supplier bill this receipt pays.')
             if any(b.get('status')!='Voided' and statement_review.cents(b.get('amount'))==statement_review.cents(f.get('amount')) for b in vendor_bills):
@@ -467,7 +486,7 @@ def atlas_receivable(req, subject, body, sender, *, direct):
     return dict(record=collection+':'+str(rid),created=False,collection='receivables',fields={'reference':number})
 
 
-def finance_result(req,platform,ident,kind,subject,body,sender,files,warnings,*,direct=False,verified_order=None):
+def finance_result(req,platform,ident,kind,subject,body,sender,files,warnings,*,direct=False,verified_order=None,paired_receipt=None,issued_on='',configured_forward=False):
     from app.routers.pds_moses_center import read_attachment
     if stop_requested(subject+'\n'+body):
         raise HTTPException(422,'Review the filing instructions in the email before posting.')
@@ -494,13 +513,20 @@ def finance_result(req,platform,ident,kind,subject,body,sender,files,warnings,*,
     for name,raw in files:
         text,_=read_attachment(name,raw,[])
         if text:readings.append(text)
-    if len(readings)>1:raise HTTPException(422,'Compare the attached documents before filing.')
+    if platform=='sdc':
+        from app.services import sdc_finance_evidence as evidence
+        if evidence.wrong_company('\n'.join((subject,body,*readings))):
+            raise HTTPException(422,'Review the company on the original purchase.')
+    paired = (platform=='sdc' and not direct and kind=='Expense receipt' and paired_receipt
+              and evidence.paired(readings,paired_receipt))
+    if len(readings)>1 and not paired:
+        raise HTTPException(422,'Compare the attached documents before filing.')
     if any(stop_requested(text) for text in readings):
         raise HTTPException(422,'Check the filing instructions on the original document before posting.')
     attachment = '\n'.join(readings)
-    ad = meta_ad_receipts.read(subject, body, sender, attachment)
+    ad = meta_ad_receipts.read(subject, body, sender, attachment, issued_on=issued_on)
     if ad:
-        if kind != 'Expense receipt' or (platform == 'sdc' and direct and not meta_ad_receipts.is_sender(sender)):
+        if kind != 'Expense receipt' or (platform == 'sdc' and direct and not meta_ad_receipts.is_sender(sender) and not configured_forward):
             raise HTTPException(422, 'Verify the original Meta sender and expense before filing.')
         if ad.get('auto_reason'):
             raise HTTPException(422, ad['auto_reason'])
@@ -517,6 +543,12 @@ def finance_result(req,platform,ident,kind,subject,body,sender,files,warnings,*,
         from app.services.sdc_purchase_mail import prepare_finance
         prepare_finance(req,f,subject,body,sender,readings)
         verified_order=f.get('po_id')
+        if paired:
+            if (not f.get('bill_reference') or f.get('po_number') or not f['paid']
+                    or f['reference'].casefold()!=paired_receipt['reference'].casefold()
+                    or sdc_paid_receipts.merchant_key(f['vendor'])!=sdc_paid_receipts.merchant_key(paired_receipt['vendor'])):
+                raise HTTPException(422,'Compare the paid invoice and receipt with the original purchase.')
+            f['paid_invoice']=f['bill_reference']
     def filing_fields(*keys):
         if platform=='sdc' and f.get('purchase_link'):
             keys+=('purchase_link','po_number')
@@ -544,14 +576,17 @@ def finance_result(req,platform,ident,kind,subject,body,sender,files,warnings,*,
     return dict(record=rid,created=created,collection=collection,fields=filing_fields('vendor','date','reference','category','amount','payment_method'))
 
 
-def process(req,platform,source):
+def process(req,platform,source,*,recover_meta=False):
     from app.services import sdc_mail_intake as atlas
     from app.routers import pds_moses_center as moses
     with (atlas.database(req) if platform=='sdc' else moses.database(req)) as db:
         db.execute('BEGIN IMMEDIATE')
         if platform=='sdc':
-            atlas.sdc_paid_receipts.refresh_pending(req,db)
-            items=db.execute("SELECT id FROM tickets WHERE (source=? OR substr(source,1,?)=?) AND state='Review' AND json_extract(fields,'$.auto_intake')='pending'",(source,len(source)+1,source+':')).fetchall()
+            if recover_meta:
+                items = atlas.retry_meta_forwards(req, db)
+            else:
+                atlas.sdc_paid_receipts.refresh_pending(req,db)
+                items=db.execute("SELECT id FROM tickets WHERE (source=? OR substr(source,1,?)=?) AND state='Review' AND json_extract(fields,'$.auto_intake')='pending'",(source,len(source)+1,source+':')).fetchall()
             for item in items:
                 row=atlas.ticket(db,item[0]);fields=row['fields']
                 files=db.execute('SELECT name,content FROM originals WHERE ticket=? ORDER BY idx',(row['id'],)).fetchall()
@@ -569,7 +604,11 @@ def process(req,platform,source):
                             if fields.get('vendor') and same_merchant and (same_ref or same_charge):
                                 fields['related_ticket']=other['id']
                                 raise HTTPException(409,'An earlier receipt for this purchase is waiting for review.')
-                    result=finance_result(req,platform,row['id'],row['kind'],row['subject'],row['body'],row['sender'],files,row['warnings'],direct=bool(fields.get('direct_delivery')))
+                    paired=fields if len(files)==2 and db.execute(
+                        "SELECT 1 FROM tickets WHERE record_id=? AND state='Supporting copy'",(row['id'],)).fetchone() else None
+                    result=finance_result(req,platform,row['id'],row['kind'],row['subject'],row['body'],row['sender'],files,row['warnings'],
+                                          direct=bool(fields.get('direct_delivery') or fields.get('atlas_forward')),paired_receipt=paired,
+                                          issued_on=fields.get('meta_issued_on',''),configured_forward=bool(fields.get('atlas_forward')))
                 except HTTPException as exc:
                     if exc.status_code>=500:raise
                     result=None;fields['auto_reason']=str(exc.detail)

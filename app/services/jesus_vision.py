@@ -3,6 +3,7 @@ from app.services.atlas_settings import setting
 import base64
 import io
 import os
+import re
 import shutil
 import subprocess
 
@@ -15,7 +16,16 @@ from app.services.jesus_threads import root
 
 def inspect(request, raw, question):
     root(request)
-    return read_image(raw, question)
+    if not re.search(r"\b(?:receipts?|supplier bills?|meta (?:ads? )?bills?|vendor invoices?|expenses?)\b", question, re.I):
+        return read_image(raw, question)
+    from app.services.sdc_mail_intake import receiving_address
+    observed = read_image(raw, "Read the merchant, date, invoice or payment ID, and currency. "
+                          "Distinguish a paid amount from an unpaid balance, ad budget or threshold. "
+                          "Omit card details. Do not claim any action was taken. User question: " + question)
+    address = receiving_address() if os.getenv("PDS_INBOUND_WEBHOOK_SECRET") and os.getenv("RESEND_API_KEY") else ""
+    route = ("Forward the original email to " + address + " for automatic checks."
+             if address else "Check the receiving address in Atlas Center before forwarding the original email.")
+    return observed + "\n\nI only read the image. No expense or bill was filed. " + route
 
 
 def read_image(raw, question):

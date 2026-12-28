@@ -1883,6 +1883,9 @@ def _reviewed_chat(payload,request):
     from app.services import assistant_dialogue
     if result := assistant_dialogue.research_turn(request,payload,workspace):
         return result
+    from app.services import assistant_filing_chat
+    if result := assistant_filing_chat.handle(request,payload,workspace):
+        return result
     from app.services import office_mail_health
     if result := office_mail_health.chat(request,payload,workspace):
         return result

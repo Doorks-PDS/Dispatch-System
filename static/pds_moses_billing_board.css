@@ -223,3 +223,23 @@ dialog.billing-quick::backdrop{background:#12283478}
   .billing-quick>footer .btn{flex:1;padding:6px;font-size:.84rem;min-width:0;min-height:44px}
   .billing-quick>footer .btn:last-child{flex:1.7}
 }
+
+/* Customer PO review stays separate from batch invoicing and upload selection. */
+.pds-po-inbox:not([hidden]){display:grid;border:1px solid #c6dcd8;border-radius:12px;background:#f6fbfa;min-width:0;color:#163b39}
+.pds-po-inbox header,.pds-po-reply,.pds-po-actions{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.pds-po-inbox header,.pds-po-reply{padding:10px 14px}
+.pds-po-reply{border-top:1px solid #d9e7e4;background:white}
+.pds-po-reply:last-child{border-radius:0 0 12px 12px}
+.pds-po-reply>div:first-child{display:grid;gap:4px;flex:1 1 300px;overflow-wrap:anywhere;min-width:0}
+.pds-po-reply span,.pds-po-dialog small{font-size:13px}
+.pds-po-dialog{box-sizing:border-box;max-height:88vh;overflow:auto;overflow-wrap:anywhere;background:white}
+.pds-po-dialog[open],.pds-po-dialog fieldset,.pds-po-source{display:grid;gap:10px;grid-template-columns:minmax(0,1fr)}
+.pds-po-dialog fieldset,.pds-po-dialog h3,.pds-po-dialog p{margin:0;padding:0;border:none;min-width:0}
+.pds-po-dialog fieldset .input{width:100%;margin-top:6px;box-sizing:border-box}
+.pds-po-source{border-radius:9px;background:#f2f6f9;padding:12px;font-size:14px}
+.pds-po-source .pds-po-actions{justify-content:flex-start}
+.pds-po-dialog .btn{white-space:normal;overflow-wrap:anywhere;max-width:100%}
+.pds-po-compare{margin:0;display:grid;grid-template-columns:auto minmax(0,1fr);gap:5px 16px}
+.pds-po-compare dd{margin:0;font-weight:700}
+.pds-po-dialog small,.pds-po-reply small{color:#455765}
+.pds-po-dialog p:empty{display:none}

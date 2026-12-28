@@ -13,6 +13,7 @@ from uuid import uuid4
 from fastapi import HTTPException
 from app.services import meta_ad_receipts, sdc_purchase_mail, office_conversation, sdc_paid_receipts, pds_bill_reading, pds_center_intake, pds_inquiry_reading, sdc_spending
 from app.services.sdc_inquiry_review import billing_question
+from app.services import sdc_finance_evidence as evidence
 
 KINDS = ('Supplier bill', 'Expense receipt', 'Statement', 'Inquiry', 'Payment notice')
 FIELDS = ('vendor', 'date', 'amount', 'reference', 'category', 'due_date', 'po_number', 'notes', 'payment_method')
@@ -60,7 +61,7 @@ def expense_category(text, category):
     return category if category and category != 'Other' else 'Uncategorized'
 
 
-def draft(subject, body, sender, extracted):
+def draft(subject, body, sender, extracted, *, issued_on=""):
     subject,body,extracted=map(sdc_purchase_mail.layout,(subject,body,extracted))
     forward, original, _ = pds_inquiry_reading.forward(subject, body, sender)
     effective = forward.get('original_sender') or ('' if forward else sender)
@@ -81,9 +82,11 @@ def draft(subject, body, sender, extracted):
         fields = dict(dict.fromkeys(FIELDS, ''), customer_request=True,
                       auto_reason='Verify the requested billing change with the customer.')
         return effective, 'Inquiry', fields, []
-    ad = meta_ad_receipts.read(subject, body, sender, extracted)
+    ad = meta_ad_receipts.read(subject, body, sender, extracted, issued_on=issued_on)
     if ad and not billing_question(subject + '\n' + clean):
         return effective, 'Expense receipt', {**dict.fromkeys(FIELDS, ''), **ad}, []
+    clean,extracted=map(evidence.normalize,(clean,extracted))
+    text = '\n'.join((subject, clean, extracted))
     bill, conflicts = pds_bill_reading.fields(text)
     expense = pds_center_intake.expense(subject, clean, extracted, effective)
     merchant = pds_center_intake.capture(r'^\s*(?:merchant|vendor|supplier|sold by)\s*:\s*([^\n|]{2,100})', text)
@@ -112,10 +115,10 @@ def draft(subject, body, sender, extracted):
                   reference=bill.get('bill_number') or expense.get('receipt_number',''), category=category,
                   due_date=bill.get('due_date',''), po_number=bill.get('po_number',''), notes='')
     from app.services.mail_finance import expense_evidence
-    evidence=expense_evidence(subject,body,sender,extracted)
-    if kind=='Expense receipt' or evidence['paid'] and kind not in ('Inquiry','Statement') and not positive_balance:
-        fields['payment_method']=evidence['payment_method']
-        if evidence['category'] not in ('','Other'):fields['category']=evidence['category']
+    facts=expense_evidence(subject,evidence.normalize(body),sender,extracted)
+    if kind=='Expense receipt' or facts['paid'] and kind not in ('Inquiry','Statement') and not positive_balance:
+        fields['payment_method']=facts['payment_method']
+        if facts['category'] not in ('','Other'):fields['category']=facts['category']
     for key in conflicts:
         fields[{'bill_date':'date','bill_number':'reference'}.get(key,key)] = ''
     if kind in ('Statement','Inquiry'):
@@ -123,7 +126,7 @@ def draft(subject, body, sender, extracted):
     return effective, kind, fields, ['Multiple values for '+key.replace('_',' ')+'. Check the original.' for key in conflicts]
 
 
-def ingest(req, source, item, files, warnings, *, automatic=False):
+def ingest(req, source, item, files, warnings, *, automatic=False, issued_on=""):
     from app.routers.pds_moses_center import read_attachment
     extracted = []
     for name, raw in files:
@@ -136,9 +139,11 @@ def ingest(req, source, item, files, warnings, *, automatic=False):
     forwarded, original, cover = pds_inquiry_reading.forward(item.subject,item.body,item.sender)
     clean = pds_inquiry_reading.email_request_text(original or item.body)
     hold = sdc_purchase_mail.needs_review('\n'.join((item.subject,cover,clean)))
+    cover_hold = False
     if financial:
         _,cover_kind,cover_fields,_ = draft(item.subject,item.body,item.sender,'')
-        hold = hold or bool(cover_fields.get('mail_signal') or cover_fields.get('customer_request'))
+        cover_hold = bool(cover_fields.get('mail_signal') or cover_fields.get('customer_request'))
+        hold = hold or cover_hold
     if len(financial) >= 2 and cover_kind not in ('Payment notice','Statement'):
         supplemental = [(name,raw) for name,raw,text,reading in classified if reading[1] not in KINDS[:2]]
         packets = [(item.subject+' · '+name, '', [(name,raw),*supplemental],text) for name,raw,text,_ in financial]
@@ -151,7 +156,7 @@ def ingest(req, source, item, files, warnings, *, automatic=False):
         for position,(subject,body,attachments,text) in enumerate(packets):
             source_id = source if position == 0 else source+':'+str(position)
             sender = forwarded.get('original_sender') or ('' if forwarded else item.sender)
-            effective, kind, fields, issues = draft(subject if len(packets)==1 else '',body,sender if len(packets)>1 else item.sender,text)
+            effective, kind, fields, issues = draft(subject if len(packets)==1 else '',body,sender if len(packets)>1 else item.sender,text,issued_on=issued_on if automatic else "")
             if attachments and kind=='Inquiry' and re.search(r'\b(?:card|bank|loan|billing|account|honda|amex|american express) statement\b',re.sub('[_-]+',' ',subject+' '+' '.join(n for n,_ in attachments)),re.I):
                 kind='Statement'
             if (kind!='Payment notice' and any(n.lower().endswith(('.xlsx','.ods','.tsv')) for n,_ in attachments) and
@@ -164,6 +169,10 @@ def ingest(req, source, item, files, warnings, *, automatic=False):
                 fields.pop('purchase_notice')
             if fields.get("customer_request") and forwarded and automatic is True:
                 fields["office_forward"]=True
+            purchase_hold = hold or sdc_purchase_mail.needs_review(text)
+            if fields.get('meta_ad_receipt') and meta_ad_receipts.is_sender(sender):
+                source_text = meta_ad_receipts.review_text('\n'.join((clean,text)))
+                purchase_hold = cover_hold or sdc_purchase_mail.needs_review('\n'.join((item.subject,cover,source_text)))
             if example(item.subject,item.body,item.sender):
                 fields.update(reply_example=True,auto_reason='Reply example only. No accounting entry was created.')
             elif fields.get('meta_ad_receipt') and (not automatic or fields.get('auto_reason') or
@@ -172,13 +181,17 @@ def ingest(req, source, item, files, warnings, *, automatic=False):
             elif kind=='Inquiry' and fields.get('purchase_notice'):
                 hints=sdc_purchase_mail.references(sdc_purchase_mail.layout(cover)) if original else set()
                 different=bool(hints and hints!={sdc_purchase_mail.number_key(fields.get('po_number'))})
-                sdc_purchase_mail.route(req,db,fields,item.sender if automatic=='direct' else effective,automatic,
+                sdc_purchase_mail.route(req,db,fields,item.sender if automatic in ('direct','forward') else effective,
+                                        'direct' if automatic=='forward' else automatic,
                                         hold or different or warnings or issues or sdc_purchase_mail.needs_review(text))
-            elif automatic and kind in KINDS[:2] and (hold or sdc_purchase_mail.needs_review(text)):
+            elif automatic and kind in KINDS[:2] and evidence.wrong_company('\n'.join((subject,item.body,text))):
+                fields['auto_reason']='Check the company. This document appears to be for Priority Door Systems.'
+            elif automatic and kind in KINDS[:2] and purchase_hold:
                 fields['auto_reason']='Check the email for questions, corrections or filing instructions before posting.'
             elif automatic and kind!='Payment notice' and not fields.get('mail_signal') and not fields.get('customer_request'):
                 fields["auto_intake"]="pending"
-                if automatic == "direct":fields["direct_delivery"]=True
+                if automatic in ('direct','forward'):fields["direct_delivery"]=True
+                if automatic == 'forward' and fields.get('meta_ad_receipt'):fields['atlas_forward']=True
             ident = uuid4().hex
             first = first or ident
             db.execute("""INSERT INTO tickets (id,source,received,subject,sender,original_sender,body,kind,fields,warnings)
@@ -238,9 +251,45 @@ def retry_statement_workbooks(req):
         process(req,'sdc',row['source'])
 
 
+def retry_meta_forwards(req, db):
+    """Queue only untouched, previously verified Meta forwards inside the filing transaction."""
+    items = []
+    for row, prior, facts in list(meta_ad_receipts.retry_sources(db, req.app)):
+        if evidence.wrong_company(row['subject']+'\n'+row['body']):
+            continue
+        _, kind, current, issues = draft(row['subject'], row['body'], row['sender'], '')
+        if kind != 'Expense receipt' or issues or current.get('auto_reason') or any(
+                current.get(k) != facts.get(k) for k in ('amount', 'date', 'reference', 'payment_method')):
+            continue
+        prior.update(facts, meta_retry=True, auto_intake='pending', atlas_forward=True)
+        db.execute("UPDATE tickets SET fields=?, kind='Expense receipt' WHERE id=?",
+                   (json.dumps(prior), row['id']))
+        items.append((row['id'],))
+        if len(items) == 20:
+            break
+    return items
+
+
+def recover_meta_forwards(app):
+    """Run a bounded local catch-up during Render startup, without sending mail or recording bill payments."""
+    if os.getenv('RENDER') != 'true':
+        return
+    import logging
+    from types import SimpleNamespace
+    from app.services.mail_finance import process
+    if not (Path(app.state.data_dir) / 'business_workspaces/sdc/atlas_inbox.sqlite').is_file():
+        return
+    try:
+        process(SimpleNamespace(app=app, state=SimpleNamespace()), 'sdc', None, recover_meta=True)
+    except Exception:
+        logging.getLogger('uvicorn.error').warning('Atlas receipt retry deferred to inbox refresh')
+
+
 def listing(req):
     sdc_spending.guard(req)
     retry_statement_workbooks(req)
+    from app.services.mail_finance import process
+    process(req, 'sdc', None, recover_meta=True)
     with database(req) as db:
         sdc_paid_receipts.refresh_pending(req,db)
         index=sdc_purchase_mail.refresh(req,db)
@@ -254,7 +303,7 @@ def listing(req):
             json_extract(fields,'$.date') AS date,json_extract(fields,'$.purchase_notice') AS purchase_notice,
             (SELECT json_extract(r.data,'$.status') FROM replies r WHERE r.ticket=tickets.id) AS reply_status
             FROM tickets ORDER BY received DESC""")]
-        # Offer a draft on previously missed emails. No old mail is re-posted.
+        # Any remaining historical suggestions are previews only.
         checks = {}
         suggestions = meta_ad_receipts.suggestions(db, checks=checks)
         for row in rows:

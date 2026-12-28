@@ -103,7 +103,7 @@ window.PdsCustomerDelivery=function({fetchJSON,scope,listDocuments,canManage,doc
     if(tab){tab.opener=null;tab.document.title='Customer upload portal';tab.document.body.textContent='Preparing your saved document. The customer portal will open here.';}
     return tab;
   }
-  async function handoff(doc,kind,c,tab,after){
+  async function handoff(doc,kind,c,tab,after,reuploadVersion){
     const token=scope(),number=String(doc.number||doc[kind+'_number']||'');
     if(!doc.filename){
       const hits=(await listDocuments({type:kind})).filter(r=>r.number===number&&(!doc.job_id||doc.job_id===r.job_id)&&clean(doc.customer)===clean(r.customer));
@@ -111,7 +111,11 @@ window.PdsCustomerDelivery=function({fetchJSON,scope,listDocuments,canManage,doc
       doc=hits[0];
     }
     if(!token||token!==scope())throw Error('Workspace changed.');
-    const download='/documents/download/'+encodeURIComponent(doc.filename);
+    const endpoint='/moses-action-center/pds/billing-board/'+kind+'/documents/'+encodeURIComponent(number)+'/upload-status';
+    const reviewed=reuploadVersion?await fetchJSON(endpoint):null;
+    if(reuploadVersion && (scope()!==token || reviewed.version!==reuploadVersion || reviewed.uploaded))
+      throw Error('The PO review or upload changed. Reopen the invoice on the Draft Board.');
+    const download='/documents/download/'+encodeURIComponent(doc.filename)+(reuploadVersion?'?revision='+reuploadVersion:'');
     const dialog=el('dialog'),heading=el('h2',kind==='estimate'?'Estimate ready to upload':'Invoice ready to upload');
     dialog.className='pds-upload-handoff';dialog.setAttribute('aria-label',heading.textContent);
     const copy=el('dl');
@@ -121,7 +125,7 @@ window.PdsCustomerDelivery=function({fetchJSON,scope,listDocuments,canManage,doc
       if(value!==undefined&&value!==null&&value!=='')copy.append(el('dt',name),el('dd',String(value)));
     }
     const file=el('a','Download PDF');file.className='btn';file.href=download;file.download=doc.filename;
-    const preview=el('a','View PDF');preview.className='btn';preview.href=download+'?inline=1';preview.target='_blank';preview.rel='noopener noreferrer';
+    const preview=el('a','View PDF');preview.className='btn';preview.href=download+(reuploadVersion?'&':'?')+'inline=1';preview.target='_blank';preview.rel='noopener noreferrer';
     const pdf=el('iframe');pdf.title='Saved '+kind+' PDF';pdf.src=preview.href;
     const details=el('details');details.append(el('summary','Preview saved PDF'));details.ontoggle=()=>{if(details.open&&!pdf.isConnected)details.append(pdf);};
     const status=el('p');status.setAttribute('role','status');
@@ -137,11 +141,11 @@ window.PdsCustomerDelivery=function({fetchJSON,scope,listDocuments,canManage,doc
           return reviewInvoice(doc,{poUpdate:mode==='po-update',invoiceCopy:mode==='invoice-copy',afterClose:after});
         }));
       }
-      const endpoint='/moses-action-center/pds/billing-board/'+kind+'/documents/'+encodeURIComponent(number)+'/upload-status';
-      const mark=btn('Mark already uploaded');mark.disabled=true;dialog.append(mark);
-      fetchJSON(endpoint).then(receipt=>{
+      const label=reuploadVersion?'Mark reuploaded':'Mark already uploaded';
+      const mark=btn(label);mark.disabled=true;dialog.append(mark);
+      (reviewed?Promise.resolve(reviewed):fetchJSON(endpoint)).then(receipt=>{
         if(!dialog.isConnected || token!==scope())return;
-        mark.disabled=receipt.uploaded;mark.textContent=receipt.uploaded?'Marked uploaded':'Mark already uploaded';
+        mark.disabled=receipt.uploaded;mark.textContent=receipt.uploaded?'Marked uploaded':label;
         mark.onclick=async()=>{
           if(token!==scope() || !confirm('Confirm '+number+' was uploaded to the customer portal?'))return;
           mark.disabled=true;

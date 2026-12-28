@@ -144,6 +144,26 @@ def billing_tickets(request: Request, saved: bool = False, personal: bool = Fals
     return board
 
 
+class CustomerPODecision(BaseModel):
+    model_config = {"extra": "forbid"}
+    revision: str = Field(pattern=r"^[a-f0-9]{64}$")
+    decision: Literal["apply", "dismiss"]
+    po_number: str = Field(default="", max_length=80)
+    verified: bool = Field(default=False, strict=True)
+
+
+@router.get('/pds/billing-board/po-replies')
+def po_replies(request: Request):
+    from app.services.pds_po_review_queue import reviews
+    return {"items": reviews(request)}
+
+
+@router.post('/pds/billing-board/po-replies/{ident}/decision')
+def decide_po_reply(ident: str, payload: CustomerPODecision, request: Request):
+    from app.services.pds_po_review_queue import decide
+    return decide(request, ident, payload)
+
+
 class EmailReview(BoardStage):
     model_config = {"extra": "forbid"}
     kind: Literal["estimate", "invoice"]
