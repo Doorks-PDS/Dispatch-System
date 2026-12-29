@@ -11,29 +11,37 @@ window.PdsDesktopReview = (() => {
     return b;
   }
   const usd=n=>Number(n).toLocaleString('en-US',{style:'currency',currency:'USD'});
-  const searchable=r=>[r.customer,r.number,r.date,r.jobsite,r.billing_address,r.memo,
+  const searchable=r=>[r.customer,r.number,r.date,r.jobsite,r.billing_address,r.memo,r.total,r.total!=null?usd(r.total):null,
     ...(r.lines||[]).map(l=>[l.item,l.description].join(' '))].join(' ').toLowerCase();
-  function estimates(host,rows,open) {
+  function estimates(host,rows,open,query="") {
     const group=node('details'),heading=node('summary','QuickBooks estimates ('+rows.length+')');
-    const input=node('input','','input'),results=node('div');
+    const input=node('input','','input'),results=node('div','','hub-desktop-results');
     input.type='search';input.placeholder='Customer, address, item or estimate #';
     input.setAttribute('aria-label','Search QuickBooks estimates');input.style.maxWidth='23rem';
     group.open=open;group.append(heading,input,results);host.append(group);
     function draw(){
       results.replaceChildren();
       for(const r of rows.filter(r=>searchable(r).includes(input.value.trim().toLowerCase()))){
-        const item=node('details');
-        item.append(node('summary',[r.number&&'#'+r.number,r.customer,r.date,r.total!=null&&usd(r.total)].filter(Boolean).join(' · ')));
+        const hub=window.BusinessHubSummary;
+        const preview=hub.panel(hub.fromDesktop(r),'estimate',input.value.trim()||query);
+        const item=node('details','','hub-desktop-heading');
+        const title=[r.number&&'#'+r.number,r.customer,r.date].filter(Boolean).join(' · ');
+        const label=node('summary',(title||'QuickBooks estimate')+' · ');
+        label.append(preview.querySelector('.hub-summary-total'));
+        item.append(label);
         for(const [label,value] of [['Jobsite',r.jobsite],['Billing address',r.billing_address],['Memo',r.memo]]){
           if(value)item.append(node('p',label+' · '+value));
         }
-        for(const l of r.lines||[])item.append(node('p',[l.item,l.description,l.quantity&&'Qty '+l.quantity,l.amount&&usd(l.amount)].filter(Boolean).join(' · ')));
         if(!r.lines)item.append(node('p','Run Web Connector to refresh estimate details.'));
-        results.append(item);
+        if(item.childElementCount===1)item.append(node('p','No address or memo saved.'));
+        preview.querySelector('.hub-summary-head').replaceWith(item);
+        results.append(preview);
       }
       if(!results.childElementCount)results.append(node('p','No matching QuickBooks estimates.'));
     }
-    input.oninput=draw;draw();
+    input.oninput=draw;
+    group.ontoggle=()=>{if(group.open&&!results.childElementCount)draw();};
+    if(open)draw();
   }
 
   function payables({search,metrics,orders,bills,billError,money,refresh,openBill,showOrder,fetchJSON}){
@@ -234,9 +242,13 @@ window.PdsDesktopReview = (() => {
       const needle=input.value.trim().toLowerCase();
       for(const o of rows||[]){
         const qb=o.desktop_order;
-        if(!qb||![qb.supplier,qb.po_number,qb.ship_to,qb.memo,...qb.lines.flatMap(l=>[l.item,l.description])].join(' ').toLowerCase().includes(needle))continue;
+        if(!qb||![qb.supplier,qb.po_number,qb.ship_to,qb.memo,qb.total,qb.total!=null?usd(qb.total):null,...(qb.lines||[]).flatMap(l=>[l.item,l.description])].join(' ').toLowerCase().includes(needle))continue;
         const card=node('article','','card'),info=node('p');card.append(node('strong',qb.supplier),info);
-        window.pdsDesktopOrderTicket(card,o,info,money,review);list.append(card);
+        const hub=window.BusinessHubSummary;
+        info.textContent=['QuickBooks PO '+(qb.po_number||'—'),qb.po_date,qb.status].filter(Boolean).join(' · ');
+        card.append(hub.panel(hub.fromDesktop(qb),'purchase_order',needle));
+        // Retain the full price header inside the existing order details drawer.
+        window.pdsDesktopOrderTicket(card,o,node('p'),money,review);list.append(card);
       }
       if(!list.childElementCount)list.append(node('p','No matching QuickBooks purchase orders.'));
     };

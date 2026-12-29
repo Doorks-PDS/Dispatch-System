@@ -375,7 +375,7 @@ def _visible_order(request, item):
 
 
 @router.get('')
-def list_orders(request: Request, payables: bool=False, case_link: bool=False):
+def list_orders(request: Request, payables: bool=False, case_link: bool=False, hub_summary: bool=False):
     if payables:
         _office_guard(request)
     else:
@@ -410,7 +410,11 @@ def list_orders(request: Request, payables: bool=False, case_link: bool=False):
     if payables and case_link:
         from app.services.pds_po_review import annotate
         annotate(request, items)
-    return {'items': [_visible_order(request, item) for item in items]}
+    items = [_visible_order(request, item) for item in items]
+    if hub_summary and not payables:
+        from app.services.pds_hub_summary import previews
+        items = previews(request, items, purchases=True)
+    return {'items': items}
 
 @router.get('/jobs/{job_id}/estimate-parts')
 def job_estimate_parts(job_id: str, request: Request):

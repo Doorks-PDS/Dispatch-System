@@ -66,3 +66,56 @@ html:not(.pds-secondary) body[data-platform=pds] #upoEditor.pds-compact-po:not([
   top:var(--pds-header-height,0px)!important;
   max-height:calc(100dvh - var(--pds-header-height,0px));
 }
+
+/* One assistant belongs to the main workspace. Keep the reference pane mounted
+   while chatting so both sides retain their values, selections and scroll. */
+.pds-secondary .moses-quick-dock {display:none!important}
+body[data-platform=pds].second-active>.moses-quick-dock {
+  left:max(12px,env(safe-area-inset-left))!important;
+  right:auto!important;
+  max-width:calc(100% - var(--second-width) - 24px);
+}
+body[data-platform=pds].second-active>#workspaceMosesPanel:not(.moses-chat-expanded) {
+  right:calc(var(--second-width) + 12px)!important;
+  max-width:calc(100% - var(--second-width) - 24px)!important;
+}
+/* In full chat, hide the tools pane from pointer and keyboard navigation. */
+body[data-platform=pds]:has(>#workspaceMosesPanel.moses-chat-expanded:not([hidden]))>:is(.second-screen,.second-handle) {
+  visibility:hidden;
+}
+body[data-platform=pds]:has(>#workspaceMosesPanel:not([hidden]))>.second-handle {visibility:hidden}
+body[data-platform=pds]:is(.second-active,:has(.overlay #part_lookup,.overlay #upoPartNew)) .moses-quick-card {
+  left:0;right:auto;
+}
+body[data-platform=pds]:has(#upoEditor:not([hidden]))>.moses-quick-dock {z-index:11365}
+body[data-platform=pds]:has(#upoEditor:not([hidden]))>#workspaceMosesPanel:not([hidden]) {z-index:11366!important}
+@media(min-width:761px) {
+  body[data-platform=pds] #workspaceMosesPanel.moses-chat-shell:not(.moses-chat-expanded) {
+    max-height:calc(100dvh - 96px)!important;
+  }
+}
+/* A dedicated strip prevents the voice and chat buttons covering form fields. */
+@media(max-width:800px) {
+  html:not(.pds-secondary) body[data-platform=pds]:not([data-pds-action-child]):has(.billing-drawer,#upoEditor:not([hidden])) {
+    --editor-dock-height:calc(72px + env(safe-area-inset-bottom,0px));
+  }
+  body[data-platform=pds] .billing-drawer>.drawer-bd,
+  body[data-platform=pds] .drawer:has(#upoEditor:not([hidden]))>.drawer-bd {
+    margin-bottom:var(--editor-dock-height,0px);
+  }
+  body[data-platform=pds] #upoEditor.pds-compact-po.pds-document-editor-panel:not([hidden]) {
+    bottom:var(--editor-dock-height,0px)!important;
+  }
+  body[data-platform=pds]:has(.billing-drawer,#upoEditor:not([hidden]))>.moses-quick-dock {
+    bottom:calc(9px + env(safe-area-inset-bottom,0px));right:12px;
+  }
+  body[data-platform=pds]:has(.billing-drawer,#upoEditor:not([hidden]))>.moses-quick-dock::before {
+    content:"";position:fixed;inset:auto 0 0;height:var(--editor-dock-height,0px);
+    background:#fff;border-top:1px solid #dae2e3;z-index:-1;pointer-events:none;
+  }
+}
+body[data-platform=pds]:has(.overlay #upoEditor:not([hidden])) #workspaceMosesBubble:not([hidden]) {display:inline-flex!important}
+
+@container (max-width:610px) {
+  .billing-editor #doc_items [data-k="taxable"]+.hint {display:none}
+}

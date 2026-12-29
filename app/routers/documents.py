@@ -789,6 +789,7 @@ def list_documents(
     job_id: str = Query(default=""),
     type: str = Query(default=""),
     x_api_key: Optional[str] = Header(default=None),
+    hub_summary: bool = False,
 ):
     role = _require(request, x_api_key)
     if not can_view_prices(request, role):
@@ -802,6 +803,9 @@ def list_documents(
         items = [item for item in items if str(item.get("type") or "") == str(type)]
     from app.services import pds_desktop_numbers as desktop
     items = [_doc_response(item) for item in desktop.annotate(items, 'invoice', request)]
+    if hub_summary:
+        from app.services.pds_hub_summary import previews
+        items = previews(request, items)
     return {"ok": True, "items": items}
 
 

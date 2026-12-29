@@ -63,6 +63,17 @@
     }
     document.querySelectorAll('[data-moses-saved-work]').forEach(element => { if (element.hidden !== !isAdmin()) element.hidden = !isAdmin(); });
   }
+  // The PO form is reused. A stock order, an ambiguous job number or a
+  // changed link must never inherit a previous ticket's chat context.
+  function markPurchase(form,job) {
+    if(!isPds() || !['office','office_admin'].includes(bridge.role?.()))return;
+    const id=String(job?.id||'');
+    if(form.dataset.mosesDocumentJob!==id)cleared.delete(form);
+    form.dataset.mosesDocumentJob=id;
+    form.dataset.mosesJobLabel=id?['Job #'+job.job_number,job.customer].filter(Boolean).join(' · '):'';
+    form.dataset.mosesScope=scopeToken();
+    syncContext();
+  }
   function markTicket(host, job, visitId) {
     if (!isPds() || !host || !job?.id) return;
     host.dataset.mosesTicketId=String(job.id);
@@ -309,5 +320,5 @@
     }
     if (scheduled) return; scheduled=true; requestAnimationFrame(() => { scheduled=false; syncContext(); });
   }).observe(document.body,{childList:true,subtree:true,attributes:true,attributeOldValue:true,attributeFilter:['data-platform','hidden']});
-  window.MosesOffice613={attach,markTicket,jobContext,taskJobContext,quickJobContext,scopeToken,canUseOfficePanel:()=>isPds()&&['office','office_admin'].includes(bridge.role?.()),appendDraftCard,appendWorkPlan,appendJobProposal,openDraft,openPlan,openJobProposal,openSavedWork,isAdmin,api,node,button,status,dialog};
+  window.MosesOffice613={attach,markTicket,markPurchase,jobContext,taskJobContext,quickJobContext,scopeToken,canUseOfficePanel:()=>isPds()&&['office','office_admin'].includes(bridge.role?.()),appendDraftCard,appendWorkPlan,appendJobProposal,openDraft,openPlan,openJobProposal,openSavedWork,isAdmin,api,node,button,status,dialog};
 }());

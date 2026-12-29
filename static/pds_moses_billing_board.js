@@ -370,7 +370,7 @@
   // list of displayed parts. Identity, source estimate and deposit stay server-side.
   async function quickEdit(section,row,current,startRewrite=false,preparedNow=false){
     const target=url(row,'/quick-edit');
-    const {editor,rates,terms,checks,exemption}=await api(target,{revision:row.revision});
+    const {editor,rates,terms,checks,exemption,acknowledged=[]}=await api(target,{revision:row.revision});
     if(!current())return;
     return new Promise(resolve=>{
       const dialog=el('dialog',null,'billing-quick');
@@ -378,6 +378,22 @@
       dialog.setAttribute('aria-label',title);
       const header=el('header'),footer=el('footer'),form=el('form'),notice=el('small'),totals=el('strong');
       const items=editor.items,acknowledgments=[];
+      const original=row[row.kind+'_summary']?.amount;
+      const change=el('span',null,'billing-quick-change');
+      const breakdown=el('small');
+      const summary=el('div',null,'billing-quick-summary');
+      summary.append(totals,change,breakdown);
+      const priorRates=new WeakMap();
+      // Customer PDFs use nearest cent with ties to even. In binary floating
+      // point the only exact positive half-cent ties rounding down end in
+      // .125 or .625. Preserve the actual value for near ties like 2.675.
+      const rounded=value=>value%0.5===0.125?Math.floor(value*100)/100:Number(value.toFixed(2));
+      const undoLine=el('div',null,'billing-quick-undo');
+      undoLine.setAttribute('role','status');
+      const progress=el('strong');
+      function resetChecks(){
+        for(const {box} of acknowledgments)box.checked=false;
+      }
       let saving=false,dirty=false,rewriting=false;
       function close(result){
         dialog.close();dialog.remove();resolve(result);
@@ -388,7 +404,7 @@
       dialog.oncancel=e=>{e.preventDefault();cancel();};
       dialog.onkeydown=e=>{if(e.key==='Escape')e.stopPropagation();};
       form.onsubmit=e=>e.preventDefault();
-      form.oninput=()=>{dirty=true;};
+      form.oninput=event=>{if(event.target.type!=='search')dirty=true;};
       header.append(el('h3',title),el('span',[row.customer,row.job_number&&'#'+row.job_number,
         row.source_estimate_number&&'Estimate '+row.source_estimate_number].filter(Boolean).join(' · ')),el('small',row.address));
       notice.setAttribute('role','status');
@@ -401,7 +417,7 @@
         return control;
       }
       const work=field(form,'Customer scope',editor.work,'textarea');
-      work.rows=6;
+      work.rows=6;work.oninput=update;
       if(preparedNow)header.append(el('small','Draft saved. Cancel keeps this draft without your edits.'));
       if(row.source_estimate_number)work.setAttribute('aria-description','Pricing from estimate '+row.source_estimate_number+'. Check the completed work.');
       const wordingHost=el('div');
@@ -427,7 +443,7 @@
       const term=field(settings,'Payment terms',editor.terms),options=el('datalist');
       options.id='billing-terms-'+row.revision;
       for(const t of new Set([...(terms||[]),editor.terms].filter(Boolean)))options.append(new Option(t,t));
-      term.setAttribute('list',options.id);
+      term.setAttribute('list',options.id);term.oninput=update;
       const tax=field(settings,exemption?'Exempt · '+exemption:'Tax rate (%)',editor.tax_rate,'number');
       tax.max='100';tax.readOnly=!!exemption;tax.oninput=update;
       form.append(settings,options);
@@ -435,9 +451,10 @@
       for(const issue of row.supplier_holds)issues.append(el('p',issue));
       if(row.supplier_holds.length)issues.append(el('small','Resolve supplier pricing in Job Flow before final review.'));
       if(checks.length){
-        issues.append(el('strong','Confirm each item after review'));
+        issues.append(progress);
         for(const note of checks){
           const label=el('label'),box=el('input');box.type='checkbox';
+          box.checked=acknowledged.includes(note);
           box.onchange=update;acknowledgments.push({box,note});
           label.append(box,el('span',note));issues.append(label);
         }
@@ -493,6 +510,40 @@
       }
       tools.append(button('Add part',()=>insert({code:'',description:'',kind:'part',qty:1,rate:null,taxable:true},'code')),
         button('Add line',()=>insert({code:'',description:'',kind:'other',qty:1,rate:null,taxable:false},'description')));
+      function remember(index,removed){
+        undoLine.replaceChildren(el('span','Removed '+(removed.code||removed.description||'line '+(index+1))),
+          button('Undo removal',()=>{
+            items.splice(index,0,removed);dirty=true;undoLine.replaceChildren();render();
+            lines.children[index].querySelector('[data-field="qty"]').focus();
+          }));
+      }
+      function laborChange(line,item){
+        if(item.kind!=='labor'||item.catalog_part_id)return;
+        const single=item.code==='LABOR',crew=item.code==='CREW';
+        const source=single?'Single tech':'Crew',target=single?'Crew':'Single tech';
+        const previous=priorRates.get(item);
+        const rate=previous??rates[single?'crew_labor':'labor'];
+        const prefix=source+' labor';
+        const offer=button((previous==null?'Switch to ':'Restore ')+target.toLowerCase()+' · '+price(rate)+'/hr',()=>{
+          if(!current()||saving||!canSwitch())return;
+          if(previous!=null)priorRates.delete(item);
+          else if(item.rate!=null&&item.rate!==''&&Number(item.rate)>0)priorRates.set(item,item.rate);
+          item.rate=Number(rate);
+          item.code=single?'CREW':'LABOR';
+          item.description=target+' labor'+item.description.slice(prefix.length);
+          dirty=true;resetChecks();render();
+          lines.children[items.indexOf(item)].querySelector('[data-field="qty"]').focus();
+        },'btn billing-quick-rate');
+        function canSwitch(){
+          return (single||crew)&&item.code===(single?'LABOR':'CREW')&&
+            (item.description===prefix||item.description?.startsWith(prefix+' · '))&&
+            rate!=null&&rate!==''&&Number.isFinite(Number(rate))&&Number(rate)>0;
+        }
+        if(canSwitch()){
+          line.append(offer);
+          line.addEventListener('input',()=>{offer.hidden=!canSwitch();});
+        }
+      }
       function render(){
         lines.replaceChildren();
         items.forEach((item,index)=>{
@@ -512,39 +563,50 @@
           box.checked=item.taxable!==false;box.onchange=()=>{item.taxable=box.checked;update();};
           taxable.append(box);
           const remove=button('Remove',()=>{
-            items.splice(index,1);dirty=true;render();
+            remember(index,items.splice(index,1)[0]);dirty=true;resetChecks();render();
             lines.children[Math.min(index,items.length-1)]?.querySelector('input')?.focus();
           });
           remove.setAttribute('aria-label','Remove line '+(index+1));
-          line.append(taxable,el('strong'),remove);lines.append(line);
+          line.append(taxable,el('strong'),remove);laborChange(line,item);lines.append(line);
         });
         update();
       }
       const back=button('Cancel',cancel);
-      const save=button('Save draft',()=>submit(false),'btn btn-orange');
+      const save=button('Save draft',()=>submit(false));
       const mode=row.upload?'upload':'email';
       const review=button('Save & review '+mode,()=>submit(mode),'btn btn-orange');
       const canReview=!row.archive_only&&!row.supplier_holds.length;
       const checked=()=>acknowledgments.filter(x=>x.box.checked).map(x=>x.note);
       function update(){
         let subtotal=0,basis=0,valid=!!items.length&&!!tax.value&&tax.checkValidity();
+        let described=!!work.value.trim()&&!!term.value.trim();
         items.forEach((item,i)=>{
           const value=Number(item.qty)*Number(item.rate);
           const priced=item.qty>0&&item.rate!=null&&item.rate!==''&&item.rate>=0&&Number.isFinite(value);
-          lines.children[i].querySelector('strong').textContent=priced?price(value):'Check price';
+          if(!String(item.description||'').trim())described=false;
+          lines.children[i].querySelector('strong').textContent=priced?price(rounded(value)):'Check price';
           if(!priced)valid=false;
           subtotal+=value;
           if(item.taxable!==false)basis+=value;
         });
         const amount=basis*(Number(tax.value)/100),count=checked().length,ready=count===checks.length;
-        totals.textContent=valid?'Tax '+price(amount)+' · Total '+price(subtotal+amount):'Check charges and tax';
+        const total=subtotal+amount;
+        const difference=original==null?0:Math.round((rounded(total)-Number(original))*100)/100;
+        totals.textContent=valid?'Total '+price(rounded(total)):'Check charges and tax';
+        change.textContent=valid&&difference?(difference>0?'+':'−')+price(Math.abs(difference))+' vs. saved':'';
+        breakdown.textContent=valid?'Subtotal '+price(rounded(subtotal))+' · Tax '+price(rounded(amount)):'';
+        progress.textContent='Confirm each item after review · '+count+' of '+checks.length;
+        save.classList.toggle('btn-orange',!ready||!canReview);
         const hint=row.upload?'Review saves a numbered PDF. Finish the upload in the customer portal.':
           'Review opens a numbered PDF. Sending requires your approval.';
         notice.textContent=ready?(canReview?hint:'Saves an unnumbered draft.'):
-          count?'Confirm all review notes or clear the selections to save for later.':'Save for later or check all review notes to finish.';
+          count?'Save draft keeps your checks. Confirm the rest before delivery.':'Save for later or check all review notes to finish.';
+        if(!described)notice.textContent='Complete the scope, terms and line descriptions.';
+        if(!valid)notice.textContent='Check quantities, prices and the jobsite tax rate.';
+        else if(!subtotal)notice.textContent='Enter a billable amount.';
         if(rewriting)notice.textContent='Review the suggested wording or keep the current description.';
-        review.disabled=saving||rewriting||!ready||!valid;
-        save.disabled=saving||rewriting||(!ready&&count>0);
+        review.disabled=saving||rewriting||!ready||!valid||!described||!subtotal;
+        save.disabled=saving||rewriting;
       }
       async function submit(next){
         if(saving||rewriting||!current()||!form.reportValidity())return;
@@ -561,7 +623,7 @@
           notice.textContent=error.message;
         }
       }
-      footer.append(totals,notice,back,save);if(canReview)footer.append(review);
+      footer.append(undoLine,summary,notice,back,save);if(canReview)footer.append(review);
       dialog.append(header,form,footer);render();section.append(dialog);dialog.showModal();
       if(startRewrite)wording.run();
     });

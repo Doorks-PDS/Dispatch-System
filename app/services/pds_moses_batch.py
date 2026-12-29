@@ -783,8 +783,17 @@ def quick_editor(request,kind,job_id,revision):
     row=locate(request,kind,job_id,"",revision,saved=True)
     packet=current_packet(queue.job_index(request)[job_id],kind,packet_path(request,job_id,kind))
     checks=quick_context(row,packet)
+    # Progress helps the same reviewer resume. It never clears a hold, and
+    # does not transfer to a different employee or an altered working copy.
+    progress=packet.pop("quick_progress",{})
+    checked=progress.get("notes",[])
+    if (not checked or len(checked)>=len(checks)
+            or checked!=[note for note in checks if note in checked]
+            or progress.get("user")!=request.state.auth_user["id"]
+            or progress.get("draft")!=signature(packet)):
+        checked=[]
     pricing=request.app.state.pricing_store.load()
-    return dict(editor={k:packet["editor"].get(k) for k in QUICK_FIELDS},
+    return dict(editor={k:packet["editor"].get(k) for k in QUICK_FIELDS},acknowledged=checked,
                 exemption=packet["editor"].get("tax_exemption",""),checks=checks,
                 terms=pricing.get("billing_terms") or [],
                 rates={k:pricing.get(k) for k in ("labor","crew_labor","trip","fuel")})
@@ -792,7 +801,7 @@ def quick_editor(request,kind,job_id,revision):
 
 def validate_quick_edit(request, row, packet, editor, checked):
     checks=quick_context(row,packet)
-    if checked and checks!=checked:
+    if checked != [note for note in checks if note in checked]:
         raise HTTPException(409,"Review each current note before confirming this draft.")
     if set(editor)!=set(QUICK_FIELDS) or not all(isinstance(editor[k],str) for k in ("work","terms")):
         raise HTTPException(422,"Edit only the scope, charges, terms and tax on this card.")
@@ -835,6 +844,12 @@ def save(request,kind,job_id,revision,editor,review, *, personal=False,quick_che
             review=validate_quick_edit(request,row,packet,editor,quick_checks)
             if review and quick_checks:
                 packet["confirmed_lines"]=quick_checks
+            if not review:
+                # Validation errors fixed by this edit should not turn into
+                # additional mandatory acknowledgments on the next visit.
+                fixed=set(blockers(packet["editor"]))
+                packet["issues"]=[note for note in packet.get("issues",[]) if note not in fixed]
+        packet.pop("quick_progress",None)
         packet["edited"]=True
         if not packet.get("editor"):raise HTTPException(409,"Prepare this draft first.")
         if kind == "invoice" and "source_estimate_number" in editor:
@@ -876,6 +891,9 @@ def save(request,kind,job_id,revision,editor,review, *, personal=False,quick_che
             if packet.get("tax_version"):packet["tax_version"]=row["tax_version"]
             packet.update(issues=[],source=row["source"],reviewed_by=request.state.auth_user["id"],reviewed=mail._now())
         packet.update(updated_at=mail._now(),updated_by=actor(request))
+        if quick_checks and not review:
+            packet["quick_progress"]=dict(user=request.state.auth_user["id"],notes=quick_checks,
+                                          draft=signature(packet))
         atomic_write_text(path,json.dumps(packet))
         if quick_checks is not None:
             # Carry the revision of this exact save to the email review. An
@@ -914,6 +932,7 @@ def stage_delivery(request,kind,job_id,number,revision,*,verified_lines=False):
         with file_transaction(path),file_transaction(request.app.state.documents_store.index_path):
             row=locate(request,kind,job_id,"",revision,saved=True)
             packet=current_packet(queue.job_index(request)[job_id],kind,path)
+            packet.pop("quick_progress",None)
             if verified_lines:
                 if not row.get("verify_lines"):
                     raise HTTPException(409,"The invoice changed. Check the charges again.")
