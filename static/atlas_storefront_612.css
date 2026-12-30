@@ -265,6 +265,8 @@
 .nav-pages{display:flex;align-items:center;gap:inherit}
 .nav-pages a{text-decoration:none}
 .nav-pages a:hover{text-decoration:underline;text-underline-offset:5px}
+/* Leave the footer links clear of the fixed desktop chat launcher. */
+@media(min-width:721px){.site-footer{padding-bottom:94px}}
 .site-footer nav{display:flex;align-items:center;gap:20px;font-size:14px;text-underline-offset:4px}
 .site-footer nav a{padding-block:12px}
 .atlas-blog{
