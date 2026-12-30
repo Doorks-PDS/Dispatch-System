@@ -1,4 +1,5 @@
 """Reminder presentation uses only the same data the office reviewed."""
+import re
 from html import escape
 from html.parser import HTMLParser
 
@@ -38,6 +39,7 @@ class Content(HTMLParser):
     (0, "Due today", "Due today", "Payment due today"),
     (-1, "Past due", "Past due", "1 day late"),
     (-2, "Past due", "Past due", "2 days late"),
+    (-14, "Past due", "Past due", "14 days late"),
     (-155, "Past due", "Past due", "155 days late"),
 ])
 def test_both_formats_and_reply_routing(desktop, offset, status, subject, label):
@@ -114,3 +116,15 @@ def test_html_preserves_edits_and_does_not_reinsert_removed_payment_link():
     personal = "Hello <AP>,\n\nPlease call our office.\n\nThanks,\nSample user"
     custom = reminder_html(row, personal)
     assert Content(custom).words == personal.split() and "$" not in custom and not Content(custom).links
+
+
+@pytest.mark.parametrize("desktop", [True, False])
+@pytest.mark.parametrize("days,label", [(-14, "14 days late"), (0, "Payment due today"), (2, "Due in 2 days")])
+def test_reminder_readable_without_styles_and_in_flattened_inbox_preview(desktop, days, label):
+    row = invoice(desktop=desktop, balance="400", due_in=days)
+    text = reminder_copy(row)[1]
+    assert label + "\nBalance due $400.00\n" in text
+    for html in (reminder_html(row), reminder_html(row, text.replace("Hello,", "Good morning,"))):
+        assert label + "</strong> <br>" in html
+        preview = " ".join(re.sub("<[^>]*>", "", html).split())
+        assert label + " Balance due $400.00 " in preview

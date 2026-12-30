@@ -1,0 +1,358 @@
+diff --git a/static/app.js b/static/app.js
+index 824..825
+--- a/static/app.js
++++ b/static/app.js
+@@ -1812,0 +1813,22 @@
++  let fieldBadgeUser=null,fieldBadgeAt=0,fieldBadgeVersion=0,stockBadgeVersion=0;
++  function refreshFieldBadges(){
++    const user=activePlatform==='pds'?currentUser:null;
++    if(user!==fieldBadgeUser){
++      fieldBadgeUser=user;fieldBadgeAt=0;++fieldBadgeVersion;++stockBadgeVersion;
++      for(const id of ['badgeTimeOff','badgeVanStock','badgePartsLowStock']){
++        const node=document.getElementById(id);
++        if(node){node.textContent='0';node.style.display='none';node.parentElement.removeAttribute('aria-label');}
++      }
++    }
++    if(!user || Date.now()-fieldBadgeAt<30000)return;
++    fieldBadgeAt=Date.now();
++    const request=++fieldBadgeVersion;
++    refreshVanStockBadge();
++    apiListTimeOff({status:'Pending',limit:500}).then(items=>{
++      if(request!==fieldBadgeVersion || user!==currentUser || activePlatform!=='pds')return;
++      const badge=document.getElementById('badgeTimeOff');
++      const count=items.filter(isActionableTimeOffRequest).length;
++      if(badge){badge.textContent=String(count);badge.style.display=count?'inline-flex':'none';}
++    }).catch(()=>{if(request===fieldBadgeVersion)fieldBadgeAt=0;});
++  }
++  window.addEventListener('focus',()=>{if(currentUser)refreshFieldBadges();});
+@@ -2064 +2086 @@
+-          currentUser = null;
++          currentUser = null;refreshFieldBadges();
+@@ -4745,0 +4768 @@
++    refreshFieldBadges();
+@@ -5655 +5678 @@
+-        currentUser = null;
++        currentUser = null;refreshFieldBadges();
+@@ -6542 +6565 @@
+-    currentUser = null;
++    currentUser = null;refreshFieldBadges();
+@@ -6594,0 +6618 @@
++    refreshFieldBadges();
+@@ -17059 +17083,5 @@
+-    let currentMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
++    const pacificMonth = () => {
++      const pieces = new Intl.DateTimeFormat("en-US", {timeZone:"America/Los_Angeles",year:"numeric",month:"numeric"}).formatToParts(new Date());
++      return new Date(+pieces.find(p => p.type === "year").value, +pieces.find(p => p.type === "month").value - 1, 1);
++    };
++    let currentMonth = pacificMonth();
+@@ -17073,0 +17102,10 @@
++    function reportFailure(message, retry) {
++      const box = document.createElement("div");
++      box.className = "card";box.setAttribute("role","alert");
++      const text = document.createElement("p");text.textContent = message;
++      const button = document.createElement("button");
++      button.type = "button";button.textContent = "Retry";button.className = "btn";button.onclick = retry;
++      box.append(text,button);
++      body.replaceChildren(box);
++    }
++
+@@ -17075 +17112,0 @@
+-      await ensureSharedSettingsLoaded();
+@@ -17077,5 +17114,4 @@
+-      const [jobs, timecards, docs, documentApprovals] = await Promise.all([
+-        apiListJobs({ limit: 5000 }).catch(() => []),
+-        apiListTimecards({ limit: 5000 }).catch(() => []),
+-        apiListDocuments().catch(() => []),
+-        apiListDocumentApprovals().catch(() => ({})),
++      const [jobs, timecards, report] = await Promise.all([
++        apiListJobs({limit:5000}),
++        apiListTimecards({month, limit:5000}),
++        fetchJSON("/moses-pds-email/activity?month=" + encodeURIComponent(month)),
+@@ -17082,0 +17119,4 @@
++      if (report?.month !== month || !Array.isArray(report.items) ||
++          !["estimate","invoice"].every(kind => Number.isSafeInteger(report.created_counts?.[kind]))) {
++        throw Error("Could not verify this month's document activity.");
++      }
+@@ -17087,2 +17127 @@
+-        monthDocs: docs.filter(d => String(d.created_at || "").startsWith(month)),
+-        documentApprovals: documentApprovals || {},
++        report,
+@@ -17092,22 +17130,0 @@
+-    async function resolveDataCenterJob(ref) {
+-      if (!ref) return null;
+-      const refId = String(ref.id || ref.job_id || "").trim();
+-      const refJobNumber = String(ref.job_number || "").trim();
+-      const refEstimate = cleanDocRef(ref.estimate_number || ref.number || "");
+-      const refCustomer = String(ref.customer || ref.customer_name || "").trim().toLowerCase();
+-      const jobs = await apiListJobs({ limit: 5000 }).catch(() => []);
+-      let match = null;
+-      if (refId) match = jobs.find(j => String(j.id || "").trim() === refId) || null;
+-      if (!match && refEstimate) {
+-        match = jobs.find(j => cleanDocRef(j.estimate_number || "") === refEstimate) || null;
+-      }
+-      if (!match && refJobNumber) {
+-        const candidates = jobs.filter(j => String(j.job_number || "").trim() === refJobNumber);
+-        match = candidates.sort((a,b) => String(b.updated_at || b.created_at || "").localeCompare(String(a.updated_at || a.created_at || "")))[0] || null;
+-      }
+-      if (!match && refCustomer && refEstimate) {
+-        match = jobs.find(j => String(j.customer || "").trim().toLowerCase() === refCustomer && cleanDocRef(j.estimate_number || "") === refEstimate) || null;
+-      }
+-      return match || ref || null;
+-    }
+-
+@@ -17115,29 +17132,17 @@
+-      const resolved = await resolveDataCenterJob(ref);
+-      if (!resolved) return;
+-      if (resolved.id) {
+-        try {
+-          const full = await apiGetJob(resolved.id);
+-          openDrawer("Job Details", (drawerBody) => {
+-            const local = document.createElement("div");
+-            drawerBody.appendChild(local);
+-            renderJobDetails(local, full, { afterSave: renderActiveTab, afterDelete: renderActiveTab });
+-          });
+-          return;
+-        } catch (e) {}
+-      }
+-      openDrawer(`Job ${resolved.job_number || "Details"}`, async (drawerBody) => {
+-        const card = document.createElement("div");
+-        card.className = "card";
+-        card.innerHTML = `
+-          <h3 style="margin:0;">${escapeHtml(resolved.customer || resolved.customer_name || resolved.job_number || "Job")}</h3>
+-          <div class="hint" style="margin-top:6px;">${escapeHtml(resolved.job_number || "")}${resolved.estimate_number ? ` - Est ${escapeHtml(resolved.estimate_number)}` : ""}</div>
+-          <div class="grid2" style="margin-top:12px;">
+-            <div><div class="label">Customer</div><div class="field">${escapeHtml(resolved.customer || resolved.customer_name || "")}</div></div>
+-            <div><div class="label">Job #</div><div class="field">${escapeHtml(resolved.job_number || "")}</div></div>
+-            <div><div class="label">Estimate #</div><div class="field">${formatDocRefDisplay(resolved.estimate_number || resolved.number || "")}</div></div>
+-            <div><div class="label">Status</div><div class="field">${escapeHtml(resolved.status || "")}</div></div>
+-            <div><div class="label">Address</div><div class="field">${escapeHtml(resolved.street_address || resolved.address || "")}</div></div>
+-            <div><div class="label">Date</div><div class="field">${escapeHtml(formatDisplayDate(resolved.date || ""))}</div></div>
+-          </div>`;
+-        drawerBody.appendChild(card);
+-      });
++      if (!ref?.id || !pdsDocumentOffice()) return;
++      try {
++        const full = await apiGetJob(ref.id);
++        if (!root.isConnected || !pdsDocumentOffice()) return;
++        const key = value => String(value || "").trim().replace(/\s+/g," ").toLowerCase();
++        if (full?.id !== ref.id || (ref.job_number && key(ref.job_number) !== key(full.job_number)) ||
++            (ref.customer && key(ref.customer) !== key(full.customer || full.customer_name))) {
++          throw Error("The linked job changed. Refresh the report to check it.");
++        }
++        openDrawer("Job Details", drawerBody => {
++          const local = document.createElement("div");
++          drawerBody.appendChild(local);
++          renderJobDetails(local, full, {afterSave:renderActiveTab, afterDelete:renderActiveTab});
++        });
++      } catch (error) {
++        if (root.isConnected && pdsDocumentOffice()) alert("Could not open the linked job. " + String(error.message || error));
++      }
+@@ -17148,3 +17153,3 @@
+-      body.innerHTML = "";
+-      const { month, monthJobs, monthTimecards, monthDocs } = await loadData();
+-      if (activeTab !== "dashboard" || month !== expectedMonth || monthKey(currentMonth) !== expectedMonth || !root.isConnected) return;
++      const serial = ++activityRequestSerial;
++      const owns = () => serial === activityRequestSerial && activeTab === "dashboard" &&
++        monthKey(currentMonth) === expectedMonth && root.isConnected && pdsDocumentOffice();
+@@ -17152 +17157,15 @@
+-      nextBtn.disabled = month >= monthKey(new Date());
++      nextBtn.disabled = expectedMonth >= monthKey(pacificMonth());
++      body.textContent = "Loading productivity…";
++      let data;
++      try {
++        data = await loadData();
++      } catch (error) {
++        if (owns()) reportFailure("Unable to load productivity. " + String(error.message || error),renderDashboardTab);
++        return;
++      }
++      if (!owns()) return;
++      const {month,monthJobs,monthTimecards,report} = data;
++      body.replaceChildren();
++      for (const warning of report.dashboard_warnings || []) {
++        const info = document.createElement("p");info.className = "hint";info.textContent = warning;body.append(info);
++      }
+@@ -17157,2 +17176,3 @@
+-      const estimates = monthDocs.filter(d => d.type === "estimate");
+-      const invoices = monthDocs.filter(d => d.type === "invoice");
++      // Send counts and rows use the same verified acceptance dates as Employee Activity.
++      const sentQuotes = report.items.filter(doc => doc.kind === "estimate" && doc.sent === true)
++        .map(doc => ({doc,job:doc.linked_job}));
+@@ -17160,4 +17180,3 @@
+-      const tcHours = monthTimecards.reduce((sum,t)=>sum+(t.worked_hours ?? calcTimeHours(t.start_time,t.end_time,!!t.lunch_taken,t.lunch_start,t.lunch_end)),0);
+-      const techMap = {};
+-      forms.forEach(f => { const tech = f.technician_name || "Unassigned"; techMap[tech] = (techMap[tech] || 0) + Number(f.time_onsite_hours || 0); });
+-      monthTimecards.forEach(t => { const tech = t.technician_name || t.employee_name || t.employee || "Unassigned"; techMap[tech] = (techMap[tech] || 0) + calcTimeHours(t.start_time, t.end_time, !!t.lunch_taken, t.lunch_start, t.lunch_end); });
++      const tcHours = monthTimecards.reduce((sum,t) => sum + Number(t.worked_hours ?? calcTimeHours(
++        t.start_time,t.end_time,!!t.lunch_taken,t.lunch_start,t.lunch_end)),0);
++      const hoursLabel = value => Number.isFinite(value) ? value.toFixed(2) : "Check entries";
+@@ -17166 +17185 @@
+-      [["Jobs Created", monthJobs.length],["Sales Leads", leads.length],["Dispatch", dispatch.length],["Quote Sent", estimates.length],["Completed", completed.length],["Estimates", estimates.length],["Invoices", invoices.length],["Onsite Hours", onsiteHours.toFixed(2)],["Timecard Hours", tcHours.toFixed(2)]].forEach(([label,val]) => {
++      [["Jobs Created", monthJobs.length],["Sales Leads", leads.length],["Dispatch", dispatch.length],["Quote Sent", sentQuotes.length],["Completed", completed.length],["Estimates created", report.created_counts.estimate],["Invoices created", report.created_counts.invoice],["Onsite Hours", hoursLabel(onsiteHours)],["Timecard Hours", hoursLabel(tcHours)]].forEach(([label,val]) => {
+@@ -17179,21 +17198 @@
+-      const findLinkedJob = (doc) => monthJobs.find(j => {
+-        const docEstimate = cleanDocRef(doc.number || doc.estimate_number || "");
+-        const jobEstimate = cleanDocRef(j.estimate_number || "");
+-        return (docEstimate && jobEstimate === docEstimate)
+-          || (String(doc.job_id || "").trim() && String(j.id || "").trim() === String(doc.job_id || "").trim())
+-          || (String(doc.job_number || "").trim() && String(j.job_number || "").trim() === String(doc.job_number || "").trim());
+-      }) || null;
+-      const sentQuotes = [];
+-      const seenQuoteKeys = new Set();
+-      estimates
+-        .slice()
+-        .sort((a,b) => String(b.date || b.created_at || "").localeCompare(String(a.date || a.created_at || "")))
+-        .forEach(d => {
+-          const estimateNo = cleanDocRef(d.number || d.estimate_number || "");
+-          const key = [estimateNo, String(d.job_id || "").trim(), String(d.job_number || "").trim()].join("|");
+-          if (seenQuoteKeys.has(key)) return;
+-          seenQuoteKeys.add(key);
+-          sentQuotes.push({ doc: d, job: findLinkedJob(d) });
+-        });
+-
+-      const makeDataCenterRow = ({ title, statusLabel, statusKind, subtitle, address, clickItem, fallbackJob }) => {
++      const makeDataCenterRow = ({ title, statusLabel, statusKind, subtitle, address, clickItem }) => {
+@@ -17202 +17201 @@
+-        row.style.cursor = "pointer";
++        row.style.cursor = clickItem?.id ? "pointer" : "default";
+@@ -17204 +17203,10 @@
+-        row.addEventListener("click", () => { openDataCenterJob(clickItem || fallbackJob || {}); });
++        if (clickItem?.id) {
++          row.setAttribute("role","button");row.tabIndex=0;
++          row.onclick = () => openDataCenterJob(clickItem);
++          row.onkeydown = event => {
++            if (event.key === "Enter" || event.key === " ") { event.preventDefault();row.click(); }
++          };
++        } else {
++          const note = document.createElement("div");note.className="hint";
++          note.textContent = "No verified job link";row.append(note);
++        }
+@@ -17216 +17224 @@
+-        leftList.appendChild(makeDataCenterRow({ title, statusLabel: job?.status || "Quote Sent", subtitle, address, clickItem: job || { id: doc.job_id, job_number: doc.job_number, customer: doc.customer || doc.customer_name || "", address: doc.address || "", estimate_number: cleanDocRef(doc.number || doc.estimate_number || ""), status: job?.status || "Quote Sent" }, fallbackJob: job }));
++        leftList.appendChild(makeDataCenterRow({ title, statusLabel: job?.status || "Quote Sent", subtitle, address, clickItem: job }));
+@@ -17224 +17232 @@
+-        rightList.appendChild(makeDataCenterRow({ title: j.customer||j.job_number, statusKind: "approved", subtitle, address: j.street_address || j.address || "", clickItem: j, fallbackJob: j }));
++        rightList.appendChild(makeDataCenterRow({ title: j.customer||j.job_number, statusKind: "approved", subtitle, address: j.street_address || j.address || "", clickItem: j }));
+@@ -17245 +17253 @@
+-      nextBtn.disabled = month >= monthKey(new Date());
++      nextBtn.disabled = month >= monthKey(pacificMonth());
+@@ -17491 +17499 @@
+-      monthText.textContent = monthPretty(currentMonth); nextBtn.disabled = month >= monthKey(new Date());
++      monthText.textContent = monthPretty(currentMonth); nextBtn.disabled = month >= monthKey(pacificMonth());
+@@ -17520 +17528 @@
+-      nextBtn.disabled = month >= monthKey(new Date());
++      nextBtn.disabled = month >= monthKey(pacificMonth());
+@@ -17805 +17813,3 @@
+-        body.replaceChildren();
++        monthText.textContent = monthPretty(currentMonth);
++        nextBtn.disabled = monthKey(currentMonth) >= monthKey(pacificMonth());
++        body.textContent = "Loading your activity…";
+@@ -17808,0 +17819 @@
++          body.replaceChildren();
+@@ -17820 +17831,3 @@
+-        }catch(error){if(serial===activityRequestSerial)body.textContent=error.message;}
++        }catch(error){
++          if(serial===activityRequestSerial && root.isConnected)reportFailure("Unable to load your activity. " + String(error.message || error),renderActiveTab);
++        }
+@@ -19773,0 +19787,9 @@
++      const checkInvoiceSource=activePlatform==='pds' && job?.id && !editDoc && !ctx.standaloneEstimate &&
++        !ctx.standaloneInvoice && !ctx.mosesDraft && !ctx.externalEstimate && (!ctx.queueDraft || docType==='invoice');
++      const getSources=async()=>{
++        const controller=new AbortController();
++        const timer=setTimeout(()=>controller.abort(),15000);
++        try{return await fetchJSON('/documents/invoice-sources/'+encodeURIComponent(job.id),{signal:controller.signal});}
++        finally{clearTimeout(timer);}
++      };
++      if(checkInvoiceSource && docType==='invoice')card.inert=true;
+@@ -20533 +20555 @@
+-        dom.work.value=remaining?.deposit_number?'Invoice Includes - Remaining work for estimate '+invoiceSource.number+' (materials deposit '+remaining.deposit_number+')':pdsCompletedInvoiceText(invoiceSource.work);
++        dom.work.value=remaining?.deposit_number?'Invoice Includes - Remaining work for estimate '+invoiceSource.number+' (materials deposit '+remaining.deposit_number+')':remaining?(remaining.quoted_work||''):pdsCompletedInvoiceText(invoiceSource.work);
+@@ -20747 +20769,5 @@
+-      if(ctx.reviewFocus) requestAnimationFrame(()=>{
++      let invoiceSourceReady;
++      if(ctx.reviewFocus) requestAnimationFrame(async()=>{
++        await invoiceSourceReady;
++        const prompt=card.querySelector('.pds-source-choice[open]');
++        if(prompt)await new Promise(resolve=>prompt.addEventListener('close',resolve,{once:true}));
+@@ -20767 +20793 @@
+-         (!ctx.mosesOfficeDraft || docType==='invoice') && !ctx.mosesDraft && !ctx.externalEstimate && !ctx.queueDraft){
++         (!ctx.mosesOfficeDraft || docType==='invoice') && !ctx.mosesDraft && !ctx.externalEstimate && (!ctx.queueDraft || docType==='invoice')){
+@@ -20809,0 +20836 @@
++        let sourceHost;
+@@ -20810,0 +20838 @@
++          sourceHost?.remove();
+@@ -20836 +20864 @@
+-          const linkHost=document.createElement('div');section.append(linkHost);
++          const linkHost=document.createElement('div');sourceHost=linkHost;card.prepend(linkHost);
+@@ -20841,3 +20869,3 @@
+-          window.PdsDocumentWorkspace.linkedChoices(linkHost,{job,board:boardInvoice,
+-            keep:boardInvoice||ctx.mosesOfficeDraft?keepDraft:undefined,api:apiListDocuments,linked:pdsLinkedEstimateCandidates,current:invoiceSource,jobApproved:isApprovedEstimateJob(job),approval:()=>fetchJSON('/document-approvals'),offer:()=>{
+-            if(offeredSource||editorChanged||ctx.helperPrefill?.scopeText||ctx.sourceFormId||ctx.spokenInvoice)return false;
++          invoiceSourceReady=window.PdsDocumentWorkspace.linkedChoices(linkHost,{job,board:boardInvoice,current:invoiceSource,
++            keep:boardInvoice||ctx.mosesOfficeDraft?keepDraft:undefined,getSources,editor:card,hasForms:selectedPaperwork().length>0,offer:()=>{
++            if(offeredSource||editorChanged)return false;
+@@ -20845 +20873 @@
+-          },blank:()=>{if(boardInvoice)keepDraft();interruptRead();wording?.clear();++generation;manualBilling=true;automatic.clear();items=[createDocLineItem({})];dom.work.value='';generatedWork=null;renderItems();},apply:async doc=>{
++          },blank:()=>{if(boardInvoice)keepDraft();interruptRead();wording?.clear();++generation;manualBilling=true;automatic.clear();items=[createDocLineItem({})];dom.work.value='';generatedWork=null;renderItems();},apply:async (doc,fieldWork=false)=>{
+@@ -20848 +20876,12 @@
+-            const remaining=await fetchJSON('/documents/estimate/'+encodeURIComponent(doc.number)+'/remaining-lines');
++            const [remaining,field]=await Promise.all([
++              fetchJSON('/documents/estimate/'+encodeURIComponent(doc.number)+'/remaining-lines'),
++              selectedPaperwork().length?apiAutoFillDescription({job_id:job.id,doc_type:'invoice',type:'invoice',kind:'invoice',
++                completion_forms:selectedPaperwork(),recommendation_forms:[],notes:'',work:''}):null
++            ]);
++            if(!activeDescription())return;
++            if(!fieldWork && field?.office_review?.some(note=>/confirm completion/i.test(note)))
++              throw Error('Field paperwork reports unfinished work. Use the reported work and review it before billing.');
++            if(remaining.deposit_number && field?.description)fieldWork=true;
++            if(fieldWork && !field?.description)throw Error('No completed work could be confirmed. Review the field paperwork.');
++            if(!fieldWork && !remaining.quoted_work && !remaining.deposit_number)
++              throw Error('Moses could not confirm the proposed scope. Use the reported work or enter the description for review.');
+@@ -20851,2 +20890,2 @@
+-            if(previous.work!==dom.work.value || beforeItems!==JSON.stringify(items))throw Error('The draft changed. Select the estimate again.');
+-            if(!invoiceSource)initialIndependent=previous;
++            if((previous.work!==dom.work.value && dom.work.value!==generatedWork) || beforeItems!==JSON.stringify(items))throw Error('The draft changed. Select the estimate again.');
++            if(!invoiceSource)initialIndependent={...previous,work:dom.work.value};
+@@ -20857,2 +20896,9 @@
+-            dom.work.value=remaining.deposit_number?'Invoice Includes - Remaining work for estimate '+doc.number+' (materials deposit '+remaining.deposit_number+')':pdsCompletedInvoiceText(doc.work);
+-            showDescriptionStatus(jobFormsForDescriptions.length?'Using the selected estimate. Rewrite with Moses lets you review the completed work while keeping quoted charges.':'Verify the completed work against this estimate.');
++            const deposit=remaining.deposit_number?'Remaining work for estimate '+doc.number+' (materials deposit '+remaining.deposit_number+')':'';
++            dom.work.value=fieldWork?field.description:deposit?'Invoice Includes - '+deposit:remaining.quoted_work;
++            if(deposit && fieldWork && !dom.work.value.includes(deposit)){
++              const [heading,...rest]=dom.work.value.split('\n\n');
++              dom.work.value=[heading,deposit,...rest].join('\n\n');
++            }
++            generatedWork=null;
++            showDescriptionStatus(fieldWork?['Using quoted charges and reported work.',...(field.office_review||[])].join(' '):
++              jobFormsForDescriptions.length?'Using the selected estimate. Rewrite with Moses lets you review the completed work while keeping quoted charges.':'Verify the completed work against this estimate.');
+@@ -20966 +21012 @@
+-          const current=pdsLinkedEstimateCandidates(job,await apiListDocuments({type:'estimate'}))
++          const current=(checkInvoiceSource?(await getSources()).items:pdsLinkedEstimateCandidates(job,await apiListDocuments({type:'estimate'})))
+@@ -23899 +23944,0 @@
+-    refreshVanStockBadge();
+@@ -23901,0 +23947,2 @@
++    if(!currentUser || activePlatform!=='pds')return;
++    const request=++stockBadgeVersion,user=currentUser;
+@@ -23905 +23952,2 @@
+-      const response=await fetchJSON('/pds-van-stock');
++      const response=await fetchJSON('/pds-van-stock/alerts');
++      if(request!==stockBadgeVersion || currentUser!==user || activePlatform!=='pds')return;
+@@ -23907 +23955 @@
+-      badge.textContent=String(total);badge.style.display=total?'':'none';
++      badge.textContent=String(total);badge.style.display=total?'inline-flex':'none';
+@@ -23913 +23961 @@
+-        stockBadge.textContent=String(warehouseLow);stockBadge.style.display=warehouseLow?'':'none';
++        stockBadge.textContent=String(warehouseLow);stockBadge.style.display=warehouseLow?'inline-flex':'none';
+@@ -23916 +23964 @@
+-    }catch(e){badge.style.display='none';}
++    }catch(e){if(request===stockBadgeVersion)fieldBadgeAt=0;}
+@@ -24272,0 +24321 @@
++      ++fieldBadgeVersion;
+@@ -25985,8 +26033,0 @@
+-    apiListTimeOff({ limit: 500 }).then(items => {
+-      const pendingCount = (items || []).filter(item => isActionableTimeOffRequest(item)).length;
+-      const timeOffBadge = el('badgeTimeOff');
+-      if (timeOffBadge) {
+-        timeOffBadge.textContent = String(pendingCount);
+-        timeOffBadge.style.display = pendingCount ? 'inline-flex' : 'none';
+-      }
+-    }).catch(() => {});

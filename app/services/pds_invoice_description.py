@@ -124,7 +124,7 @@ def _deidentify(sentence: str, names: tuple[list[str], list[str]]) -> str:
     not_a_name = r'(?:not|never|no|unable|could|did|has|have|had|was|were|is|are|will|would|should)\b|' + _ACTION.pattern
     sentence = re.sub(r'^(?:the\s+)?(?:technician|tech)\s+(?:(?!' + not_a_name +
                       r")[A-Za-z][A-Za-z'-]*\s+){1,4}(?=" + not_a_name + ')', '', sentence, flags=re.I)
-    sentence = re.sub(r'^(?:(?:the )?technicians?|techs?|our crew|our team|we|I)\b\s*', '', sentence, flags=re.I)
+    sentence = re.sub(r'^(?:(?:the )?technicians?|techs?|our crew|our team|we|I)\b(?![’\x27-])\s*', '', sentence, flags=re.I)
     sentence = re.sub(r'\b(?:we|I|he|she|they)\s+(?=' + _ACTION.pattern + ')', '', sentence, flags=re.I)
     sentence = re.sub(r'\b(?:by|with|alongside)\s+(?:the\s+)?(?:technicians?|techs?|customer|our crew|our team)\b', '', sentence, flags=re.I)
     sentence = re.sub(r'\b(?:and|with|by)\s*(?=[.,;]|$)', '', sentence, flags=re.I)
@@ -341,7 +341,7 @@ def _warranty_handoff(raw):
 
 def _needs_narrative(form):
     note=field_note_text(form)
-    return (len(note.split())>=18 or copy.outstanding(note)
+    return (len(note.split())>=18 or copy.outstanding(note) or copy.field_voice(note)
             or bool(re.search(r"\b(?:R\s*&\s*R|tried|wrong part|no repairs|no access|unable to|could not|couldn't|replced|tightend|adusted|ajusted)\b",note,re.I)))
 
 
@@ -372,11 +372,18 @@ def invoice_source(data: dict, reviewed: dict | None = None, *, compose=False) -
         if str(form.get('form_kind') or '').casefold()=='recommendation':
             continue
         raw = copy.clean_report(field_note_text(form))
-        facts = (reviewed or {}).get(id(form)) or _fact_sentences(field_language(raw), names)
+        facts = list((reviewed or {}).get(id(form)) or _fact_sentences(field_language(raw), names))
         disposition = _warranty_handoff(raw)
         for fact in disposition:
             if fact not in facts:
                 facts = [*facts, fact]
+        # Resolve an unmistakable component *within one report*, before
+        # combining it with another employee's account of the same action.
+        for index in range(1, len(facts)):
+            prior = re.fullmatch(r"The ((?:top|upper|lower|bottom) (?:pivot|hinge|roller)) was loose\.",
+                                 facts[index-1], re.I)
+            if prior and re.fullmatch(r"Tightened it\.", facts[index], re.I):
+                facts[index] = f"Tightened the {prior[1]}."
         opening = openings[id(form)]
         existing = next((row for row in records if row['opening'].casefold() == opening.casefold()), None)
         if existing is None:
@@ -687,7 +694,12 @@ def _visit_description(data, source, wording_call, office_review=None):
                                _opening(f,data,_names(data)).casefold()==row["opening"].casefold() for f in corrections):
             row["completed_work"]=[]
             continue
-        if not row["completed_work"] and label:
+        # Unknown speech (including nested or attributed comments) is not a
+        # reliable service claim. Retain independent actions and flag the rest.
+        if any(copy.field_voice(fact) for fact in row["completed_work"]):
+            checks.append(f"{label or 'Selected visit'} — confirm the unclear technician statement before invoicing.")
+            row["completed_work"] = [fact for fact in row["completed_work"] if not copy.field_voice(fact)]
+        elif not row["completed_work"] and label:
             checks.append(f"{label} — check the field report. No completed work was identified.")
         row["completed_work"]=copy.conflict_copy(row["completed_work"], label, checks,
             field_reports=[field_note_text(f) for f in reports] if len(source["openings"]) == 1 and len(reports) > 1 else [])

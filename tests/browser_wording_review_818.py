@@ -90,7 +90,7 @@ def check(base, chrome, screenshots):
             return parent.get_by_role("button", name=title, exact=True)
 
         def panel(kind):
-            return p.get_by_role("dialog", name="Quick edit " + kind)
+            return p.get_by_role("region", name="Quick edit " + kind)
 
         edit = panel("invoice")
         work = edit.get_by_label("Customer scope")
@@ -182,6 +182,7 @@ def check(base, chrome, screenshots):
         p.locator(".jobrow").filter(has_text="North Entry").first.click()
         button(p.locator(".drawer").last, "Invoice").click()
         choice = p.get_by_role("dialog", name="Invoice from an estimate?")
+        choice.get_by_label('Use the estimate wording').check()
         choice.get_by_role("button", name=quote["number"]).click()
         field = p.locator("#doc_work")
         expect(field).to_have_value(re.compile("Replaced the arm", re.I))

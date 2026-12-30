@@ -167,11 +167,11 @@ def _safe_pdf(directory, number, filename):
         return ''
 
 
-def read_approval_items(request):
+def read_approval_items(request, *, validate_rows=True):
     approval_data = _read(_configured_path(request, 'document_approvals_store', 'path', 'document_approvals.json'),
                           'Document approvals', {'items': {}})
     if (not isinstance(approval_data, dict) or not isinstance(approval_data.get('items'), dict)
-            or any(not isinstance(value, dict) for value in approval_data['items'].values())):
+            or (validate_rows and any(not isinstance(value, dict) for value in approval_data['items'].values()))):
         raise HTTPException(503, 'Document approvals are invalid; activity is unavailable')
     return approval_data['items']
 
@@ -193,7 +193,7 @@ def report(request, month):
                     'Saved jobs', 'jobs')
     users = _records(_configured_path(request, 'users_store', 'path', 'users.json'),
                      'Employee identities', 'items')
-    approvals = read_approval_items(request)
+    approvals = read_approval_items(request, validate_rows=False)
     ledger = _read(Path(request.app.state.data_dir) / 'moses_pds_document_delivery_actions.json',
                    'Document send history', [])
     if (not isinstance(ledger, list) or any(not isinstance(row, dict)
@@ -228,7 +228,9 @@ def report(request, month):
             by_attempt[key].append(row)
     provider_ids = {_text(row.get('provider_message_id')) for rows in by_attempt.values() for row in rows
                     if row.get('state') == 'sent' and _text(row.get('provider_message_id'))}
-    events = delivery._delivery_events(request, provider_ids)
+    invalid_providers = set()
+    events = delivery._delivery_events(request, provider_ids, invalid_providers=invalid_providers)
+    created_counts = Counter()
 
     # Unknown PDF files have no reliable document/creation metadata. Preserve
     # their presence as a warning, not an invented dated activity record.
@@ -248,6 +250,10 @@ def report(request, month):
         # employee accomplishments. Retain the latest saved metadata for display.
         doc = max(docs, key=lambda value: (_text(value.get('updated_at') or value.get('created_at')),
                                           _text(value.get('filename'))), default=None)
+        if doc:
+            saved = _when(doc.get('created_at'))
+            if saved and saved.strftime('%Y-%m') == month:
+                created_counts[kind] += 1
         if len(docs) > 1:
             warnings['duplicates'] += 1
         accepted = [row for row in attempts if row.get('state') == 'sent' and _text(row.get('provider_message_id'))]
@@ -309,9 +315,15 @@ def report(request, month):
             if len(same_receipt) != len(dated):
                 warnings['receipt_identity'] += 1
             latest, _ = max(same_receipt, key=lambda pair: pair[1])
-            event = events.get(_text(latest.get('provider_message_id')), {})
-            if event and _when(event.get('delivery_event_at'), sending=True) is None:
-                raise HTTPException(503, 'Document delivery events are invalid; activity is unavailable')
+            provider = _text(latest.get('provider_message_id'))
+            event = events.get(provider, {})
+            # Status-only provider checks have an explicit null event date.
+            # A webhook, in contrast, must have a reliable timestamp. Never
+            # treat the date of either observation as the date of acceptance.
+            event_at = event.get('delivery_event_at')
+            if provider in invalid_providers or (event_at is not None and _when(event_at, sending=True) is None):
+                warnings['delivery'] += 1
+                event = {}
             state = 'sent'
             delivery_status = _text(event.get('delivery_status')) or 'accepted_by_provider'
         elif attempts:
@@ -321,6 +333,16 @@ def report(request, month):
                 state = 'send_unconfirmed'
             if state in ('not_sent', 'not_sent_confirmed'):
                 delivery_status = 'not_sent'
+        approval_key = 'estimate:' + number if kind == 'estimate' else ''
+        override = approvals.get(approval_key, {})
+        if approval_key and (not isinstance(override, dict)
+                             or ('approved' in override and _boolean(override['approved']) is None)):
+            # Do not infer approval from a job or offer an overwrite when its
+            # explicit approval cannot be read. Other documents remain usable.
+            approval_key, approved = '', False
+            warnings['approval'] += 1
+        else:
+            approved = _approved(kind, number, job, approvals)
         items.append({
             'kind': kind, 'number': number, 'filename': filename,
             'customer': _text(source.get('customer')), 'employee': employee,
@@ -331,8 +353,7 @@ def report(request, month):
             'activity_at': activity_at, 'activity_date': activity_date.date().isoformat(),
             'sent': sent, 'sent_at': activity_at if sent else '',
             'delivery_status': delivery_status, 'state': state, 'linked_job': job,
-            'approval_key': 'estimate:' + number if kind == 'estimate' else '',
-            'approved': _approved(kind, number, job, approvals),
+            'approval_key': approval_key, 'approved': approved,
             'activity_basis': 'sent' if sent else 'saved',
         })
     items.sort(key=lambda item: (item['activity_date'], item['number']), reverse=True)
@@ -342,6 +363,8 @@ def report(request, month):
         'duplicates': 'duplicate document numbers are counted once.',
         'identity': 'saved document identities differ from their send receipts; the receipt identity is retained.',
         'receipt_identity': 'document numbers have conflicting send identities; only the first identity is reported.',
+        'delivery': 'emails have invalid delivery evidence. Only provider acceptance is shown for them.',
+        'approval': 'estimate approvals need review and are excluded from approved totals.',
         'acceptance': 'send records lack provider acceptance and are not counted as sent.',
         'send_date': 'sent documents have no reliable send date and are excluded from monthly totals.',
         'saved_date': 'saved documents have no reliable creation date and are excluded from this month.',
@@ -350,6 +373,7 @@ def report(request, month):
     }
     return {
         'month': month, 'timezone': TIMEZONE, 'items': items,
+        'created_counts': {kind: created_counts[kind] for kind in KINDS},
         'totals': {
             'estimates_sent': sum(item['kind'] == 'estimate' and item['sent'] for item in items),
             'invoices_sent': sum(item['kind'] == 'invoice' and item['sent'] for item in items),

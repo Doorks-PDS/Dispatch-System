@@ -65,6 +65,12 @@ def ensure_billing_links(db):
 
 @contextmanager
 def connection(request):
+    if getattr(request, '_read_only_report', False) is True:
+        # A background report must never initialize or migrate this database.
+        with closing(sqlite3.connect(database(request).resolve().as_uri() + '?mode=ro', uri=True, timeout=1)) as db:
+            db.row_factory = sqlite3.Row
+            yield db
+        return
     with closing(sqlite3.connect(database(request), timeout=10)) as db, db:
         db.row_factory = sqlite3.Row
         db.execute('CREATE TABLE IF NOT EXISTS names (run TEXT, entity TEXT, id TEXT, search TEXT, data TEXT, PRIMARY KEY(run,entity,id))')

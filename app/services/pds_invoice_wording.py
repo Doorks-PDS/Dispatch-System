@@ -2,26 +2,43 @@
 import re
 
 
-def shared_opening_labels(forms, labels):
+def shared_opening_labels(forms, labels, *, infer_blank_type=False):
     """Unify aliases for one opening without collapsing distinct numbered doors."""
     from collections import defaultdict
     from app.services.pds_door_compilation import opening_key, type_key
     named = {}
     aliases = defaultdict(set)
     entries = []
+    known_types = defaultdict(set)
+    typed_labels = {}
     for form, label in zip(forms, labels):
         ident = str(form.get('door_id') or form.get('doorId') or form.get('opening_id') or '').strip().casefold()
-        location = opening_key(form.get('door_location') or form.get('doorLocation'))
-        equipment = type_key(form.get('door_type') or form.get('doorType'))
+        place = str(form.get('door_location') or form.get('doorLocation') or '').strip()
+        kind = str(form.get('door_type') or form.get('doorType') or '').strip()
+        equipment = type_key(kind)
+        if equipment:
+            place = _without_equipment(place, kind)
+        location = opening_key(place)
+        if location and equipment:
+            known_types[location].add(equipment)
+            typed_labels.setdefault((location, equipment), label)
         alias = (location,equipment) if location and equipment else None
-        entries.append((ident,alias,label))
+        entries.append((ident,alias,label,location))
         if ident:
             named.setdefault(ident,label)
             if alias:
                 aliases[alias].add(ident)
     plain = {}
     result = {}
-    for form,(ident,alias,label) in zip(forms,entries):
+    for form,(ident,alias,label,location) in zip(forms,entries):
+        # A blank type is common on a second report. Never infer a match
+        # across different IDs, multiple door types or unknown locations.
+        if (infer_blank_type and not ident and not alias and len(known_types[location]) == 1
+                and not (form.get("door_type") or form.get("doorType"))):
+            candidate = (location, next(iter(known_types[location])))
+            if len(aliases[candidate]) <= 1:
+                alias = candidate
+                label = typed_labels[candidate]
         if not ident and len(aliases.get(alias,()))==1:
             ident = next(iter(aliases[alias]))
         if ident:
@@ -30,6 +47,15 @@ def shared_opening_labels(forms, labels):
             label = plain.setdefault(alias,label)
         result[id(form)] = label
     return result
+
+
+def _without_equipment(place, kind):
+    """Ignore a duplicate type in the location key. Retain suite, side and door numbers."""
+    if kind.casefold() in ("storefront", "storefront door", "store front"):
+        return re.sub(r"(?i)\bstore ?front(?: door)?\b", "", place).strip(" ,-")
+    if not re.search(r"\bdoor$", kind, re.I):
+        return place
+    return re.sub(r"(?i)\b" + re.escape(kind) + r"\b", "", place).strip(" ,-")
 
 
 def opening_label(location,door_type):
@@ -44,6 +70,17 @@ def opening_label(location,door_type):
             area = area[:1].upper()+area[1:]
         return " ".join(filter(None,(area, "Automatic Door")))
     if not location:return door_type
+    if re.fullmatch(r"store ?front", door_type, re.I) and re.search(r"\bdoor\b", location, re.I):
+        door_type = "Storefront Door"
+    if door_type and re.search(r"\bdoor$", door_type, re.I):
+        # A type may be followed by a number or handing. Appending the type
+        # again produces titles like "Rear storefront door #2 Storefront Door".
+        location = re.sub(r"(?i)\b(" + re.escape(door_type) + r")(?:[ ,/-]+\1)+\b", r"\1", location)
+        if re.search(r"(?i)\b" + re.escape(door_type) + r"\b", location):
+            door_type = ""
+        elif re.search(r"(?i)\bdoor (?=(?:#|no\.? )?\d+[a-z]?$)", location):
+            location = re.sub(r"(?i)\bdoor (?=(?:#|no\.? )?\d+[a-z]?$)", lambda _:door_type+" ", location)
+            door_type = ""
     if door_type.casefold()=="door" and re.search(r"\bdoor\b",location,re.I):
         door_type=""
         location=re.sub(r"\b(door)(?: door)+\b",r"\1",location,flags=re.I)
@@ -79,6 +116,7 @@ def service_language(text):
     text = re.sub(r"\b(?:I|we) (?:went ahead and|proceeded to) (\w+)\b",
                   lambda m: _PAST.get(m[1].lower(), m[1]), text, flags=re.I)
     text = re.sub(r"\b(?:basically|pretty much)\s+", "", text, flags=re.I)
+    text = re.sub(r"(?i)\b((?:checked|inspected) the [\w -]{1,28}) and (?=found (?:that )?the )", r"\1. ", text)
     text = re.sub(r"\b(?:I |we )?(?:found|noticed) (?:that )?the (.+?) was (?:really |pretty )?(loose|bent|damaged|worn)\b",
                   r"The \1 was \2", text, flags=re.I)
     text = re.sub(r"\bcourt yard\b", "courtyard", text, flags=re.I)

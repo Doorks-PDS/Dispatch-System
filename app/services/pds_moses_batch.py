@@ -16,7 +16,7 @@ from app.routers import documents
 from app.services import customer_delivery, moses_pds_document_email as mail
 from app.services import pds_desktop_directory as directory, pds_document_brief as brief
 from app.services import pds_document_queue as queue, pds_estimate_progress, pds_field_parts
-from app.services import pds_invoice_card, pds_job_pages, pds_supplier_quote_needs as pricing_flags
+from app.services import pds_hub_summary, pds_invoice_card, pds_job_pages, pds_supplier_quote_needs as pricing_flags
 from app.services.file_transaction import file_transaction, atomic_write_text
 from app.services.pds_document_activity import _approved, _linked_job, read_approval_items
 from app.services.pds_quote_followup import has_scope
@@ -208,11 +208,15 @@ def record_upload(request, kind, number, version, uploaded, method="upload"):
 
 
 def invoice_estimates(job, estimates, approvals):
-    """Use itemized quotes for this job. A follow-up quote is not the completed work."""
+    """Offer this job's itemized PDS quotes, approved first, to both invoice entry points."""
     options = {}
+    paired = re.search(r"complete\s*/\s*quote", job.get("status") or "", re.I)
+    followup = re.sub(r"[\s#\u200b-\u200d\ufeff]", "", str(job.get("sent_quote_number") or "")).upper().removesuffix(".PDF")
     for doc in estimates:
-        number = doc["number"]
-        if not doc.get("items") or not re.fullmatch(r"RE[0-9]+", number):
+        number = doc.get("number")
+        if doc.get("type") != "estimate" or (doc.get("platform") or "pds") != "pds":
+            continue
+        if not doc.get("items") or not isinstance(number, str) or not re.fullmatch(r"RE[0-9]+", number):
             continue
         if job.get("customer_id") and doc.get("customer_id") not in (None, "", job["customer_id"]):
             continue
@@ -223,11 +227,29 @@ def invoice_estimates(job, estimates, approvals):
         explicit = "approved" in approvals.get("estimate:" + number, {})
         if explicit and not approved:
             continue
-        if (re.search(r"complete\s*/\s*quote", job.get("status") or "", re.I)
-                and number == job.get("sent_quote_number") and not explicit):
+        # The quote issued for follow-up work on Complete/Quote is not
+        # evidence of completed work. Only its own approval can override this.
+        if paired and number == followup and not explicit:
             continue
         options[number] = approved
-    return options
+    return dict(sorted(options.items(), key=lambda pair: not pair[1]))
+
+
+def invoice_estimate_previews(estimates, choices):
+    """Show only the original totals. The invoice may have a deposit deducted."""
+    previews = {}
+    for estimate in estimates:
+        number = estimate.get("number")
+        if number not in choices:
+            continue
+        scope = " ".join(str(estimate.get("work") or "").split())
+        previews[number] = dict(
+            scope=scope if len(scope) <= 160 else scope[:159].rstrip() + "…",
+            total=pds_hub_summary.document(estimate)["total"],
+            terms=str(estimate.get("terms") or "").strip()[:80],
+            po=str(estimate.get("po_number") or "").strip()[:80],
+        )
+    return previews
 
 
 def rows(request, saved=False, *, focus=None):
@@ -402,6 +424,8 @@ def rows(request, saved=False, *, focus=None):
                                           packet.get("independent_version") != choice_version)
                     if pending_choice and not deferred:
                         phase = "Needs review"
+                    if choices and (not packet or pending_choice) and request.state.auth_role in OFFICE_ROLES:
+                        details["estimate_previews"] = invoice_estimate_previews(links[ident,"estimate"], choices)
                     details.update(estimate_pending=pending_choice, estimate_version=choice_version,
                                    approved_estimates=[n for n, approved in choices.items() if approved])
                     details["verify_lines"]=bool(packet and not pending_choice and not deferred and not upload and not archive_only
@@ -699,7 +723,7 @@ def change_draft(request,kind,job_id,revision,action):
     return {"saved": True}
 
 
-def prepare(request,kind,job_id,revision,estimate_number="", *, personal=False, use_field_notes=False):
+def prepare(request,kind,job_id,revision,estimate_number="", *, personal=False, use_field_notes=False, use_quoted_work=False):
     guard(request, True)
     path=packet_path(request,job_id,kind)
     row=locate(request,kind,job_id,"",revision,saved=path.is_file())
@@ -709,6 +733,8 @@ def prepare(request,kind,job_id,revision,estimate_number="", *, personal=False, 
     current=current_packet(job,kind,path)
     if estimate_number and (kind!="invoice" or estimate_number not in row.get("estimate_choices",[])):
         raise HTTPException(409,"Choose a saved estimate linked to this job.")
+    if use_quoted_work and (not estimate_number or current or use_field_notes):
+        raise HTTPException(409,"Choose an estimate for a new invoice before using its wording.")
     if use_field_notes and (kind!="invoice" or estimate_number or not row.get("estimate_choices") or current):
         raise HTTPException(409,"Review the invoice source before using field paperwork.")
     if current:
@@ -737,6 +763,14 @@ def prepare(request,kind,job_id,revision,estimate_number="", *, personal=False, 
                 remaining=documents.remaining_lines(request,estimate_number,None)
                 if not remaining["items"]:
                     raise HTTPException(409,"No remaining estimate lines are available.")
+                if use_quoted_work:
+                    if any("confirm completion" in note.casefold() for note in field_checks):
+                        raise HTTPException(409,"Field paperwork reports unfinished work. Use the reported work and review it before billing.")
+                    # A deposit covers only selected lines. Its remaining work must come from the reports.
+                    if remaining.get("quoted_work"):
+                        editor["work"]=remaining["quoted_work"]
+                    elif not remaining.get("deposit_number"):
+                        raise HTTPException(409,"Moses could not confirm the proposed scope. Use the reported work or enter the description for review.")
                 editor.update(items=remaining["items"],source_estimate_number=estimate_number)
                 for field in ("tax_rate","tax_exemption","ship_to","po_number"):
                     if estimate.get(field) not in (None,""):

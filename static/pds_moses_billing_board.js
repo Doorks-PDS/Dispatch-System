@@ -18,38 +18,59 @@
     return board.rows.filter(r=>matches(r)&&r.bucket!=='Emailed'&&!r.upload_receipt?.uploaded&&(r.draft||r.number)).length+
       (board.other_drafts||[]).filter(matches).length;
   }
-  function confirmJobs(kind,rows,section){
+  function invoiceChoices(row){
+    const approved=new Set(row.approved_estimates||[]);
+    return [...new Set(row.estimate_choices||[])].map(number=>({number,approved:approved.has(number)}))
+      .sort((a,b)=>Number(b.approved)-Number(a.approved));
+  }
+  function confirmJobs(kind,rows,section,quoteOnly=false){
     return new Promise(resolve=>{
       const dialog=el('dialog',null,'billing-board billing-confirm');
       const heading=el('h3','Confirm '+(kind==='estimate'?'estimate':'invoice')+' drafts');
       dialog.setAttribute('aria-label',heading.textContent);
       const list=el('div',null,'billing-confirm-list'),choices=[];
-      const go=button('Continue',()=>finish(choices.filter(x=>x.box.checked).map(({row,source})=>
-        source?{...row,sourceChoice:source.value}:row)),'btn btn-orange');
+      const go=button('Continue',()=>finish(choices.filter(x=>x.box.checked).map(({row,source,quotedWork})=>
+        source?{...row,sourceChoice:source.querySelector('input[type=radio]:checked').value,useQuotedWork:quotedWork.checked}:row)),'btn btn-orange');
       const update=()=>{
-        go.disabled=!choices.some(x=>x.box.checked)||choices.some(x=>x.box.checked&&x.source&&!x.source.value);
+        go.disabled=!choices.some(x=>x.box.checked)||choices.some(x=>x.box.checked&&x.source&&!x.source.querySelector('input[type=radio]:checked'));
       };
       for(const row of rows){
         const label=el('label'),identity=[row.customer,row.job_number&&'#'+row.job_number].filter(Boolean).join(' · ');
         const box=switchInput('Confirm '+identity,true),site=el('span');
         site.append(el('strong',identity),el('small',row.address||'Jobsite address missing'));
         label.append(box,site);list.append(label);
-        let source;
+        let source,quotedWork;
         if(kind==='invoice'&&row.estimate_choices?.length){
-          const options=el('div',null,'billing-source-choice');
-          source=el('select',null,'input');source.setAttribute('aria-label','Invoice source for '+identity);
-          source.add(new Option('Choose an invoice source',''));
-          const approved=row.approved_estimates||[];
-          for(const number of approved.length?approved:row.estimate_choices){
-            source.add(new Option((approved.length?'Approved ':'Estimate ')+number+' · Use remaining lines',number));
+          const quotes=invoiceChoices(row);
+          source=el('fieldset',null,'billing-source-choice');
+          source.setAttribute('aria-label','Invoice source for '+identity);
+          const prompt=el('strong',quotes.length===1?'Use estimate '+quotes[0].number+'?':'Which estimate applies?');
+          source.append(prompt,el('small',quoteOnly?
+            'Use the remaining prices only for work completed as quoted. Review the missing field notes.':
+            'Moses uses the remaining quoted charges. The description comes from field notes unless you choose the estimate wording.'));
+          quotedWork=el('input');quotedWork.type='checkbox';quotedWork.disabled=true;
+          function option(value,title,detail){
+            const label=el('label'),radio=el('input'),text=el('span');
+            radio.type='radio';radio.name='invoice-source-'+choices.length;radio.value=value;
+            radio.onchange=()=>{
+              // The office approves a specific scope, never a different quote.
+              quotedWork.checked=false;quotedWork.disabled=value==='field';update();
+            };
+            text.append(el('strong',title));if(detail)text.append(el('small',detail));
+            label.append(radio,text);source.append(label);
           }
-          source.add(new Option('Use field paperwork without an estimate','field'));
-          source.onchange=update;
-          options.append(el('small','Use an estimate only for work completed as quoted.'),source);
-          list.append(options);
+          for(const {number,approved} of quotes){
+            const q=row.estimate_previews?.[number]||{};
+            const title=[(approved?'Approved ':'Estimate ')+number,q.total!=null&&'Quoted '+price(q.total)].filter(Boolean).join(' · ');
+            option(number,title,[q.scope,q.po&&'PO '+q.po,q.terms].filter(Boolean).join(' · '));
+          }
+          if(!quoteOnly)option('field','Use field paperwork without an estimate','Independent invoice with the reported parts and labor.');
+          const use=el('label',null,'billing-quoted-work');
+          use.append(quotedWork,el('span','Use the estimate wording for work completed as quoted'));
+          source.append(use);list.append(source);
         }
         box.onchange=()=>{if(source)source.disabled=!box.checked;update();};
-        choices.push({row,box,source});
+        choices.push({row,box,source,quotedWork});
       }
       function finish(selected){dialog.close();dialog.remove();resolve(selected);}
       dialog.oncancel=e=>{e.preventDefault();finish([]);};
@@ -60,7 +81,10 @@
   function draftBody(row){
     const data={revision:row.revision};
     if(row.sourceChoice==='field')data.use_field_notes=true;
-    else if(row.sourceChoice)data.estimate_number=row.sourceChoice;
+    else if(row.sourceChoice){
+      data.estimate_number=row.sourceChoice;
+      if(row.useQuotedWork)data.use_quoted_work=true;
+    }
     return data;
   }
   function switchInput(label,checked){
@@ -368,15 +392,19 @@
   }
   // A card always edits its current unnumbered packet, never a reconstructed
   // list of displayed parts. Identity, source estimate and deposit stay server-side.
-  async function quickEdit(section,row,current,startRewrite=false,preparedNow=false){
+  async function quickEdit(card,row,current,startRewrite=false,preparedNow=false,focus){
     const target=url(row,'/quick-edit');
     const {editor,rates,terms,checks,exemption,acknowledged=[]}=await api(target,{revision:row.revision});
     if(!current())return;
     return new Promise(resolve=>{
-      const dialog=el('dialog',null,'billing-quick');
+      const inline=el('section',null,'billing-quick');
+      const copy=el('div',null,'billing-quick-copy'),pricing=el('div',null,'billing-quick-pricing');
+      const board=card.closest('#pdsMosesWorkQueue,#workspaceMosesPanel')||card.closest('.billing-board');
+      const events=new AbortController(),signal=events.signal;
+      const observer=new MutationObserver(()=>{if(!inline.isConnected||!current())close();});
       const title='Quick edit '+row.kind;
-      dialog.setAttribute('aria-label',title);
-      const header=el('header'),footer=el('footer'),form=el('form'),notice=el('small'),totals=el('strong');
+      inline.setAttribute('aria-label',title);
+      const footer=el('footer'),form=el('form'),notice=el('small'),totals=el('strong');
       const items=editor.items,acknowledgments=[];
       const original=row[row.kind+'_summary']?.amount;
       const change=el('span',null,'billing-quick-change');
@@ -390,23 +418,44 @@
       const rounded=value=>value%0.5===0.125?Math.floor(value*100)/100:Number(value.toFixed(2));
       const undoLine=el('div',null,'billing-quick-undo');
       undoLine.setAttribute('role','status');
+      totals.setAttribute('aria-live','polite');
       const progress=el('strong');
       function resetChecks(){
         for(const {box} of acknowledgments)box.checked=false;
       }
       let saving=false,dirty=false,rewriting=false;
       function close(result){
-        dialog.close();dialog.remove();resolve(result);
+        if(signal.aborted)return;
+        clearTimeout(timer);lookup++;events.abort();observer.disconnect();
+        inline.remove();card.classList.remove('billing-editing');
+        resolve(result);
       }
       function cancel(){
         if(!saving&&(!dirty||confirm('Discard your changes to this draft?')))close();
       }
-      dialog.oncancel=e=>{e.preventDefault();cancel();};
-      dialog.onkeydown=e=>{if(e.key==='Escape')e.stopPropagation();};
+      // Parent tabs and filters replace or hide the card. Guard local input
+      // until an explicit save or discard, without making the board a dialog.
+      board.addEventListener('click',event=>{
+        if(inline.contains(event.target)||event.target.closest('dialog'))return;
+        if(event.target!==board&&!event.target.closest('a,button,label,input,select,summary,.billing-board-ticket'))return;
+        event.preventDefault();event.stopImmediatePropagation();
+        notice.textContent=saving?'Saving draft…':'Save or cancel this edit before switching tickets.';
+        footer.scrollIntoView({block:'nearest'});
+      },{capture:true,signal});
+      const filters=[...board.querySelectorAll('input[type=search]:not(:disabled),select.moses-queue-picker:not(:disabled)')];
+      for(const filter of filters)filter.disabled=true;
+      signal.addEventListener('abort',()=>{for(const filter of filters)filter.disabled=false;});
+      board.addEventListener('keydown',event=>{
+        if(event.key!=='Escape'||event.target.closest('dialog'))return;
+        event.preventDefault();event.stopImmediatePropagation();
+        if(event.target===catalog&&(catalog.value||matches.childElementCount)){clearSearch();return;}
+        cancel();
+      },{capture:true,signal});
+      window.addEventListener('beforeunload',event=>{
+        if(saving||dirty){event.preventDefault();event.returnValue='';}
+      },{signal});
       form.onsubmit=e=>e.preventDefault();
       form.oninput=event=>{if(event.target.type!=='search')dirty=true;};
-      header.append(el('h3',title),el('span',[row.customer,row.job_number&&'#'+row.job_number,
-        row.source_estimate_number&&'Estimate '+row.source_estimate_number].filter(Boolean).join(' · ')),el('small',row.address));
       notice.setAttribute('role','status');
       function field(parent,name,value,type='text'){
         const label=el('label',name),control=el(type==='textarea'?'textarea':'input',null,'input');
@@ -416,12 +465,13 @@
         control.required=true;label.append(control);parent.append(label);
         return control;
       }
-      const work=field(form,'Customer scope',editor.work,'textarea');
+      const work=field(copy,'Customer scope',editor.work,'textarea');
       work.rows=6;work.oninput=update;
-      if(preparedNow)header.append(el('small','Draft saved. Cancel keeps this draft without your edits.'));
+      if(preparedNow)copy.prepend(el('small','Draft saved. Cancel keeps this draft without your edits.'));
+      if(preparedNow&&row.source_estimate_number)copy.prepend(el('strong','Source estimate '+row.source_estimate_number));
       if(row.source_estimate_number)work.setAttribute('aria-description','Pricing from estimate '+row.source_estimate_number+'. Check the completed work.');
       const wordingHost=el('div');
-      form.append(wordingHost);
+      copy.append(wordingHost);
       const rewrite=button('Rewrite with Moses',()=>wording.run());
       wordingHost.append(rewrite);
       if(row.form_dates?.length>1){
@@ -433,11 +483,11 @@
       // Only live, unnumbered, single-scope drafts can enter Quick edit. Their
       // source is the complete job. Save still rechecks the packet revision.
       const wording=window.PdsWordingReview({
-        host:wordingHost,work,current:()=>current()&&dialog.open&&!saving,
+        host:wordingHost,work,current:()=>current()&&inline.isConnected&&!saving,
         source:()=>row.revision,preview:()=>true,
         request:()=>api('/documents/auto-description',{job_id:row.job_id,doc_type:row.kind}),
         busy:value=>{rewriting=value;rewrite.disabled=value;update();},
-        applied:()=>{for(const {box} of acknowledgments)box.checked=false;update();}
+        applied:()=>{dirty=true;resetChecks();update();}
       });
       const settings=el('div',null,'billing-quick-settings');
       const term=field(settings,'Payment terms',editor.terms),options=el('datalist');
@@ -446,7 +496,7 @@
       term.setAttribute('list',options.id);term.oninput=update;
       const tax=field(settings,exemption?'Exempt · '+exemption:'Tax rate (%)',editor.tax_rate,'number');
       tax.max='100';tax.readOnly=!!exemption;tax.oninput=update;
-      form.append(settings,options);
+      copy.append(settings,options);
       const issues=el('div',null,'billing-quick-checks');
       for(const issue of row.supplier_holds)issues.append(el('p',issue));
       if(row.supplier_holds.length)issues.append(el('small','Resolve supplier pricing in Job Flow before final review.'));
@@ -459,20 +509,24 @@
           label.append(box,el('span',note));issues.append(label);
         }
       }
-      if(issues.childElementCount)form.append(issues);
+      if(issues.childElementCount)copy.append(issues);
       const tools=el('div',null,'billing-quick-tools'),lines=el('div',null,'billing-quick-lines');
       const catalog=el('input',null,'input');
       catalog.type='search';catalog.placeholder='Find a part or service';catalog.setAttribute('aria-label',catalog.placeholder);
       const matches=el('div',null,'billing-quick-matches');
-      form.append(catalog,matches,tools,lines);
+      const searchBar=el('div',null,'billing-quick-search');
+      const add=el('div',null,'billing-quick-add');
+      searchBar.append(catalog,button('Browse',()=>lookupParts(0)));
+      pricing.append(add,searchBar,matches,tools,lines);
+      form.append(copy,pricing);
       const search=async(q,offset,limit)=>{
         if(!current())return [];
         const data=await api('/data/parts?'+new URLSearchParams({q,offset,limit}),undefined,'GET');
-        return current()&&dialog.open?data.items:[];
+        return current()&&inline.isConnected?data.items:[];
       };
-      let timer,lookup=0;
+      let timer,lookup=0,blankPart;
       function insert(item,focus='qty'){
-        items.push(item);dirty=true;render();
+        items.push(item);dirty=true;resetChecks();render();
         lines.lastChild.querySelector('[data-field="'+focus+'"]').focus();
       }
       function choose(part){
@@ -483,24 +537,35 @@
         if(existing>=0&&!confirm('This item is already on the draft. Add a separate line?')){
           lines.children[existing].querySelector('[data-field="qty"]').focus();return;
         }
-        clearTimeout(timer);lookup++;matches.replaceChildren();catalog.value='';
+        clearSearch();
+        // A catalog pick can fill the untouched part the user just added.
+        // Once any field was edited, keep that line intact.
+        if(blankPart&&items.at(-1)===blankPart)items.pop();
+        blankPart=null;
         insert({catalog_part_id:part.id,code,description,qty,rate:part.Price??part.price??null,
                 kind:service?'service':'part',taxable:!service});
       }
-      window.DocumentPartPicker?.attach(catalog,{search,choose});
-      catalog.oninput=()=>{
+      function clearSearch(){
+        clearTimeout(timer);lookup++;matches.replaceChildren();catalog.value='';
+      }
+      function lookupParts(offset,delay=0){
         clearTimeout(timer);matches.replaceChildren();
         const query=catalog.value.trim(),id=++lookup;
-        if(!query)return;
+        if(!query&&delay)return;
         timer=setTimeout(async()=>{
           try{
-            const parts=await search(query,0,6);
+            const parts=await search(query,offset,7);
             if(id!==lookup||!current())return;
             if(!parts.length)matches.append(el('small','No matches. Use Add part for an unlisted item.'));
-            for(const p of parts)matches.append(button([p.Item,p.Description,price(p.Price)].filter(Boolean).join(' · '),()=>choose(p)));
+            for(const p of parts.slice(0,6))matches.append(button([p.Item,p.Description,price(p.Price)].filter(Boolean).join(' · '),()=>choose(p)));
+            const nav=el('div',null,'billing-quick-tools');
+            if(offset)nav.append(button('Previous',()=>lookupParts(offset-6)));
+            if(parts.length>6)nav.append(button('Next',()=>lookupParts(offset+6)));
+            nav.append(button('Clear search',clearSearch));matches.append(nav);
           }catch(error){if(id===lookup)matches.textContent='Catalog unavailable. Search again or enter a line manually.';}
-        },180);
-      };
+        },delay);
+      }
+      catalog.oninput=()=>lookupParts(0,180);
       for(const [label,code,kind,key] of [
         ['Single tech','LABOR','labor','labor'],['Crew','CREW','labor','crew_labor'],
         ['Trip charge','TRIP','trip','trip'],['Fuel surcharge','FUEL','fuel','fuel']
@@ -508,11 +573,16 @@
         tools.append(button('+ '+label,()=>insert({code,description:label+(kind==='labor'?' labor':''),
           kind,qty:1,rate:rates[key],taxable:false})));
       }
-      tools.append(button('Add part',()=>insert({code:'',description:'',kind:'part',qty:1,rate:null,taxable:true},'code')),
-        button('Add line',()=>insert({code:'',description:'',kind:'other',qty:1,rate:null,taxable:false},'description')));
+      const addPart=()=>{
+        blankPart={code:'',description:'',kind:'part',qty:1,rate:null,taxable:true};
+        insert(blankPart,'code');
+      };
+      const addLine=()=>insert({code:'',description:'',kind:'other',qty:1,rate:null,taxable:false},'description');
+      add.append(el('strong','Parts & labor'),button('Add line',addLine),button('Add part',addPart));
       function remember(index,removed){
         undoLine.replaceChildren(el('span','Removed '+(removed.code||removed.description||'line '+(index+1))),
           button('Undo removal',()=>{
+            if(saving)return;
             items.splice(index,0,removed);dirty=true;undoLine.replaceChildren();render();
             lines.children[index].querySelector('[data-field="qty"]').focus();
           }));
@@ -548,6 +618,7 @@
         lines.replaceChildren();
         items.forEach((item,index)=>{
           const line=el('div',null,'billing-quick-line');
+          if(item===blankPart)line.oninput=()=>{blankPart=null;};
           const code=field(line,'Item',item.code),desc=field(line,'Description',item.description);
           const qty=field(line,item.kind==='labor'?'Hours':'Qty',item.qty,'number'),rate=field(line,'Unit price',item.rate,'number');
           qty.min='0.000001';code.required=false;
@@ -562,11 +633,11 @@
           const taxable=el('label','Tax'),box=el('input');box.type='checkbox';
           box.checked=item.taxable!==false;box.onchange=()=>{item.taxable=box.checked;update();};
           taxable.append(box);
-          const remove=button('Remove',()=>{
+          const remove=button('×',()=>{
             remember(index,items.splice(index,1)[0]);dirty=true;resetChecks();render();
             lines.children[Math.min(index,items.length-1)]?.querySelector('input')?.focus();
           });
-          remove.setAttribute('aria-label','Remove line '+(index+1));
+          remove.title='Remove line '+(index+1);remove.setAttribute('aria-label',remove.title);
           line.append(taxable,el('strong'),remove);laborChange(line,item);lines.append(line);
         });
         update();
@@ -599,8 +670,14 @@
         save.classList.toggle('btn-orange',!ready||!canReview);
         const hint=row.upload?'Review saves a numbered PDF. Finish the upload in the customer portal.':
           'Review opens a numbered PDF. Sending requires your approval.';
-        notice.textContent=ready?(canReview?hint:'Saves an unnumbered draft.'):
-          count?'Save draft keeps your checks. Confirm the rest before delivery.':'Save for later or check all review notes to finish.';
+        notice.textContent=ready?(canReview?hint:'Saves an unnumbered draft.'):(count?'Save draft keeps your checks. ':'');
+        if(!ready){
+          const left=checks.length-count;
+          notice.append(button('Review '+left+' remaining '+(left===1?'note':'notes'),()=>{
+            const next=acknowledgments.find(x=>!x.box.checked);
+            if(next){next.box.focus();next.box.scrollIntoView({block:'center'});}
+          },'billing-line-price'));
+        }
         if(!described)notice.textContent='Complete the scope, terms and line descriptions.';
         if(!valid)notice.textContent='Check quantities, prices and the jobsite tax rate.';
         else if(!subtotal)notice.textContent='Enter a billable amount.';
@@ -624,7 +701,21 @@
         }
       }
       footer.append(undoLine,summary,notice,back,save);if(canReview)footer.append(review);
-      dialog.append(header,form,footer);render();section.append(dialog);dialog.showModal();
+      inline.append(form,footer);render();
+      card.classList.add('billing-editing');
+      card.querySelector('.billing-board-detail').append(inline);
+      observer.observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['data-platform']});
+      card.scrollIntoView({block:'start'});
+      form.addEventListener('focusin',event=>{
+        if(event.target.getBoundingClientRect().bottom>footer.getBoundingClientRect().top)
+          event.target.scrollIntoView({block:'center'});
+      });
+      if(focus==='line')addLine();
+      else if(focus==='part')addPart();
+      else if(focus==='terms')term.focus();
+      else if(typeof focus==='number')lines.children[focus]?.querySelector('[data-field="qty"]')?.focus();
+      else if(startRewrite)work.focus();
+      else {inline.tabIndex=-1;inline.focus({preventScroll:true});}
       if(startRewrite)wording.run();
     });
   }
@@ -797,7 +888,7 @@
           row.updated_by && row.updated_by!==row.created_by && 'Updated by '+row.updated_by,stamp(row.updated_at)].filter(Boolean);
         if(metadata.length)card.append(el('small',metadata.join(' · '),'hint'));
         if(row.estimate_pending && !row.deferred){
-          const quotes=row.approved_estimates.length?row.approved_estimates:row.estimate_choices;
+          const quotes=invoiceChoices(row).map(q=>q.number);
           card.append(el('p','Open invoice to review '+quotes.join(', ')+' or keep the current draft.','billing-board-flag'));
         }
         if(dates.length>1){
@@ -805,11 +896,29 @@
         }
         const detail=el('div',null,'billing-board-detail');
         detail.append(el('p',row.scope || (bucket==='Needs field notes'?'Manual entry needed.':row.draft?'Enter scope in the draft.':'Ready to prepare.')));
+        const editable=board.can_prepare&&row.quick_edit;
         const lines=el('div',null,'billing-board-lines');
-        for(const l of row.parts){const t=el('div');t.append(el('span',row.invoice_summary?[l.code,l.description!==l.code&&l.description].filter(Boolean).join(' · '):l.description||l.code),el('strong',(l.qty??'—')+' × '+price(l.rate)));lines.append(t);}
-        if(row.parts.length)detail.append(lines);card.append(detail);
+        const shortcuts=el('div',null,'billing-quick-add');
+        if(editable)lines.append(shortcuts);
+        let editDraft;
+        row.parts.forEach((l,index)=>{
+          const t=el('div'),amount=(l.qty??'—')+' × '+price(l.rate);
+          const item=row.invoice_summary?[l.code,l.description!==l.code&&l.description].filter(Boolean).join(' · '):l.description||l.code;
+          const charge=editable?button(amount,()=>editDraft(false,index),'billing-line-price'):el('strong',amount);
+          if(editable)charge.title='Edit line '+(index+1)+' · '+item;
+          t.append(el('span',item),charge);lines.append(t);
+        });
+        if(row.parts.length||editable)detail.append(lines);card.append(detail);
         const totals=row.invoice_summary||row.estimate_summary;
-        if(totals)card.append(invoiceSummary(totals,kind));
+        if(totals){
+          const summary=invoiceSummary(totals,kind);
+          if(editable){
+            const terms=summary.querySelector('dd');
+            const link=button(terms.textContent,()=>editDraft(false,'terms'),'billing-line-price');
+            link.title='Edit payment terms';terms.replaceChildren(link);
+          }
+          card.append(summary);
+        }
         if(row.followups?.length){
           const box=el('details',null,'billing-material-review');box.append(el('summary','Possible follow-up work ('+row.followups.length+')'));
           for(const note of row.followups){
@@ -854,20 +963,24 @@
         if(row.upload)card.append(el('small','Customer portal upload','billing-board-flag'));
         const actions=el('div',null,'moses-center-actions');
         let reviewWording;
-        if(board.can_prepare&&row.quick_edit){
+        if(editable){
           const edit=button('Quick edit',()=>editDraft(false));
           reviewWording=()=>editDraft(true);
-          async function editDraft(rewrite){
+          editDraft=async(rewrite,focus)=>{
             if(busy)return;
             const token=window.MosesOffice613?.scopeToken();
             const current=()=>card.isConnected&&document.body.dataset.platform==='pds'&&token===window.MosesOffice613?.scopeToken();
             if(!current())return;
             const oldKey=selectionKey(row),selected=choose.get(oldKey)?.checked;
+            const origin=card.contains(document.activeElement)?document.activeElement:edit;
             busy=true;section.dataset.busy='true';edit.disabled=true;controls();
             let reviewNext=false;
             try{
-              const result=await quickEdit(section,row,current,rewrite);
-              if(!current()||!result)return;
+              const result=await quickEdit(card,row,current,rewrite,false,focus);
+              if(!current())return;
+              if(!result){
+                edit.disabled=false;origin.focus({preventScroll:true});origin.scrollIntoView({block:'nearest'});return;
+              }
               const saved=result.row;
               if(!saved||key(saved)!==key(row)){await reload();return;}
               // Both ready and held working copies are in this bin. Replace only
@@ -879,6 +992,7 @@
               const message=el('small','Draft saved.'+(row.issues.length?' Review notes remain.':''),'billing-save-note');
               message.setAttribute('role','status');next.querySelector('header').after(message);
               next.querySelector('.billing-edit')?.focus({preventScroll:true});
+              message.scrollIntoView({block:'nearest'});
               if(result.review&&row.can_stage){
                 if(result.review==='upload'&&portalCandidate(row))reviewNext='upload';
                 if(result.review==='email'&&mailCandidate(row))reviewNext='email';
@@ -891,9 +1005,10 @@
             }
             if(reviewNext==='email')startReview([{row,verified:false}]);
             if(reviewNext==='upload')startUpload([row],true);
-          }
+          };
           edit.classList.add('billing-edit');
-          actions.append(edit);
+          shortcuts.append(edit,button('Add line',()=>editDraft(false,'line')),button('Add part',()=>editDraft(false,'part')));
+          card.classList.add('billing-inline-ready');
         }else if(board.can_prepare&&!draftsOnly&&!row.deferred&&!row.draft&&!row.number&&!row.multi&&row.bucket==='To prepare'){
           const draft=button('Draft & review',async()=>{
             if(busy)return;
@@ -920,7 +1035,7 @@
               if(!fresh.can_prepare||!active?.quick_edit||!packet.version||active.packet_version!==packet.version){
                 throw Error('The draft changed. Review its current version on the Draft Board.');
               }
-              const result=await quickEdit(section,active,current,false,true);
+              const result=await quickEdit(card,active,current,false,true);
               if(!current()||!result?.review)return;
               const saved=result.row;
               if(saved?.can_stage&&key(saved)===key(active)){
@@ -1013,19 +1128,22 @@
           }));
         }
         if(board.can_prepare && row.deferred && !row.number)actions.append(button('Remove',()=>change('remove'),'btn billing-remove'));
-        if(board.can_prepare && kind==='invoice' && !row.draft && !row.number && row.estimate_choices?.length){
-          const choices=row.estimate_choices;
-          const select=el('select',null,'input billing-source');select.setAttribute('aria-label','Source estimate');
-          if(choices.length>1)select.add(new Option('Choose estimate',''));
-          for(const number of choices)select.add(new Option(number,number));
+        if(board.can_prepare && kind==='invoice' && !row.draft && !row.number && row.estimate_choices?.length && row.bucket==='Needs field notes'){
           const from=button('Draft from estimate',async()=>{
-            if(!select.value||!confirm('Was the work in '+select.value+' completed as quoted? Prepare an invoice draft using its remaining lines and prices?'))return;
-            from.disabled=true;
-            try{await api(url(row,'/prepare'),{revision:row.revision,estimate_number:select.value});await prepared();}
-            catch(error){msg.textContent=error.message;from.disabled=false;}
+            if(busy)return;
+            const token=window.MosesOffice613?.scopeToken();
+            const current=()=>card.isConnected&&document.body.dataset.platform==='pds'&&token===window.MosesOffice613?.scopeToken();
+            if(!current())return;
+            busy=true;section.dataset.busy='true';from.disabled=true;controls();
+            try{
+              const [source]=await confirmJobs(kind,[row],section,true);
+              if(!source||!current())return;
+              await api(url(row,'/prepare'),draftBody(source));
+              if(current())await prepared();
+            }catch(error){if(current())from.after(el('small',error.message,'billing-board-flag'));}
+            finally{busy=false;delete section.dataset.busy;from.disabled=false;controls();}
           });
-          from.disabled=!select.value;select.onchange=()=>{from.disabled=!select.value;};
-          actions.append(select,from);
+          actions.append(from);
         }
         if(row.job_id)actions.append(button('Moses · Job brief',()=>fire('pds-billing-board-brief',{row})));
         if(board.can_prepare && row.draft && !row.number && !row.deferred){
@@ -1033,7 +1151,7 @@
           actions.append(button('Set aside',()=>change('defer')));
         }
         if(row.issues.some(s=>s.startsWith('Supplier pricing')))actions.append(button('Request supplier quote',()=>fire('moses-open-pds-jobflow-action',{job_id:row.job_id,action:'supplier'})));
-        card.addEventListener('click',e=>{if(!busy&&!e.target.closest('button,input,label,select,a,summary,details')&&!window.getSelection()?.toString())open();});
+        card.addEventListener('click',e=>{if(!editable&&!busy&&!e.target.closest('button,input,label,select,a,summary,details')&&!window.getSelection()?.toString())open();});
         extras.decorate?.(row,actions);card.append(actions);return card;
       }
     }

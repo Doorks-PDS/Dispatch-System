@@ -339,6 +339,23 @@ def _view(request: Request):
             'alerts': {'vans': sum(v['low_count'] for v in rows if v['enabled']), 'warehouse': sum(1 for c in catalog if c['low'])}}
 
 
+@router.get('/alerts')
+def alerts(request: Request):
+    """Return only the signed-in user's stock counts to the navigation."""
+    _guard(request)
+    # Skip vehicle histories, employee rosters, movements and product details at login.
+    from app.routers.data import _pds_stock_balances
+    data = _read(_path(request))
+    balances, _ = _balances(data)
+    stock = _pds_stock_balances(request)
+    vans = sum(1 for van, config in data['vans'].items() if config.get('enabled', True)
+               for part, settings in config.get('items', {}).items()
+               if _low(balances.get((van, part), 0), settings.get('minimum')))
+    warehouse = sum(1 for key, item in _parts(request).items()
+                    if key in stock and item.get('min_stock') != '' and _low(stock[key], item.get('min_stock')))
+    return {"alerts": {"vans": vans, "warehouse": warehouse}}
+
+
 @router.get('')
 def overview(request: Request):
     _guard(request)

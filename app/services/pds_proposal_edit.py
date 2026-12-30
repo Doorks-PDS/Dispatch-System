@@ -12,6 +12,7 @@ from app.services.pds_invoice_wording import proposal_language
 from app.services.pds_proposal_review import field_tool, specific_action, visit_finding
 from app.services.pds_quote_followup import has_scope
 from app.services.pds_scope_evidence import discouraged
+from app.services.pds_service_copy import field_voice
 
 _PRIVATE = re.compile(
     r"[$@<>]|https?://|\b(?:pin(?= (?:is|code|#|\d)|[:#])|access code|gate code|alarm code|lockbox|keypad code|password|"
@@ -291,6 +292,7 @@ def _action(text, prior):
         text,
         flags=re.I,
     )
+    text = re.sub(r"^cleaning\b", "Clean", text, flags=re.I)
     text = re.sub(
         r"^(?:the )?(.{1,70}?) (?:needs? (?:to be )?|should be |requires? )"
         r"(replaced?|replacement|adjusted?|adjustment|repair(?:ed)?|installation)$",
@@ -317,6 +319,27 @@ def _action(text, prior):
     return text
 
 
+def _opening_context(sentence, form, title):
+    """Remove a redundant label only when this report names its own opening."""
+    location = str(form.get("door_location") or form.get("doorLocation") or "").strip()
+    equipment = str(form.get("door_type") or form.get("doorType") or "").strip()
+    labels = {title, location, " ".join((location, equipment)).strip()}
+    for label in sorted(filter(None, labels), key=len, reverse=True):
+        start = r"(?i)^(?:the )?" + re.escape(label)
+        # Field forms often prefix every recommendation with "Entry: ...".
+        # Keep any handing, quantity or secondary location after the prefix.
+        match = re.match(start + r"(?:\s*:\s*|\s+[-–—]\s+)(.+)$", sentence)
+        if match:
+            return match[1]
+        match = re.match(start + r" (?:door )?(needs?|requires?) (?:a |an )?new (.+)$", sentence)
+        if match and _HARDWARE.search(match[2]) and not _CONDITION.search(sentence):
+            return "Provide a new " + match[2]
+        if re.search(r"\bdoor\b", label + " " + equipment, re.I):
+            sentence = re.sub(start + r" (?:door )?(?=(?:is|was|will|would|won't|drags|rubs|binds)\b)",
+                              "The door ", sentence)
+    return sentence
+
+
 def read_scope(form, title, review):
     """Keep pronoun resolution inside this report. Never borrow another tech's subject."""
     names = _names({"completion_forms": [form]})
@@ -334,6 +357,7 @@ def read_scope(form, title, review):
     ]
     for explicit, source in sources:
         for sentence in _phrases(source, names):
+            sentence = _opening_context(sentence, form, title)
             if discouraged(sentence) or re.search(
                 r"\b(?:declined|cancelled|not approved|do not (?:quote|install|recommend)|never recommend|wouldn['’]t recommend|do not proceed)\b",
                 sentence,
@@ -373,6 +397,9 @@ def read_scope(form, title, review):
             ):
                 continue
             action = _action(planned, last)
+            if field_voice(action, proposal=True):
+                _warn(review, title, "confirm the proposed work from the original recommendation")
+                continue
             if re.match(
                 r"^(?:replace|adjust|repair|install|provide)(?: (?:it|this|that|them)\b| parts?$|$)",
                 action,
@@ -655,6 +682,59 @@ def with_materials(title, scope, parts, review, restrictions=()):
     return result
 
 
+_GENERAL_TEST = (
+    r"(?:test (?:(?:the )?(?:door|opening|door operation|operation)|it)"
+    r"(?: for proper operation)?|test for proper operation|(?:test|check|verify) (?:proper )?operation)"
+)
+_TEST_ADJUST = r"(?:test and adjust|adjust and test) (?:the )?(?:door|opening|it)(?: for proper operation)?"
+_DIAGNOSTIC = re.compile(
+    r"(?:test|inspect|check)(?: it| the door)? (?:and |to )?(?:see|determine|find out|identify|verify) "
+    r"(?:what(?:['’]s| is) wrong|(?:the )?(?:issue|problem|cause))(?: with (?:it|the door))?[.]?", re.I
+)
+
+
+def _consolidate_tests(items):
+    """Keep one equivalent operational check per opening, never invent a test.
+
+    Conditions, repeated cycle counts, named hardware, safety tests and
+    adjustment limits remain separate scope. Never move between openings.
+    """
+    clauses = []
+    general = diagnostic = adjust = ""
+    for item in items:
+        if _CONDITION.search(item) or re.search(r"\b(?:not|never|no|without|except)\b", item, re.I):
+            clauses.append(item)
+            continue
+        paired = re.fullmatch(
+            r"((?:replace|adjust|repair|install|furnish and install|supply and install|inspect) .{1,160}?)"
+            r"(?:,? and (?:then )?|, )(" + _TEST_ADJUST + "|" + _GENERAL_TEST + r")\.", item, re.I
+        )
+        if paired:
+            clauses.append(paired[1] + ".")
+            item = paired[2] + "."
+        if re.fullmatch(_TEST_ADJUST + r"\.", item, re.I):
+            if not adjust:
+                clauses.append("{adjust}")
+            adjust = "door" if "door" in item.lower() or adjust == "door" else "opening"
+        elif re.fullmatch(_GENERAL_TEST + r"\.", item, re.I):
+            if not general:
+                clauses.append("{general}")
+            general = "Test" if "test" in item.lower() or general == "Test" else "Check"
+        elif _DIAGNOSTIC.fullmatch(item):
+            if not diagnostic:
+                clauses.append("{diagnostic}")
+            diagnostic = ("Test operation" if item.lower().startswith("test") or diagnostic == "Test operation"
+                          else "Inspect the opening")
+        else:
+            clauses.append(item)
+    resolved = {
+        "{adjust}": f"Test and adjust the {adjust}.",
+        "{general}": "" if adjust or diagnostic == "Test operation" else f"{general} operation.",
+        "{diagnostic}": f"{diagnostic} to identify the reported problem.",
+    }
+    return [resolved.get(line, line) for line in clauses if resolved.get(line, line)]
+
+
 def polished_actions(items):
     """Combine exact restatements while retaining conditions, handing and models."""
     result = []
@@ -662,7 +742,7 @@ def polished_actions(items):
     # Split an explicit final test from a repeat of a hardware action. Keep
     # conditions, exclusions and linked qualifications on their original line.
     clauses = []
-    for action in items:
+    for action in _consolidate_tests(items):
         if _CONDITION.search(action):
             clauses.append(action)
             continue
@@ -675,8 +755,14 @@ def polished_actions(items):
             clauses.extend((paired[1] + ".", paired[2].capitalize() + "."))
         else:
             clauses.append(action)
+    # A free-text "needs a new closer" often repeats an explicit replacement
+    # on another form. Match only singular unqualified work on this opening.
+    replacements = {finding_key(action).removeprefix("replace ") for action in clauses
+                    if re.fullmatch(r"replace (?:the )?(?:door )?(?:closer|sweep|lock|strike|operator)\.", action, re.I)}
     for action in clauses:
         key = finding_key(action)
+        if key.startswith("provide new ") and key.removeprefix("provide new ") in replacements:
+            continue
         if not _CONDITION.search(action):
             key = re.sub(
                 r"^replace existing (?=(?:closer|hinge|sweep|pivot|lock|arm|strike|operator)s?$)",

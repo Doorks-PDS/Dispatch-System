@@ -1,7 +1,9 @@
 """Supporting activity for the PDS employee report, separate from document bonus counts."""
 import re
+from pathlib import Path
+
+from fastapi import HTTPException
 from app.services import pds_document_activity as activity
-from app.services.pds_tax_report import records
 
 
 def signoff_employee(row, roster):
@@ -29,13 +31,30 @@ def report(request, month):
     names = {str(u["id"]): u.get("name") for u in users if u.get("id")}
     items = []
     seen = set()
+    root = Path(request.app.state.data_dir)
+
+    def supporting_rows(filename, label, *, nested=False):
+        # Supporting records cannot affect a sent-document count. Quarantine
+        # damaged individual entries, but do not report an unreadable file as empty.
+        data = activity._read(root / filename, label, {"items": []} if nested else [])
+        rows = data
+        if nested:
+            rows = data.get("items") if isinstance(data, dict) else None
+        if not isinstance(rows, list):
+            raise HTTPException(503, f"{label} records are invalid; activity is unavailable")
+        valid = [row for row in rows if isinstance(row, dict) and (not nested or activity._text(row.get("id")))]
+        if len(valid) != len(rows):
+            message = f"{label} activity may be incomplete. Skipped {len(rows) - len(valid)} invalid entries."
+            result["dashboard_warnings"].append(message)
+            result["warnings"].append(message)
+        return valid
 
     def add(kind, key, stamp, name, number, customer="", job=None, **extra):
         when = activity._when(stamp)
         if not when or when.strftime("%Y-%m") != month or (kind, key) in seen:
             return
         seen.add((kind, key))
-        items.append(dict(kind=kind, employee=name or "Unassigned", date=when.date().isoformat(), number=number,
+        items.append(dict(kind=kind, employee=activity._text(name) or "Unassigned", date=when.date().isoformat(), number=number,
                           customer=customer, job_id=(job or {}).get("id", ""), job_number=(job or {}).get("job_number", ""), **extra))
 
     for job in jobs:
@@ -54,7 +73,7 @@ def report(request, month):
                 "Form " + str(index + 1), job.get("customer", ""), job, status=form.get("status_update", ""))
 
     if office:
-        orders = records(request, "pds_purchase_orders/records.json")
+        orders = supporting_rows("pds_purchase_orders/records.json", "Purchase order")
         for order in orders:
             if order.get("deleted_at"):
                 continue
@@ -64,13 +83,14 @@ def report(request, month):
                 order.get("vendor", ""), job, status=order.get("status", ""), po_id=order.get("id", ""))
 
     if office:
-        from pathlib import Path
-        root = Path(request.app.state.data_dir)
         # Only report the reference and work date. Payroll amounts, reasons for leave
         # and signatures do not belong in the office activity view.
         from app.services.pds_absence_views import holiday_requests, sick_timecards
-        cards = activity._read(root / "time_cards.json", "Time card", {"items": []})["items"]
-        requests = activity._read(root / "timeoff_requests.json", "Time off request", {"items": []})["items"]
+        cards = supporting_rows("time_cards.json", "Time card", nested=True)
+        requests = supporting_rows("timeoff_requests.json", "Time off request", nested=True)
+        for entry in requests:
+            entry.setdefault("employee_name", "")
+            entry["status"] = activity._text(entry.get("status"))
         for label, date_key, name_key, rows in (
             ("Time card", "date", "technician_name", [*cards, *sick_timecards(requests, month)]),
             ("Time off request", "created_at", "employee_name", [*requests, *holiday_requests(cards)]),
@@ -85,7 +105,6 @@ def report(request, month):
                 add("Sign-off", row.get("filename") or row.get("id"), row.get("created_at") or row.get("date"),
                     signoff_employee(row, names.values()), row.get("number"), row.get("customer", ""), activity._linked_job(row, jobs))
     from app.routers.receipts import receipt_scope
-    from fastapi import HTTPException
     try:
         receipt_owner = receipt_scope(request)
         may_read_receipts = True
@@ -94,7 +113,7 @@ def report(request, month):
             raise
         may_read_receipts = False
     if may_read_receipts:
-        for receipt in records(request, "receipts/receipts.json"):
+        for receipt in supporting_rows("receipts/receipts.json", "Receipt"):
             if receipt.get("deleted_at") or not receipt.get("id"):
                 continue
             uid = str(receipt.get("uploaded_by_id") or "")

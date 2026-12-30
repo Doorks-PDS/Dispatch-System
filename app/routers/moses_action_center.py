@@ -113,6 +113,7 @@ class BoardStage(BoardTicket):
 class BoardPrepare(BoardTicket):
     estimate_number: str = Field(default="", pattern=r"^RE[0-9]+$|^$")
     use_field_notes: bool = Field(default=False, strict=True)
+    use_quoted_work: bool = Field(default=False, strict=True)
 
 
 class BoardEdit(BoardTicket):
@@ -208,7 +209,8 @@ def board_upload(kind: Literal["estimate","invoice"], number: str, payload: Boar
 @router.post('/pds/billing-board/{kind}/{job_id}/prepare')
 def prepare_ticket(kind: Literal["estimate","invoice"],job_id: str, payload: BoardPrepare,request: Request,personal: bool=False):
     return billing_board.prepare(request,kind,job_id,payload.revision,payload.estimate_number,
-                                 personal=personal,use_field_notes=payload.use_field_notes)
+                                 personal=personal,use_field_notes=payload.use_field_notes,
+                                 use_quoted_work=payload.use_quoted_work)
 
 
 @router.post('/pds/billing-board/{kind}/{job_id}/quick-edit')

@@ -204,3 +204,22 @@ def test_keeping_or_clearing_the_draft_requires_an_explicit_source_decision(invo
     assert not prepare(invoice)["editor"]["items"]
     estimate(invoice, po_number="NEW-ORDER")
     assert_pending(invoice)
+
+
+def test_invoice_source_preview_only_includes_eligible_quotes_and_approved_first(invoice):
+    req, job = invoice
+    first = estimate(invoice, work="Adjust rear closer.")
+    other = estimate(invoice, work="Front door pivot adjustment.", po_number="FRONT")
+    followup = estimate(invoice, work="Replace the door in a future visit.")
+    approve(req, other, True)
+    req.app.state.calendar_store.update_job(
+        job["id"], dict(status="Complete/Quote", sent_quote_number=" #" + followup["number"].lower() + ".pdf ")
+    )
+    current = row(invoice)
+    assert current["estimate_choices"] == [other["number"], first["number"]]
+    previews = current["estimate_previews"]
+    assert set(previews) == set(current["estimate_choices"])
+    assert previews[other["number"]] == dict(
+        scope="Front door pivot adjustment.", total="475.68", terms="Net 45", po="FRONT"
+    )
+    assert not board.invoice_estimates(job, [dict(other, platform="sdc"), dict(first, type="invoice")], {})

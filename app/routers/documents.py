@@ -529,6 +529,9 @@ def proposal_from_intake(scope):
     return '\n'.join(result)
 
 
+_MULTI_OPENING_TITLE = "Scope by opening"
+
+
 def generate_description_from_data(data: dict[str, Any], *, office_review: list[str] | None = None) -> str:
     doc_type = _clean_text(data.get("doc_type") or data.get("type") or "estimate").lower()
     if doc_type == "invoice":
@@ -592,7 +595,7 @@ def generate_description_from_data(data: dict[str, Any], *, office_review: list[
             ids_by_title.setdefault(label.casefold(),set()).add(str(ident))
     labels = [f"{label} {f.get('door_id') or f.get('doorId') or f.get('opening_id') or ''}".strip()
               if len(ids_by_title.get(label.casefold(),()))>1 else label for f,label in zip(forms,labels)]
-    openings = shared_opening_labels(forms,labels)
+    openings = shared_opening_labels(forms,labels,infer_blank_type=True)
     findings, materials, restrictions = {}, {}, {}
     for f in ([] if combined else forms):
         title = openings[id(f)]
@@ -646,7 +649,9 @@ def generate_description_from_data(data: dict[str, Any], *, office_review: list[
     if not groups:
         return ''
     headings = [name for name in groups if name]
-    title = ' / '.join(headings) or 'Proposed work'
+    # Each paragraph names its opening once. A long duplicate list above the
+    # same paragraphs buries the scope when several doors share one proposal.
+    title = _MULTI_OPENING_TITLE if len(groups) > 1 else (headings[0] if headings else 'Proposed work')
     paragraphs = []
     for name,items in groups.items():
         scope = _proposal_paragraph(items)
@@ -809,6 +814,38 @@ def list_documents(
     return {"ok": True, "items": items}
 
 
+@router.get("/invoice-sources/{job_id}")
+def invoice_sources(request: Request, job_id: str, x_api_key: Optional[str] = Header(default=None)):
+    """The office chooser and Draft Board share one job, customer and approval policy."""
+    from app.services import pds_document_queue as queue, pds_moses_batch as board
+    from app.services.pds_document_activity import _linked_job, read_approval_items
+
+    _document_permission(request, x_api_key, "invoice")
+    board.guard(request)
+    jobs = queue.job_index(request)
+    job = jobs.get(job_id)
+    if not job:
+        raise HTTPException(404, "Refresh the job before choosing an estimate.")
+    estimates = {}
+    for doc in _store(request).list_indexed_documents():
+        if not isinstance(doc, dict) or doc.get("type") != "estimate" or not doc.get("number"):
+            continue
+        if doc.get("job_id") and doc["job_id"] != job_id:
+            continue
+        # A number-only legacy link must resolve to exactly one ticket across Job Flow.
+        if not doc.get("job_id"):
+            if str(doc.get("job_number") or "").strip().casefold() != str(job.get("job_number") or "").strip().casefold():
+                continue
+            if (_linked_job(doc, jobs.values()) or {}).get("id") != job_id:
+                continue
+        if doc.get("filename") == str(doc["number"]) + ".pdf":
+            estimates[doc["number"]] = doc
+    choices = board.invoice_estimates(job, estimates.values(), read_approval_items(request) if estimates else {})
+    previews = board.invoice_estimate_previews(estimates.values(), choices)
+    return {"items": [dict(_doc_response(estimates[number]), approved=approved, preview=previews[number])
+                      for number, approved in choices.items()]}
+
+
 class DepositReview(BaseModel):
     digest: str = Field(min_length=64, max_length=64)
 
@@ -860,7 +897,9 @@ def remaining_lines(request: Request, number: str, x_api_key: Optional[str] = He
     deposit = next((d for d in linked(store, number) if d.get('invoice_purpose') == 'materials_deposit'), None)
     if deposit and [line for line in estimate.get('items', []) if material(line)] != deposit.get('items'):
         raise HTTPException(409, 'The estimate materials changed after the deposit. Compare both documents before billing the balance.')
+    from app.services.pds_quoted_scope import completed_scope
     return {'deposit_number': deposit['number'] if deposit else '',
+            'quoted_work': completed_scope(estimate.get('work') or '') if not deposit else '',
             'items': [line for line in estimate.get('items', []) if not deposit or not material(line)]}
 
 
@@ -1254,7 +1293,7 @@ def _ai_document_description(data: dict[str, Any], *, draft=None) -> str:
     body, footer = rest.split('\n\nPlease allow',1)
     # A generic paragraph rewrite is not allowed to move work between
     # openings. Multi-opening proposals already have individually edited scope.
-    if " / " in heading or service_copy.unsafe(body):
+    if " / " in heading or heading.endswith(_MULTI_OPENING_TITLE) or service_copy.unsafe(body):
         return ""
     # No quantity examples when the field scope contains no count. A rejected
     # detail may be edited once more from the original, never from the bad copy.

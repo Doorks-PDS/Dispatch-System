@@ -104,7 +104,7 @@ def check(base, chrome, screenshots):
         button(page.locator('#pdsMosesWorkQueue'),'Estimates').click()
         board=page.locator('#pdsMosesWorkQueue section.billing-board[data-moses-tab=estimate]')
         button(card(target),'Quick edit').click()
-        editor=page.get_by_role('dialog',name='Quick edit estimate')
+        editor=page.get_by_role('region',name='Quick edit estimate')
         expect(button(editor,'Save & review email')).to_have_count(0)
         editor.get_by_label('Payment terms').fill('Net 45')
         button(editor,'Save & review upload').click()

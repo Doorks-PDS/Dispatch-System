@@ -25,7 +25,7 @@ outbox = []
 def capture(request, timeout):
     data = json.loads(request.data)
     assert data['to'] == ['temporary@example.test'] and len(outbox)==0
-    assert '#b42318' in data['html'] and '3 days late' in data['html']
+    assert '#b42318' in data['html'] and '3 days late</strong> <br>' in data['html']
     assert 'QuickBooks invoice #8083' in data['text'] and '$50.00' in data['text']
     outbox.append(data)
     result = BytesIO(b'{"id":"accepted-only-in-fixture"}')
@@ -70,6 +70,27 @@ def check(base, chrome, screenshots):
             assert event.value.status==expected, event.value.text()
             return card, button
 
+        # Inject the tracker response only. Neither the fixture clock nor a live provider is enabled.
+        def hold(route):
+            result = route.fetch()
+            data = result.json()
+            data['enabled'] = True
+            stale = next(row for row in data['desktop_invoices'] if row['qb_number']=='8081')
+            stale.update(customer_enabled=True, automatic_hold='Run Web Connector to verify the current balance.')
+            route.fulfill(response=result,json=data)
+        page.route('**/pds-quickbooks/desktop/tracker',hold)
+        open_ar()
+        page.get_by_role('button',name='Reminders on hold · 1',exact=True).click()
+        panel = page.locator('.drawer').last
+        expect(panel.locator('.pds-breakdown-ticket')).to_have_count(1)
+        expect(panel).to_contain_text('Run Web Connector to verify the current balance.')
+        panel.get_by_role('button',name='Details & history').click()
+        expect(panel).to_contain_text('Reminder on hold · Run Web Connector')
+        if screenshots:
+            panel.screenshot(path=str(screenshots/'reminder-hold.png'))
+        panel.locator('.drawer-close').click()
+        panel.locator('.drawer-close').click()
+        page.unroute('**/pds-quickbooks/desktop/tracker',hold)
         open_ar()
         for number, reason in [('8081','Run Web Connector'),('8082','Link a QuickBooks customer')]:
             card, button = draft(number, 409)

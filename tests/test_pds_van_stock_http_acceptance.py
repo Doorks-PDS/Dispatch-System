@@ -66,6 +66,11 @@ def test_van_stock_http_transfer_reconcile_and_permissions(tmp_path, monkeypatch
         assert view['catalog'][0]['warehouse']==6
         assert view['vans'][0]['items'][0]['quantity']==2
         assert view['alerts']['vans']==1
+        for role in ('office_admin', 'office', 'tech'):
+            brief = client.get('/pds-van-stock/alerts', headers={'X-Role':role})
+            full = client.get('/pds-van-stock', headers={'X-Role':role})
+            assert brief.json() == {'alerts':full.json()['alerts']}
+        assert client.get('/pds-van-stock/alerts',headers={'X-Platform':'sdc'}).status_code==403
 
 
 def test_damaged_parts_catalog_blocks_van_writes(tmp_path, monkeypatch):

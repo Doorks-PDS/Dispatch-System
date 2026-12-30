@@ -80,9 +80,13 @@ _CUES = re.compile(
     r"still (?:doesn't|won't|not|does not|will not|would not|wouldn't|cannot|couldn't|can't|failed|fails|binding|rubbing|leaking|dragging)|"
     r"failed to (?:open|close|latch|operate|lock)|(?:return|another) (?:visit|trip) (?:is )?(?:required|needed)|"
     r"(?:will |still )?need(?:s)? (?:to )?(?:order|come back|return|be ordered)|"
+    r"had to (?:order|leave before)|(?:did not|didn't|unable to|could not|couldn't) test|"
+    r"still (?:fucking |damn )?(?:damaged|broken)|"
     r"(?:(?:will |still )?(?:have|has) to|must|will) (?:order|reorder|come back|return with)|"
     r"(?:parts?|materials?|hardware) (?:still )?(?:to be ordered|pending|on back[ -]?order)|"
-    r"(?:returning|coming back) (?:to|with|once)|(?:temporary (?:fix|repair)|temporarily secured))\b",
+    r"(?:(?:i|we)(?:'ll| will| have to| need to| must) |(?:have|need) to )"
+    r"(?:be back|go back|come back|return)(?! (?:the |a )?(?:part|core|deposit|key|material)s?\b)|"
+    r"(?:returning|coming back) (?:tomorrow|next|after|to|with|once)|(?:temporary (?:fix|repair)|temporarily secured))\b",
     re.I,
 )
 _TYPO = {
@@ -165,6 +169,79 @@ def unresolved_function(raw, later):
 def unsafe(text):
     text = corrected(text)
     return bool(_PRIVATE.search(text) or _UNRELIABLE.search(text))
+
+
+def field_voice(text, *, proposal=False):
+    """Reject remaining diary fragments without treating Class I or an I-beam as speech."""
+    text = re.sub(r"(?i)\b(?:class|type|grade|series|phase) i\b|\bi[- ]beam\b", "", text)
+    personal = (r"i|my|me|mine|myself|ourselves|f[u*]ck\w*|sh[i!*]t\w*|crap|lol|gonna|gotta|dunno|"
+                r"(?:don't|do not) (?:think|know|believe)")
+    if not proposal:
+        personal += r"|we|our|ours|us"
+    return bool(re.search(r"\b(?:" + personal + r")\b", text, re.I))
+
+
+def _narration(line):
+    """Split explicit speaker changes before removing the subject.
+
+    Only split at an independently reported action. In particular, a purpose
+    ("so I could adjust") or an unsuccessful attempt is not a second repair.
+    """
+    line = re.sub(r"(?i)^(?:when|once|after) (?:i|we) (?:got (?:there|on ?site)|arrived(?: on ?site)?|finished),? ", "", line)
+    line = re.sub(r"(?i)^(?:i |we )?came to the (?:job|site)(?=[,.]|$)[, ]*", "", line)
+    line = re.sub(r"(?i)^(?:i |we )?went to the [\w -]{1,28} to see what was wrong[.]?$", "", line)
+    line = re.sub(r"(?i)^(?:i |we )?(?:went out there|got there|went to (?:the )?site)(?:,? and |, |(?=[.!]|$))", "", line)
+    line = re.sub(r"(?i)^(?:i |we )?checked it out(?=[.!]|$)", "Performed an inspection", line)
+    if not line.strip(". "):
+        return ""
+    line = re.sub(r"(?i)\b(?:i|we)'ll\b", "will", line)
+    line = re.sub(r"(?i)\b(?:i|we)'ve (?=" + _DONE + r"\b)", "", line)
+    line = re.sub(r"(?i)\b(?:i|we) had to leave before (?:i|we) could test\b", "Could not test", line)
+    line = re.sub(r"(?i)\bstill (?:fucking|damn) (?=broken|damaged|leaking|rubbing|dragging|binding)", "still ", line)
+    line = re.sub(r"(?i)\s+(?:when|before|by the time) (?:i|we) (?:left|departed)(?: the site)?(?=[.!?]|$)",
+                  " at the end of the visit", line)
+    line = re.sub(r"(?i)\bso (?:that )?(?:i|we) could (?!(?:not|never)\b)", "to ", line)
+    line = re.sub(r"(?i)\b(i|we) (?:then |also |finally |went ahead and )(?=[a-z]+ed\b|" + _DONE + r"\b)", r"\1 ", line)
+    line = re.sub(r"(?i)\b(?:i|we) did (?:a|an) ((?:full |visual |safety )?inspection)\b",
+                  r"Performed a \1", line)
+    line = re.sub(r"(?i)^(?:i|we) (?:was|were) (?:told|informed) [^.!?]{1,90}?\b(?:so|then) "
+                  r"(?:(?:i|we) went to [\w -]{1,35}? and )?(?=(?:i|we) " + _DONE + r"\b)", "", line)
+    if re.search(r"\b(?:asked|stated|said|says?|reported|told|recommend\w*|quote|supposed|if|unless|maybe)\b",
+                 line, re.I):
+        return line
+    line = re.sub(r"(?i)\b(i|we) did (tighten|replace|install|adjust|remove|repair|check|test)\b",
+                  lambda m: m[1] + " " + m[2] + ("d" if m[2].lower().endswith("e") else "ed"), line)
+    line = re.sub(r"(?i)\b(i|we) (?:looked at|looked over) (the [\w -]{1,35}?) and (?:saw|seen)\b",
+                  r"\1 inspected \2 and found", line)
+    line = re.sub(r"(?i)\b(i|we) turned up the closer(?: some)?\b", r"\1 adjusted the closer", line)
+    line = re.sub(r"(?i)\b(i|we) saw (?:that )?(?=(?:the |a )?[\w -]{1,30} (?:was|were) )", r"\1 found ", line)
+    line = re.sub(r"(?i)\b(i|we) (?:took (the [\w -]{1,32}?) off|took off (the [\w -]{1,32}?))(?=\b[,!.]|$)",
+                  lambda m: m[1] + " removed " + (m[2] or m[3]), line)
+    line = re.sub(r"(?i)\b(i|we) took the (cover|panel|header|arm) off(?= and (?:i |we )?)",
+                  r"\1 removed the \2", line)
+    line = re.sub(r"(?i)\b(i|we) put (?:it all|everything) back together\b", r"\1 reassembled the hardware", line)
+    line = re.sub(r"(?i)\bput (the [\w -]{1,30}?) back on(?=[,!.]| and |$)", r"reinstalled \1", line)
+    line = re.sub(r"(?i)\b(i|we) got the (door|gate) to (close|latch|open|lock)(?=[.!]|$)",
+                  lambda m: "The " + m[2] + " " + m[3] + ("d" if m[3].lower()=="close" else "ed"), line)
+    line = re.sub(r"(?i)^(?:after|once|when) (?:i|we) (" + _DONE + r" [^,.!?]{1,80}?),? "
+                  r"(?=(?:i|we) " + _DONE + r"\b)", r"\1. ", line)
+    # Separate explicit "I found" from the inspection before adapting the
+    # finding into its own sentence. Never split a reported customer's words.
+    line = re.sub(r"(?i),?\s+(?:and then|and|then|so|but) (?=(?:i|we) (?:"
+                  + _DONE + r"|reassembled|(?:was|were) (?:un)?able to|(?:still )?(?:could not|couldn't|did not|didn't|cannot|can't)"
+                  r"|will|have to|don't think|do not think)\b)",
+                  ". ", line)
+    line = re.sub(r"(?i)\b(?:i|we) still (?:could not|couldn't) (?:get )?(?:the )?(door|gate|it) to "
+                  r"(latch|close|open|lock)\b",
+                  lambda m: ("It" if m[1].lower()=="it" else "The "+m[1]) + " still would not " + m[2], line)
+    line = re.sub(r"(?i)\b(?:i|we) (?:could not|couldn't) access (it|the [\w -]+?)(?=[.!]|$)",
+                  r"\1 was inaccessible", line)
+    line = re.sub(r"(?i)\b(?:i|we) (?:have|had) to order (?:new |the )?(parts?|materials?)(?=[.!]|$)",
+                  r"\1 required ordering", line)
+    line = re.sub(r"(?i)\b(?:i was|we were) unable to\b", "Could not", line)
+    line = re.sub(r"(?i)\b(?:i|we) had to remove (the [\w -]{1,36}?) to (\w+)\b",
+                  r"Removal of \1 was necessary to \2", line)
+    return line
 
 
 def clean_report(raw):
@@ -319,6 +396,7 @@ def clean_report(raw):
         line = _META_TAIL.split(line, maxsplit=1)[0].rstrip(" ,")
         if not line or _PRIVATE.search(line) and "$" not in line:
             continue
+        line = _narration(line)
         line = re.sub(
             r"(?i)^(?:main|front) entr(?:y|ance) (?:lsli|rsli) door (?=was|did|would)", "The door ", line
         )
@@ -380,10 +458,36 @@ def clean_report(raw):
 def customer_clause(text):
     """Convert standalone fragments to service language without promising an outcome."""
     s = text.strip(" ,.")
+    s = re.sub(r"(?i)^didn't ", "Did not ", s)
+    s = re.sub(r"(?i)^tightened up ", "Tightened ", s)
+    s = re.sub(r"(?i)^did not test it$", "Operation was not tested", s)
+    s = re.sub(r"(?i)^(?:could not|couldn't|unable to) (?:fix|repair) it$", "The repair could not be completed", s)
+    s = re.sub(r"(?i)^found (?:the )?(closer|arm|strike|hinge|belt|lock) was (damaged|loose|worn|broken)$",
+               r"The \1 was \2", s)
+    s = re.sub(r"(?i)^tested (?:the )?(door|gate) (?:will not|won't|wouldn't|would not|didn't|did not) (open|close|latch|lock)$",
+               r"The \1 did not \2 during testing", s)
+    s = re.sub(r"(?i)^fixed the (door|gate) and it opens and closes (?:fine|ok|properly)(?: now)?$",
+               r"Repaired the \1 and restored proper opening and closing", s)
+    s = re.sub(r"(?i)^took the (cover|panel|arm|header) off$", r"Removed the \1", s)
+    s = re.sub(r"(?i)^tested(?: it)?(?: (several|a few) times)? and (?:it|everything) "
+               r"(?:is|was|works|worked|operated)(?: working)? (?:ok|good|fine|properly)(?: now)?$",
+               lambda m: "Tested operation" + (" several times" if m[1] else "") + " with satisfactory results", s)
+    s = re.sub(r"(?i)^(?:the )?(door|gate) wouldn't (open|close|lock|latch)$", r"The \1 would not \2", s)
+    s = re.sub(r"(?i)^found (?:the )?((?:top|upper|bottom|lower) pivot) (loose|worn|bent|damaged)$",
+               r"The \1 was \2", s)
+    s = re.sub(r"(?i)^(?:observed|noticed|found) (?:that )?the (door|gate|operator) was "
+               r"(rubbing|binding|dragging|sticking|slamming)\b", r"The \1 was \2", s)
+    s = re.sub(r"(?i)^tested (?:the )?(door|gate|operator) and it (?:was working|worked) "
+               r"(?:fine|properly|ok|good) at the end of the visit$",
+               r"Tested the \1 and verified proper operation at the end of the visit", s)
+    s = re.sub(r"(?i)^tested (?:the )?(door|gate) and it (closed and latched|opened and closed) properly$",
+               r"Tested the \1 and verified that it \2 properly", s)
+    s = re.sub(r"(?i)^tested it (several|a few) times$", "Tested operation several times", s)
+    s = re.sub(r"(?i)^the (door|gate) was not coming to a secure close$", r"The \1 did not close securely", s)
     s = re.sub(r"(?i)^(?:could not|couldn't|unable to) get (?:the )?(door|gate|operator) to (close|open|latch|lock|work|operate)$",
                lambda m: f"The {m[1].lower()} would not {m[2].lower()}", s)
     s = re.sub(r"(?i)^found (?:the )?(door|gate) (rubbing|binding|dragging)$", r"The \1 was \2", s)
-    s = re.sub(r"(?i)^found (?:a |the )?(worn|loose|damaged|broken) ((?:bottom |top |lower |upper )?" + _PART + r")$",
+    s = re.sub(r"(?i)^found (?:a |the )?(worn|loose|damaged|broken|bent) ((?:bottom |top |lower |upper )?" + _PART + r")$",
                lambda m: f"The {m[2]} {'were' if m[2].endswith('s') and m[2] != 'glass' else 'was'} {m[1]}", s)
     s = re.sub(r"(?i)^tested$", "Tested operation", s)
     s = re.sub(r"(?i)^tested (\d+)x$", lambda m: "Tested operation " + (m[1] + " times" if m[1] != "1" else "once"), s)
@@ -870,6 +974,9 @@ def visit_paragraph(facts, crew, action):
     for fact in facts:
         if not action.match(fact) or _RISK.search(fact) or ". " in fact:
             finish_group()
+            if action.match(fact):
+                subject = who if not any(s.startswith(who + " ") for s in lines) else "They"
+                fact = subject + " " + fact[0].lower() + fact[1:]
             lines.append(fact)
             continue
         clause = fact[0].lower() + fact[1:].rstrip(" .,")
@@ -983,6 +1090,7 @@ def valid_invoice_edit(before, after):
         not isinstance(after, str)
         or not 4 <= len(after) <= 1600
         or _EDIT_FORBIDDEN.search(after)
+        or field_voice(after)
         or unsafe(after)
         or not protects_scope(before, after)
     ):
@@ -1012,7 +1120,7 @@ def valid_invoice_edit(before, after):
 
 
 def valid_proposal_edit(before, after):
-    if unsafe(after) or re.search(
+    if unsafe(after) or field_voice(after, proposal=True) or re.search(
         r"\b(?:invoice|guarantee[ds]?|promise[ds]?|job complete|"
         r"(?:we|they|technicians?) (?:have |had )?" + _DONE + r"|"
         r"labor rate|call the office|confirm with|technician notes)\b",

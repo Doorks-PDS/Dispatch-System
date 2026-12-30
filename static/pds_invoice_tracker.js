@@ -227,6 +227,7 @@ window.pdsInvoiceTracker=async function(host,fetchJSON,receive,activity=false,fi
           if(r.desktop&&(r.po_number||r.terms))host.append(el('p',[r.po_number&&'Customer PO · '+r.po_number,r.terms&&'Terms · '+r.terms].filter(Boolean).join(' · ')));
           if(data.connected)host.append(billingLink(r));
           if(r.to.length)host.append(el('p','To '+r.to.join(', ')+(r.cc.length?' · CC '+r.cc.join(', '):'')));
+          if(r.automatic_hold)host.append(el('p','Reminder on hold · '+r.automatic_hold));
           if(r.sent)host.append(el('p','Invoice emailed · '+r.sent));
           for(const h of r.history)host.append(el('p',[new Date(h.at).toLocaleString(),h.subject,h.delivery_status||h.state,'To '+h.to.join(', '),h.cc?.length?'CC '+h.cc.join(', '):''].filter(Boolean).join(' · ')));
           for(const mark of r.payment_history)host.append(el('p',(mark.paid?'Marked paid':'Reopened')+' · '+mark.actor+' · '+new Date(mark.at).toLocaleString()));
@@ -287,6 +288,7 @@ window.pdsInvoiceTracker=async function(host,fetchJSON,receive,activity=false,fi
               else if(paymentView && r.document_total!=null)fact('Invoice total',currency(Number(r.document_total)));
               if(field!=='balance')fact('Balance due',r.balance==null?'Awaiting sync':currency(Number(r.balance)));
               if(!r.desktop)fact('QuickBooks invoice',r.qb_number);
+              if(r.automatic_hold)fact('Reminder on hold',r.automatic_hold);
               fact('Customer PO',r.po_number);fact('Terms',r.terms);fact('Status',r.status);fact('Due date',r.due);
             }else{
               fact('Remaining',r.outstanding);fact('Ordered',r.ordered);fact('Received',r.received);fact('QuickBooks PO',r.reference);
@@ -296,7 +298,7 @@ window.pdsInvoiceTracker=async function(host,fetchJSON,receive,activity=false,fi
             const related=el('div','','pds-ticket-actions'),job=jobButton(r);
             if(job)related.append(job);
             if(invoice && invoices.has(r.number))termsPanel(card,related,r);
-            if(paymentView)related.append(detailsButton(r));
+            if(paymentView || (invoice && r.automatic_hold))related.append(detailsButton(r));
             else if(invoice && data.connected && invoices.has(r.number))related.append(billingLink(r));
             for(const estimate of r.estimates||[]){
               const name=(estimate.source?'Source estimate ':'Job estimate ')+estimate.number+(estimate.total==null?'':' · '+currency(estimate.total));
@@ -349,6 +351,8 @@ window.pdsInvoiceTracker=async function(host,fetchJSON,receive,activity=false,fi
         if(waiting.length)tile('Not sent',waiting.length,waiting,'Saved amount','document_total');
         tile('Due within 2 days',open.filter(near).length,open.filter(near));
         tile('Past due',open.filter(late).length,open.filter(late));
+        const held=open.filter(r=>r.automatic_hold);
+        if(held.length)tile('Reminders on hold',held.length,held);
         const unpaidUnknown=open.filter(r=>r.balance==null);
         if(unpaidUnknown.length)tile('Awaiting sync',unpaidUnknown.length,unpaidUnknown);
         const payments=[],unconfirmed=[];
@@ -380,7 +384,7 @@ window.pdsInvoiceTracker=async function(host,fetchJSON,receive,activity=false,fi
       const term=search.value.trim().toLowerCase();
       for(const r of (fixedMode==='po'?[]:fixedMode==='invoice'?linked:[...data.invoices,...native].sort(byDue))){
         if(onlyNumber && r.number!==onlyNumber || !activity && (r.closed || fixedMode==='invoice' && r.awaiting_issue))continue;
-        if(![r.number,r.qb_number,r.po_number,r.job_number,r.customer,r.jobsite,r.status].join(' ').toLowerCase().includes(term))continue;
+        if(![r.number,r.qb_number,r.po_number,r.job_number,r.customer,r.jobsite,r.status,r.automatic_hold && 'reminder on hold '+r.automatic_hold].join(' ').toLowerCase().includes(term))continue;
         const card=el('article','','qbh-batch-card');
         const title=documentTitle(r,'invoice');
         const actions=el('div','','pds-ticket-actions');

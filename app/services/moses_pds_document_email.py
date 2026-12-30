@@ -16,7 +16,7 @@ import json
 import os
 import re
 import uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
@@ -960,7 +960,7 @@ def choose_followup(request, proposal_id, accept):
         return {"job_status":row.get("followup_status")}
 
 
-def _delivery_events(request, provider_ids):
+def _delivery_events(request, provider_ids, *, invalid_providers=None):
     """Combine signed webhook events with stored authenticated provider checks.
 
     This local read cannot send mail. Missing evidence never implies delivery.
@@ -974,7 +974,10 @@ def _delivery_events(request, provider_ids):
     # The webhook uses this exact flock path while updating its ledger. A
     # corrupt ledger fails closed instead of silently showing a false status.
     from app.services.moses_resend_events import _locked as events_locked
-    with events_locked(path):
+    # The webhook atomically replaces the file. Read-only reports can take
+    # one snapshot without creating a lock file or delaying the sender.
+    snapshot = invalid_providers is not None or getattr(request, '_read_only_report', False) is True
+    with nullcontext() if snapshot else events_locked(path):
         try:
             rows = json.loads(path.read_text(encoding='utf-8'))
         except (OSError, ValueError) as exc:
@@ -997,6 +1000,11 @@ def _delivery_events(request, provider_ids):
         from app.services.moses_resend_events import EVENT_STATES
         if (not isinstance(occurred, str) or not isinstance(event_id, str)
                 or state not in EVENT_STATES.values()):
+            # Only a read-only activity report may quarantine a bad badge.
+            # All send/history paths still fail closed on invalid evidence.
+            if invalid_providers is not None:
+                invalid_providers.add(provider_id)
+                continue
             raise HTTPException(503, 'Resend delivery event history is invalid')
         key = (occurred, event_id)
         if provider_id not in latest or key > latest[provider_id][0]:

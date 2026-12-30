@@ -37,6 +37,8 @@ def check(base,chrome,_):
                 expect(question).to_contain_text(doc['number'])
                 expect(question).to_contain_text('Approved')
                 assert question.evaluate('d=>d.scrollWidth<=d.clientWidth+1')
+                if kind=='invoice' and use:
+                    question.get_by_label('Use the estimate wording').check()
                 question.get_by_role('button',name=doc['number'] if use else 'No, start blank').click()
                 expect(question).to_have_count(0)
                 if kind=='invoice':
@@ -71,6 +73,9 @@ def check(base,chrome,_):
         expect(choices).to_contain_text(selected)
         expect(choices).to_contain_text('Approved')
         expect(choices).not_to_contain_text(draft)
+        expect(choices).not_to_contain_text(doc['number'])
+        choices.get_by_role('button',name='Show other linked estimates').click()
+        expect(choices).to_contain_text(draft)
         expect(choices).not_to_contain_text(doc['number'])
         browser.close()
         print('Invoice and PO: approved source, yes/no, preserved quote pricing, supplier-cost review and no labor on PO passed.')

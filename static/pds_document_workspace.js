@@ -155,42 +155,80 @@
       revision=result.revision;document.dispatchEvent(new Event('pds-estimate-plan-changed'));
     }};
   }
-  function offerSource(host, choices, kind, apply, blank, keep) {
+  function offerSource(host, choices, kind, apply, blank, keep, hasForms=false) {
     if (!choices.length || !host.isConnected) return;
     const dialog=node('dialog','','pds-source-choice');
-    const title=kind==='invoice'?'Invoice from an estimate?':'Order parts from an estimate?';
+    const invoice=kind==='invoice';
+    const title=invoice?'Invoice from an estimate?':'Order parts from an estimate?';
     dialog.setAttribute('aria-label',title);
     dialog.append(node('h3',title));
     const choicesBox=node('div','','pds-source-choices');
+    const status=node('p','','hint');status.setAttribute('role','status');
+    const field=node('input');field.type='checkbox';
     dialog.append(choicesBox);
-    for(const entry of choices){
+    const show=entry=>{
       const button=action('',async()=>{
-        for(const b of dialog.querySelectorAll('button'))b.disabled=true;
-        try{await apply(entry);dialog.close();}
-        catch(e){status.textContent=e.message;for(const b of dialog.querySelectorAll('button'))b.disabled=false;}
+        for(const b of dialog.querySelectorAll('button,input'))b.disabled=true;
+        try{await apply(entry,hasForms && !field.checked);dialog.close();}
+        catch(e){status.textContent=e.message;for(const b of dialog.querySelectorAll('button,input'))b.disabled=false;}
       });
       button.classList.add('pds-source-option');
       const lines=entry.items||entry.lines||[];
-      const label=kind==='invoice'?'Use estimate ':'Use parts from ';
-      button.append(node('strong',label+entry.number),node('small',[entry.approved?'Approved':'Linked to job',entry.customer,lines.length+' '+(kind==='invoice'?'estimate lines':'material lines')].filter(Boolean).join(' · ')));
+      const label=invoice?'Use estimate ':'Use parts from ';
+      const details=[entry.approved?'Approved':'Linked to job',entry.customer,lines.length+' '+(invoice?'estimate':'material')+(lines.length===1?' line':' lines')];
+      if(invoice && entry.preview){
+        if(entry.preview.total!=null)details.push('Quoted $'+entry.preview.total);
+        if(entry.preview.po)details.push('PO '+entry.preview.po);
+        if(entry.preview.terms)details.push(entry.preview.terms);
+      }
+      button.append(node('strong',label+entry.number),node('small',details.filter(Boolean).join(' · ')));
+      if(invoice && entry.preview?.scope)button.append(node('span',entry.preview.scope));
       choicesBox.append(button);
+    };
+    const others=invoice && choices.some(doc=>doc.approved)?choices.filter(doc=>!doc.approved):[];
+    choices.filter(doc=>!others.includes(doc)).forEach(show);
+    if(others.length){
+      const expand=action('Show other linked estimates ('+others.length+')',()=>{
+        expand.remove();const first=choicesBox.children.length;
+        others.forEach(show);choicesBox.children[first].focus();
+      });
+      choicesBox.append(expand);
     }
-    const status=node('p','','hint');status.setAttribute('role','status');
     const no=action('No, start blank',()=>{blank();dialog.close();});
     const back=action('Cancel',()=>dialog.close());
-    dialog.append(node('p',keep?'Use the quoted prices if the work was completed as quoted. Choosing an estimate replaces the current lines and description. You can review changes before saving.':kind==='invoice'?'Use the quoted prices for work completed as quoted. You can edit the invoice before sending.':'Use the quoted materials and quantities. Review the supplier and purchase costs before saving.'),status);
+    if(invoice && hasForms){
+      const option=node('label','','pds-source-field');
+      option.append(field,node('span','Use the estimate wording for work completed as quoted'));
+      dialog.insertBefore(option,choicesBox);
+    }
+    const help=invoice?(hasForms?'Choose an estimate for its prices. By default, Moses describes the work in the field reports.':
+      'Choose an estimate for work completed as quoted. Review the description and charges before saving.'):
+      'Use the quoted materials and quantities. Review the supplier and purchase costs before saving.';
+    dialog.append(node('p',help),status);
     if(keep)dialog.append(action('Keep current draft',()=>{keep();dialog.close();}));
+    else if(invoice && hasForms)dialog.append(action('Use field paperwork only',()=>dialog.close()));
     dialog.append(no,back);
+    dialog.addEventListener('cancel',event=>{if(dialog.querySelector('button:disabled'))event.preventDefault();});
     dialog.addEventListener('close',()=>dialog.remove(),{once:true});
     host.append(dialog);dialog.showModal();
   }
-  async function linkedChoices(host,{job,api,linked,current,apply,offer,jobApproved,approval,blank,board,keep}) {
+  async function linkedChoices(host,config) {
+    const {job,getSources,current,apply,offer,blank,board,keep,hasForms,editor}=config;
     const notice=node('small','','hint');
-    let options;
-    try {options=linked(job,await api({type:'estimate'}));}
-    catch {host.append(node('small','Could not load linked estimates.','hint'));return;}
-    if (!host.isConnected) return;
-    let reviewButton,detachButton;
+    let options, detachButton, reviewButton;
+    host.className='pds-invoice-source';
+    host.replaceChildren(node('span','Checking linked estimates…'));
+    editor.inert=true;
+    try{
+      options=(await getSources()).items;
+      if(!Array.isArray(options))throw Error('Estimates unavailable');
+    }catch{
+      host.replaceChildren(node('strong','Could not check linked estimates. Review before saving.'),
+        action('Retry estimate check',()=>linkedChoices(host,{...config,retry:true,offer:()=>false})));
+      return;
+    }finally{if(host.isConnected)editor.inert=false;}
+    if(!host.isConnected)return;
+    host.replaceChildren();
     if(board){
       options=options.filter(doc=>board.estimate_choices.includes(doc.number));
       if(!options.length && board.estimate_pending){
@@ -204,26 +242,29 @@
           }
         });
         host.append(detachButton);
-        current=null;
       }
     }
-    if (!options.length) return;
+    if(!options.length){
+      if(!current && (job.estimate_number || job.sent_quote_number)){
+        host.append(node('small','This job references an estimate, but no eligible itemized estimate was found. Verify the link and approval in Job Flow.'));
+      }
+      return;
+    }
     const select=node('select','','input');
     select.setAttribute('aria-label','Saved estimate to use for this invoice');
     select.add(new Option('Select an estimate…',''));
-    for (const doc of options) select.add(new Option([doc.number,doc.date,doc.completed_by].filter(Boolean).join(' · '),doc.filename));
-    const preferred=options.find(doc => doc.number===job.estimate_number && (!/complete\s*\/\s*quote/i.test(job.status) || doc.number!==job.sent_quote_number));
+    for(const doc of options)select.add(new Option([doc.number,doc.approved?'Approved':'',doc.date,doc.completed_by].filter(Boolean).join(' · '),doc.filename));
+    const preferred=options.find(doc=>doc.approved) || options.find(doc=>doc.number===job.estimate_number);
     select.value=current?.filename || preferred?.filename || '';
-    const choose=async doc=>{
-      await apply(doc);
+    const choose=async(doc,field=false)=>{
+      await apply(doc,field);
       reviewButton?.remove();detachButton?.remove();
       select.value=doc.filename;
       picker.querySelector('summary').textContent='Estimate lines · '+doc.number;
     };
     const use=action('Use estimate lines',async()=>{
       const doc=options.find(x=>x.filename===select.value);
-      if (!doc) return;
-      if(!Array.isArray(doc.items)||!doc.items.length){notice.textContent='This estimate has no itemized lines.';return;}
+      if(!doc){notice.textContent='Select an estimate first.';return;}
       if(!confirm('Use the completed work and prices from '+doc.number+'? This replaces the current invoice lines and description.'))return;
       use.disabled=true;
       try {await choose(doc);notice.textContent='Using '+doc.number+'.';}
@@ -233,30 +274,13 @@
     box.append(select,use,notice);
     const picker=disclosure(current?'Estimate lines · '+current.number:'Use a linked estimate',box);
     host.append(picker);
-    if(board && !current){
-      const candidates=options.map(doc=>({...doc,approved:board.approved_estimates.includes(doc.number)}));
-      const approved=candidates.filter(doc=>doc.approved);
+    if(!current){
       const independent=action=>()=>{action();reviewButton.remove();};
-      const ask=()=>offerSource(host,approved.length?approved:candidates,'invoice',choose,independent(blank),independent(keep));
-      if(board.estimate_pending){
-        reviewButton=action('Review linked estimates',ask);
-        host.prepend(reviewButton);
-        if(offer())ask();
-      }
-      return;
-    }
-    if(offer && !current){
-      let approvals;
-      try{approvals=(await approval()).approvals?.items||{};}catch{return;}
-      if(!host.isConnected || !offer())return;
-      const key=value=>String(value||'').trim().toLowerCase();
-      const jobRefs=[job.estimate_number,job.sent_quote_number].map(key).filter(Boolean);
-      const candidates=options.filter(doc=>doc.items?.length && key(doc.customer)===key(job.customer) &&
-        (!doc.platform || doc.platform==='pds') && approvals['estimate:'+doc.number]?.approved!==false &&
-        !(/complete\s*\/\s*quote/i.test(job.status||'') && doc.number===job.sent_quote_number && !approvals['estimate:'+doc.number]?.approved))
-        .map(doc=>({...doc,approved:approvals['estimate:'+doc.number]?.approved===true || (jobApproved && jobRefs.includes(key(doc.number)))}));
-      const approved=candidates.filter(doc=>doc.approved);
-      offerSource(host,approved.length?approved:candidates,'invoice',choose,blank,keep);
+      const ask=()=>offerSource(host,options,'invoice',choose,independent(blank),keep?independent(keep):null,hasForms);
+      reviewButton=action('Review linked estimates',ask);
+      if(config.retry || board?.estimate_pending)host.prepend(reviewButton);
+      else box.prepend(reviewButton);
+      if((!board || board.estimate_pending) && offer())ask();
     }
   }
   for(const name of ['pds-job-work-changed','pds-estimate-plan-changed']){

@@ -56,7 +56,7 @@ def check(base, chrome, screenshots):
         def edit(customer, kind):
             ticket = queue.locator("article.billing-board-ticket").filter(has_text=customer)
             button(ticket, "Quick edit").click()
-            return page.get_by_role("dialog", name="Quick edit " + kind)
+            return page.get_by_role("region", name="Quick edit " + kind)
 
         open_drafts("invoice")
         invoice = edit(north, "invoice")
@@ -87,7 +87,11 @@ def check(base, chrome, screenshots):
         estimate = edit(company, "estimate")
         checks = estimate.locator(".billing-quick-checks input")
         expect(checks).to_have_count(2)
+        button(estimate, "Review 2 remaining notes").click()
+        expect(checks.first).to_be_focused()
         checks.first.check()
+        button(estimate, "Review 1 remaining note").click()
+        expect(checks.last).to_be_focused()
         expect(estimate).to_contain_text("1 of 2")
         expect(button(estimate, "Save & review email")).to_be_disabled()
         estimate.get_by_label("Payment terms").fill("Net 45")

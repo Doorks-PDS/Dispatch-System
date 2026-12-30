@@ -90,17 +90,17 @@ def reminder_html(row, text=None):
     body = (generated if text is None else text).replace("\r\n", "\n").replace("\r", "\n")
     blocks = []
     for part in body.split("\n\n"):
-        safe = escape(part).replace("\n", "<br>")
+        safe = escape(part).replace("\n", " <br>\n")
         if part == summary:
             title, *detail = summary.splitlines()
-            lines = [f'<strong style="display:block;font-size:25px;line-height:1.25;color:{ink}">{escape(title)}</strong>']
+            lines = [f'<strong style="font-size:25px;line-height:1.25;color:{ink}">{escape(title)}</strong>']
             for line in detail:
                 if line.startswith("Balance due "):
-                    lines.append(f'<strong style="display:block;margin-top:5px;font-size:22px;color:{ink}">{escape(line)}</strong>')
+                    lines.append(f'<strong style="font-size:22px;color:{ink}">{escape(line)}</strong>')
                 else:
-                    lines.append(f'<div style="margin-top:6px">{escape(line)}</div>')
+                    lines.append(f'<span>{escape(line)}</span>')
             blocks.append(f'<div style="padding:16px 18px;margin:0 0 18px;background:{tint};border-left:5px solid {ink}">'
-                          + "".join(lines) + "</div>")
+                          + " <br>\n".join(lines) + "</div>")
         elif url and part == payment:
             blocks.append(f'<p style="margin:0 0 20px"><a href="{escape(url, quote=True)}" '
                           f'style="display:inline-block;padding:12px 20px;background:{ink};color:#fff;'
@@ -113,4 +113,4 @@ def reminder_html(row, text=None):
             '<div style="max-width:540px;margin:0 auto;background:#fff;padding:24px 20px;'
             'border:1px solid #d9e3e3;border-radius:10px;color:#19363a;overflow-wrap:anywhere;'
             'font:16px/1.5 Arial,Helvetica,sans-serif">'
-            + "".join(blocks) + '</div></body></html>')
+            + "\n".join(blocks) + '</div></body></html>')

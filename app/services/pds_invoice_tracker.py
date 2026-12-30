@@ -308,28 +308,45 @@ def _issued_pdf(request, number, snapshot, reference):
     return None
 
 
+_HOLD_MESSAGES = {
+    'revised_terms': 'Review the revised terms and due date.',
+    'sync': 'Review the changed invoice in QuickBooks Hub.',
+    'link': 'Check the invoice number and link in QuickBooks Hub.',
+    'balance': 'Run Web Connector to verify the current balance.',
+    'not_sent': 'Send the invoice through Doorks first.',
+    'email': 'Check the customer’s invoice email.',
+    'dates': 'Review payment terms and invoice dates.',
+    'pending_delivery': 'Confirm the last reminder delivery before sending again.',
+    'delivery': 'Check the email and delivery history before sending again.',
+    'connection': 'Check the QuickBooks Desktop connection.',
+    'sending_off': 'Ask an admin to enable document email delivery.',
+    'settings': 'Ask an admin to check QuickBooks and Moses email settings.',
+    'pdf': 'Verify the sent invoice PDF and its QuickBooks link.',
+}
+
+
 def _automatic_hold(row, actions, events):
     if row.get('terms_review'):
-        return 'Review the revised terms and due date.'
+        return _HOLD_MESSAGES['revised_terms']
     if row.get('sync_review'):
-        return 'Review the changed invoice in QuickBooks Hub.'
+        return _HOLD_MESSAGES['sync']
     if not row.get('qb_number'):
-        return 'Check the invoice number and link in QuickBooks Hub.'
+        return _HOLD_MESSAGES['link']
     if row.get('status') == 'Refresh balance' or row.get('balance') is None:
-        return 'Run Web Connector to verify the current balance.'
+        return _HOLD_MESSAGES['balance']
     if not row.get('desktop') and not actions:
-        return 'Send the invoice through Doorks first.'
+        return _HOLD_MESSAGES['not_sent']
     if not row.get('to'):
-        return 'Check the customer’s invoice email.'
+        return _HOLD_MESSAGES['email']
     if not row.get('next_date'):
-        return 'Review payment terms and invoice dates.'
+        return _HOLD_MESSAGES['dates']
     history = row['history']
     if any(h['state'] in ('Check delivery', 'Sending') for h in history):
-        return 'Confirm the last reminder delivery before sending again.'
+        return _HOLD_MESSAGES['pending_delivery']
     if any(h.get('delivery_status') in STOP for h in history) or any(
             events.get(action.get('provider_message_id'), {}).get('delivery_status') in STOP
             for action in actions):
-        return 'Check the email and delivery history before sending again.'
+        return _HOLD_MESSAGES['delivery']
     return ''
 
 
@@ -347,13 +364,13 @@ def _annotate_reminders(request, rows, config, issued=None, refs=None):
     if config.get('enabled'):
         try:
             if qb._mode(request) != 'desktop':
-                service = 'Check the QuickBooks Desktop connection.'
+                service = _HOLD_MESSAGES['connection']
             elif os.getenv('MOSES_PDS_DOCUMENT_SEND_ENABLED', '').lower() != 'true':
-                service = 'Ask an admin to enable document email delivery.'
+                service = _HOLD_MESSAGES['sending_off']
             else:
                 transport.ready(routing.MOSES)
         except HTTPException:
-            service = 'Ask an admin to check QuickBooks and Moses email settings.'
+            service = _HOLD_MESSAGES['settings']
     for row in rows:
         for entry in row['history']:
             entry.update(events.get(entry.get('provider_id'), {}))
@@ -364,7 +381,7 @@ def _annotate_reminders(request, rows, config, issued=None, refs=None):
         reason = _automatic_hold(row, actions, events) or service
         if not reason and not row.get('desktop') and row['days_left'] == 0:
             if not _issued_pdf(request, number, actions[-1]['snapshot'], refs.get('invoice:'+number, {})):
-                reason = 'Verify the sent invoice PDF and its QuickBooks link.'
+                reason = _HOLD_MESSAGES['pdf']
         if reason:
             row['automatic_hold'] = reason
 
@@ -610,6 +627,66 @@ def seconds_until_morning(now):
     return (target.astimezone(timezone.utc) - now.astimezone(timezone.utc)).total_seconds()
 
 
+def _reminder_counts(request):
+    """A counts-only snapshot. Use the tracker's own decisions without scheduling work."""
+    from collections import Counter
+    from types import SimpleNamespace
+    from app.services import pds_qbwc, pds_desktop_references
+
+    record = pds_desktop_references.company_profile(request)
+    if not record or not pds_qbwc._origin():
+        return {'verified': 0}
+
+    # The normal calendar and CRM list methods can backfill legacy records.
+    # The reminder decision needs no job links, and only the stored customer data.
+    state = request.app.state
+    crm = state.crm_store
+    accounts = crm._load_items(crm.customers_path)
+    index = state.documents_store._load()
+    documents = {doc.get('filename'): doc for doc in reversed(index['items'])}
+    snapshot = SimpleNamespace(
+        data_dir=state.data_dir,
+        crm_store=SimpleNamespace(list_customers=lambda: accounts),
+        documents_store=SimpleNamespace(dir=state.documents_store.dir, _load=lambda: index,
+                                        list_indexed_documents=lambda: index['items'], get_document=documents.get))
+    reader = SimpleNamespace(app=SimpleNamespace(state=snapshot), _read_only_report=True)
+    report = status(reader, record)
+    local = report['invoices']
+    desktop = imported_rows(reader, record)
+    counts = Counter(verified=1, enabled=int(report['enabled']), local=len(local), desktop=len(desktop),
+                     closed=0, paused=0, off=0, clear=0, held=0)
+    # Only fixed keys can reach the log. Never echo an invoice, hold text or exception.
+    reasons = {message: 'hold_' + code for code, message in _HOLD_MESSAGES.items()}
+    for row in local + desktop:
+        if row['closed']:
+            counts['closed'] += 1
+        elif row.get('awaiting_issue') or not (row.get('desktop') or row.get('local_receivable') or row.get('qb_number')):
+            counts['outside_open_list'] += 1
+        elif row['paused']:
+            counts['paused'] += 1
+        elif not report['enabled'] or not row['customer_enabled']:
+            counts['off'] += 1
+        elif row.get('automatic_hold'):
+            counts['held'] += 1
+            counts[reasons.get(row['automatic_hold'], 'hold_other')] += 1
+            if row['automatic_hold'] == _HOLD_MESSAGES['balance'] and row['status'] == 'Refresh balance':
+                counts['stale_balance'] += 1
+            if row.get('days_left') == 0:
+                counts['held_due_now'] += 1
+        else:
+            counts['clear'] += 1
+    return dict(counts)
+
+
+def _log_reminder_counts(request):
+    import json
+    logger = logging.getLogger('uvicorn.error')
+    try:
+        logger.info('PDS reminder counts %s', json.dumps(_reminder_counts(request), sort_keys=True))
+    except Exception:
+        logger.warning('PDS reminder counts unavailable')
+
+
 def install_reminder_clock(app):
     import asyncio
     from types import SimpleNamespace
@@ -631,8 +708,12 @@ def install_reminder_clock(app):
 
     async def start():
         app.state.invoice_reminder_clock = asyncio.create_task(clock())
+        # Independent of the clock so a slow or failed read cannot delay its checks.
+        app.state.invoice_reminder_report = asyncio.create_task(
+            asyncio.to_thread(_log_reminder_counts, SimpleNamespace(app=app)))
 
     async def stop():
+        app.state.invoice_reminder_report.cancel()
         task = app.state.invoice_reminder_clock
         task.cancel()
         try:
