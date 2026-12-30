@@ -1,0 +1,4 @@
+date_utc,raw_eso_id,gaia_predicted_kms,forecast_p025_kms,forecast_p975_kms,feros_k5_kms,measured_minus_predicted_kms,spectrum,consistent_raw_kms
+2025-05-22,FEROS.2025-05-22T05:13:19.781,74.793,73.0716,76.0478,75.627,0.8339,ESO reduced,74.703
+2025-06-25,FEROS.2025-06-25T07:10:21.153,73.3158,71.2022,75.0124,73.799,0.4832,ESO reduced,73.3981
+2025-09-18,FEROS.2025-09-18T02:08:17.379,68.1187,65.3301,70.6883,68.7839,0.6652,custom raw provisional,68.7839

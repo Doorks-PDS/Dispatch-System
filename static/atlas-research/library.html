@@ -1,0 +1,207 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="index,follow,max-image-preview:large"><meta name="referrer" content="no-referrer"><title>Research library · Atlas AI</title>
+<style>body{margin:0;background:#fafaf6;color:#112538;font-family:Arial,sans-serif}header{width:min(92%,1120px);margin:auto;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;border-bottom:1px solid #bdcbc8;padding:14px 0}header a{color:inherit;text-decoration:none;font-weight:600}header a:hover{text-decoration:underline}header>a{font-size:29px;letter-spacing:-1.4px}header>a span{font-weight:400;color:#2e6661}nav{display:flex;gap:17px;font-size:14px}nav a{padding:10px 0}@media(max-width:400px){header>a{font-size:23px}nav{gap:12px;font-size:13px}}</style></head><body><header><a href="index.html" id="atlas-root">atlas <span>AI</span></a><nav><a href="index.html">Study</a><a href="Lantern_Lab.html">Eclipse lab</a></nav></header><main><style>
+#atx-research{--ink:#122c3b;--blue:#21596a;--text:#465960;--rule:#c7d3d1;--bg:#fafaf6;--tint:#e5eeea;background:var(--bg);color:var(--ink);font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;letter-spacing:0;text-align:left;padding:0 0 26px;color-scheme:light}
+#atx-research.atx-store{--ink:#112538;--blue:#1a556f;--bg:#faf9f4;--tint:#e6ebef}
+#atx-research *{box-sizing:border-box}
+#atx-research [hidden]{display:none!important}
+#atx-research :is(h1,h2,h3,p,button,input,dialog){font-family:inherit;color:inherit;text-transform:none;letter-spacing:normal}
+#atx-research :is(h1,h2,h3,p){padding:0;margin:0}
+#atx-research :is(a,button,input,summary,video):focus-visible{outline:3px solid #c47826;outline-offset:3px}
+#atx-research a{color:inherit;text-underline-offset:4px}
+#atx-research button,#atx-research summary{cursor:pointer}
+#atx-research .atx-shell{width:min(92%,1120px);margin:auto}
+#atx-research .atx-top,#atx-research .atx-actions,#atx-research .atx-stat,#atx-research .atx-tools,#atx-research .atx-types,#atx-research .atx-search,#atx-research .atx-extras{display:flex;align-items:center;flex-wrap:wrap;gap:12px 20px}
+#atx-research .atx-top,#atx-research .atx-stat,#atx-research .atx-tools{justify-content:space-between}
+#atx-research .atx-top{padding:30px 0 24px;align-items:baseline}
+#atx-research h1{font-size:clamp(32px,4.3vw,56px);line-height:1.1;letter-spacing:-.05em;font-weight:670}
+#atx-research .atx-sig,#atx-research .atx-sky span,#atx-research .atx-file{font:600 12px/1.5 ui-monospace,Menlo,monospace;text-transform:uppercase;letter-spacing:.08em;color:var(--blue);overflow-wrap:anywhere}
+#atx-research .atx-feature{background:#0b1d31;color:#fff;display:grid;grid-template-columns:41% 59%;border-radius:15px;overflow:hidden}
+#atx-research .atx-sky{min-height:220px;display:grid;place-items:center;position:relative}
+#atx-research .atx-sky img{position:absolute;width:100%;height:100%;object-fit:cover;inset:0}
+#atx-research .atx-mark{width:44px;height:44px;border:1.4px solid #ffc47b;border-radius:100%;position:relative;outline:1px solid #ffc47b66;outline-offset:8px}
+#atx-research .atx-sky span{position:absolute;bottom:14px;left:16px;color:white;background:#07192cd6;font-size:10px;padding:4px 7px}
+#atx-research .atx-lead{padding:clamp(26px,4vw,48px);align-self:center}
+#atx-research .atx-feature .atx-sig,#atx-research .atx-text .atx-sig{color:#ffd393;font-size:11px}
+#atx-research h2{font:400 clamp(34px,4.1vw,54px)/1.08 Georgia,serif;letter-spacing:-.04em;margin:14px 0}
+#atx-research .atx-lead p,#atx-research .atx-text p{font-size:clamp(16px,1.6vw,18px);line-height:1.52;color:#d6e2eb;max-width:49ch}
+#atx-research .atx-actions{margin-top:24px;gap:8px 21px}
+#atx-research .atx-action,#atx-research .atx-more{display:inline-flex;gap:9px;align-items:center;min-height:46px;font-size:15px;font-weight:600;text-decoration:none}
+#atx-research .atx-action{color:#0b2235;background:#fbdeb0;border-radius:7px;padding:11px 16px}
+#atx-research .atx-action:hover{background:#fff}
+#atx-research .atx-more:hover,#atx-research .atx-preview:hover h3{text-decoration:underline;text-underline-offset:4px}
+#atx-research .atx-tools{padding-top:26px;gap:15px}
+#atx-research .atx-search{flex:1 1 290px;position:relative;gap:0;margin:0;max-width:540px}
+#atx-research .atx-search svg{position:absolute;left:15px;pointer-events:none;color:var(--blue)}
+#atx-research input{background:white;border:1px solid #9daeb2;border-radius:8px;padding:12px 8px 12px 46px;width:100%;height:49px;min-width:0;line-height:1.2;font-size:16px;box-shadow:none}
+#atx-research .atx-types{gap:3px}
+#atx-research button{background:transparent;min-height:42px;border:0;padding:8px 13px;border-radius:6px;font-size:14px;font-weight:600;line-height:1.25}
+#atx-research button:hover{background:var(--tint)}
+#atx-research button[aria-pressed=true]{background:var(--blue);color:white}
+#atx-research .atx-stat{min-height:49px;font-size:14px;color:var(--text);border-bottom:1px solid var(--rule)}
+#atx-research .atx-stat button{text-decoration:underline;text-underline-offset:4px}
+#atx-research .atx-group{padding:24px 0 10px}
+#atx-research .atx-group h2{font-family:inherit;font-size:25px;line-height:1.2;font-weight:650;margin:0 0 18px;letter-spacing:-.03em}
+#atx-research .atx-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:25px 20px}
+#atx-research .atx-tile{display:flex;flex-direction:column;min-width:0}
+#atx-research .atx-preview{display:block;text-decoration:none}
+#atx-research .atx-img{position:relative;display:block;overflow:hidden;background:#0b1d31;border-radius:10px;aspect-ratio:9/16}
+#atx-research .atx-img img{display:block;width:100%;height:100%;object-fit:cover;object-position:50% 24%}
+#atx-research .atx-img span{position:absolute;bottom:10px;left:10px;font:600 12px/1.4 system-ui;background:#08182deb;color:white;border:1px solid #ffffff59;padding:6px 12px;border-radius:24px}
+#atx-research .atx-preview:hover .atx-img span{background:#fbdeb0;color:#08182d}
+#atx-research h3{font-size:20px;font-weight:650;line-height:1.25;letter-spacing:-.02em;margin:14px 0 7px}
+#atx-research .atx-tile p{font-size:15px;color:var(--text);margin-bottom:6px}
+#atx-research .atx-read{font-size:14px;font-weight:650;display:inline-flex;color:var(--blue);min-height:42px;align-items:center;margin-top:auto;align-self:flex-start}
+#atx-research .atx-resource{border-top:1px solid var(--rule);padding-top:16px}
+#atx-research .atx-resource h3{margin-top:8px}
+#atx-research .atx-group[data-group=materials] .atx-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 30px}
+#atx-research .atx-credit{padding:22px 0;color:var(--text);font-size:14px;border-top:1px solid var(--rule);margin-top:28px;overflow-wrap:anywhere}
+#atx-research .atx-credit p{max-width:80ch;margin:0 0 10px}
+#atx-research summary{font-weight:600;line-height:2.75}
+#atx-research dialog{padding:0;border:0;border-radius:16px;width:min(92%,770px);max-height:94vh;max-height:94dvh;margin:auto;position:fixed;background:#0b1d31;color:white}
+#atx-research dialog::backdrop{background:#020d1adc}
+#atx-research .atx-screen{display:grid;grid-template-columns:46% 54%;align-items:center;position:relative}
+#atx-research .atx-close{position:absolute;z-index:2;right:10px;top:10px;border-radius:50%;width:44px;height:44px;background:#20364a;font-size:18px;color:white}
+#atx-research .atx-close:hover{background:#265377}
+#atx-research video{width:100%;aspect-ratio:9/16;max-height:87vh;display:block;object-fit:contain;background:black}
+#atx-research .atx-text{padding:62px 24px 30px}
+#atx-research .atx-text h2{font-size:clamp(32px,4vw,43px)}
+#atx-research .atx-extras{font-size:14px;margin-top:21px;color:#c9e6f6}
+#atx-research .atx-miss{font-size:18px;padding:46px 0}
+@media(min-width:861px) and (max-width:1050px){#atx-research .atx-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:860px){
+#atx-research .atx-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+#atx-research .atx-search{max-width:none;flex-basis:100%}
+#atx-research .atx-feature{grid-template-columns:38% 62%}
+}
+@media(max-width:630px){
+#atx-research .atx-feature,#atx-research .atx-group[data-group=materials] .atx-grid,#atx-research .atx-screen{grid-template-columns:1fr}
+#atx-research .atx-top{padding:21px 0 15px;gap:6px}
+#atx-research .atx-top .atx-sig{font-size:10px}
+#atx-research .atx-sky{min-height:148px}
+#atx-research .atx-lead{padding:21px}
+#atx-research .atx-actions{margin-top:16px;gap:7px 12px}
+#atx-research .atx-action,#atx-research .atx-more{font-size:14px}
+#atx-research .atx-action{padding:9px 12px}
+#atx-research .atx-tools{padding-top:18px;gap:7px}
+#atx-research .atx-types button{font-size:13px;padding:7px}
+#atx-research .atx-grid{gap:20px 14px}
+#atx-research .atx-tile p{font-size:14px}
+#atx-research h3{font-size:18px}
+#atx-research video{height:51vh;height:51dvh}
+#atx-research .atx-text{padding:17px 19px 25px}
+#atx-research .atx-text h2{font-size:28px;margin:9px 0}
+#atx-research .atx-text p{font-size:15px}
+#atx-research .atx-extras{margin-top:14px}
+#atx-research input{padding-left:38px}
+#atx-research .atx-search svg{left:10px}
+}
+@media(max-width:370px){#atx-research input{font-size:16px}#atx-research .atx-grid{grid-template-columns:1fr}#atx-research .atx-img{aspect-ratio:9/16}#atx-research .atx-types button{font-size:12px;padding:6px}}
+#atx-research .atx-feature .atx-sig{letter-spacing:.04em}
+#atx-research .atx-sig{line-height:1.6}
+#atx-research .atx-search input::placeholder{color:#53656e;opacity:1}
+#atx-research .atx-text .atx-sig{max-width:95%}
+@media(max-width:425px){#atx-research .atx-search input{padding-right:4px;font-size:16px}#atx-research .atx-search input::placeholder{font-size:14px}}
+</style>
+<section id="atx-research" class="atx-atlas" aria-labelledby="atx-title">
+  <div class="atx-shell">
+    <div class="atx-top"><h1 id="atx-title">Research library</h1><div class="atx-sig">Atlas AI &nbsp; / &nbsp; Astronomy</div></div>
+    <article class="atx-feature">
+      <div class="atx-sky"><img src="hero.jpg" alt="Pan-STARRS1 image of the field in Aquila"><div class="atx-mark"></div><span>Pan-STARRS1 · g band</span></div>
+      <div class="atx-lead">
+        <div class="atx-sig">Archival case study &nbsp; / &nbsp; Working paper</div>
+        <h2>Aquila’s Lantern</h2>
+        <p>What pulls this red giant around its 3.7-year orbit? We revisited a candidate from Müller-Horn et al. (2026). Two faint stars could explain the motion. A black hole remains unconfirmed.</p>
+        <div class="atx-actions"><a class="atx-action" href="Atlas_Lantern_Reel.mp4" data-watch="0"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16"><path d="M3 1l11 7L3 15Z" fill="currentColor"/></svg> Play 38 s preview</a><a class="atx-more" href="index.html">Open study</a></div>
+      </div>
+    </article>
+    <div class="atx-tools" hidden>
+      <label class="atx-search">
+        <svg fill="none" stroke="currentColor" stroke-width="1.8" width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7.3"/><path d="m15.5 15.5 6 6"/></svg>
+        <input type="search" aria-label="Search research by title, subject or Gaia ID" placeholder="Search by topic, title or Gaia ID" maxlength="140" autocomplete="off">
+      </label>
+      <div class="atx-types" role="group" aria-label="Filter by format"><button type="button" data-kind="all" aria-pressed="false">All</button><button type="button" data-kind="Film" aria-pressed="false">Films</button><button type="button" data-kind="Paper" aria-pressed="false">Papers</button><button type="button" data-kind="Interactive" aria-pressed="false">Labs</button><button type="button" data-kind="Data" aria-pressed="false">Data</button></div>
+    </div>
+    <div class="atx-stat" hidden><span role="status" aria-live="polite"></span><button type="button" hidden>Clear filters</button></div>
+    <div class="atx-groups"><section class="atx-group" data-group="films"><h2>Short films</h2><div class="atx-grid"><article class="atx-tile" data-match="Aquila’s Lantern Aquila Aquilas Lantern astronomy red giant Gaia DR4 DR3 star companion black hole stellar archival Müller-Horn 4504239959788703744 Swift gravity gravitational lensing photons X-ray XRT recorded events" data-type="Film" data-study="Aquila’s Lantern" data-landing="index.html"><a class="atx-preview" href="Atlas_Lantern_Reel.mp4" data-watch="0" aria-label="Play Can gravity reveal the companion?"><span class="atx-img"><img loading="lazy" src="Lensing.jpg" alt=""><span>Play · 0:38</span></span><h3>Can gravity reveal the companion?</h3></a><p>This narrated diagram film compares modeled light bending with recorded X-ray events.</p><a class="atx-read" href="index.html#gravity">View evidence</a></article><article class="atx-tile" data-match="Aquila’s Lantern Aquila Aquilas Lantern astronomy red giant Gaia DR4 DR3 star companion black hole stellar archival Müller-Horn 4504239959788703744 mass infrared MIST 2MASS spectroscopy" data-type="Film" data-study="Aquila’s Lantern" data-landing="index.html"><a class="atx-preview" href="Lantern_Mass.mp4" data-watch="1" aria-label="Play Weighing the unseen"><span class="atx-img"><img loading="lazy" src="Mass.jpg" alt=""><span>Play · 1:00</span></span><h3>Weighing the unseen</h3></a><p>An earlier estimate of the hidden mass. See the working paper for the updated fit.</p><a class="atx-read" href="index.html#mass">View evidence</a></article><article class="atx-tile" data-match="Aquila’s Lantern Aquila Aquilas Lantern astronomy red giant Gaia DR4 DR3 star companion black hole stellar archival Müller-Horn 4504239959788703744 FEROS spectroscopy radial velocity spectra telescope ESO" data-type="Film" data-study="Aquila’s Lantern" data-landing="index.html"><a class="atx-preview" href="Lantern_FEROS.mp4" data-watch="2" aria-label="Play Three nights in Chile"><span class="atx-img"><img loading="lazy" src="FEROS.jpg" alt=""><span>Play · 1:00</span></span><h3>Three nights in Chile</h3></a><p>The first comparison used two archive reductions and one preliminary spectrum. The paper also compares all three processed the same way.</p><a class="atx-read" href="index.html#evidence">View evidence</a></article><article class="atx-tile" data-match="Aquila’s Lantern Aquila Aquilas Lantern astronomy red giant Gaia DR4 DR3 star companion black hole stellar archival Müller-Horn 4504239959788703744 orbital motion pair binary illustration" data-type="Film" data-study="Aquila’s Lantern" data-landing="index.html"><a class="atx-preview" href="Lantern_Orbit.mp4" data-watch="3" aria-label="Play The unseen companion"><span class="atx-img"><img loading="lazy" src="Orbit.jpg" alt=""><span>Play · 1:00</span></span><h3>The unseen companion</h3></a><p>An earlier, higher mass estimate illustrates why two small stars could be harder to see than one.</p><a class="atx-read" href="index.html#geometry">View evidence</a></article><article class="atx-tile" data-match="Aquila’s Lantern Aquila Aquilas Lantern astronomy red giant Gaia DR4 DR3 star companion black hole stellar archival Müller-Horn 4504239959788703744 NASA TESS tilt faint pair photometry" data-type="Film" data-study="Aquila’s Lantern" data-landing="index.html"><a class="atx-preview" href="Lantern_Eclipse.mp4" data-watch="4" aria-label="Play The missing eclipse"><span class="atx-img"><img loading="lazy" src="Eclipse.jpg" alt=""><span>Play · 0:43</span></span><h3>The missing eclipse</h3></a><p>This two-day example tests a specific alignment. The later study also tests ten-day pairs.</p><a class="atx-read" href="index.html#experiment">View evidence</a></article></div></section><section class="atx-group" data-group="materials"><h2>Papers, labs and data</h2><div class="atx-grid"><article class="atx-tile atx-resource" data-match="Aquila’s Lantern Aquila Aquilas Lantern astronomy red giant Gaia DR4 DR3 star companion black hole stellar archival Müller-Horn 4504239959788703744 parallax MIST 2MASS infrared Swift ultraviolet UVW1 UVM2 tilt bright stars light bending gravity radio lensing" data-type="Paper"><div class="atx-file">Paper &nbsp; / &nbsp; PDF</div><h3>Aquila’s Lantern · Revision 5</h3><p>Read the 23-page case study, including the joint orbit, light bending, X-rays, radio and the test for two stars.</p><a class="atx-read" href="Lantern_Mass.pdf" aria-label="Read paper · Aquila’s Lantern · Revision 5">Read paper</a></article><article class="atx-tile atx-resource" data-match="Aquila’s Lantern Aquila Aquilas Lantern astronomy red giant Gaia DR4 DR3 star companion black hole stellar archival Müller-Horn 4504239959788703744 FEROS ESO radial velocity La Silla spectroscopy" data-type="Paper"><div class="atx-file">Paper &nbsp; / &nbsp; PDF</div><h3>Checking the orbit</h3><p>The earlier spectroscopy study compares three observations from Chile with a predicted orbit.</p><a class="atx-read" href="Lantern_Paper.pdf" aria-label="Read paper · Checking the orbit">Read paper</a></article><article class="atx-tile atx-resource" data-match="Aquila’s Lantern Aquila Aquilas Lantern astronomy red giant Gaia DR4 DR3 star companion black hole stellar archival Müller-Horn 4504239959788703744 gravity gravitational lensing X-ray radio angle mass" data-type="Interactive"><div class="atx-file">Interactive &nbsp; / &nbsp; Lab</div><h3>Bend the light</h3><p>Adjust the angle and mass, then examine the X-ray events and radio images.</p><a class="atx-read" href="Lantern_Lensing.html" aria-label="Open lab · Bend the light">Open lab</a></article><article class="atx-tile atx-resource" data-match="Aquila’s Lantern Aquila Aquilas Lantern astronomy red giant Gaia DR4 DR3 star companion black hole stellar archival Müller-Horn 4504239959788703744 TESS inclination photometry simulated pairs recovery" data-type="Interactive"><div class="atx-file">Interactive &nbsp; / &nbsp; Model</div><h3>Five ways to tilt a pair</h3><p>Test whether eclipses would still be visible if two fainter stars circled each other every ten days.</p><a class="atx-read" href="index.html#blind" aria-label="Try the model · Five ways to tilt a pair">Try the model</a></article><article class="atx-tile atx-resource" data-match="Aquila’s Lantern Aquila Aquilas Lantern astronomy red giant Gaia DR4 DR3 star companion black hole stellar archival Müller-Horn 4504239959788703744 inclination eclipse geometry" data-type="Interactive"><div class="atx-file">Interactive &nbsp; / &nbsp; Model</div><h3>Tilt the orbit</h3><p>Find the angle where the companion’s path grazes the star.</p><a class="atx-read" href="index.html#geometry" aria-label="Try the model · Tilt the orbit">Try the model</a></article><article class="atx-tile atx-resource" data-match="Aquila’s Lantern Aquila Aquilas Lantern astronomy red giant Gaia DR4 DR3 star companion black hole stellar archival Müller-Horn 4504239959788703744 NASA TESS photometry experiment" data-type="Interactive"><div class="atx-file">Interactive &nbsp; / &nbsp; Lab</div><h3>Eclipse lab</h3><p>Try a different tilt for the pair of faint stars and watch the light curve.</p><a class="atx-read" href="Lantern_Lab.html" aria-label="Open lab · Eclipse lab">Open lab</a></article><article class="atx-tile atx-resource" data-match="Aquila’s Lantern Aquila Aquilas Lantern astronomy red giant Gaia DR4 DR3 star companion black hole stellar archival Müller-Horn 4504239959788703744 forecast spectroscopy lines velocity blue light 2027" data-type="Data"><div class="atx-file">Data &nbsp; / &nbsp; PNG</div><h3>A prediction in blue light</h3><p>See when two hidden stars could leave a distinct trace in a spectrum.</p><a class="atx-read" href="Lantern_Reversal.png" aria-label="View graphic · A prediction in blue light">View graphic</a></article><article class="atx-tile atx-resource" data-match="Aquila’s Lantern Aquila Aquilas Lantern astronomy red giant Gaia DR4 DR3 star companion black hole stellar archival Müller-Horn 4504239959788703744 Swift UV UVW1 UVM2 comet diagram image" data-type="Data"><div class="atx-file">Data &nbsp; / &nbsp; PNG</div><h3>The ultraviolet view</h3><p>Compare the same patch of sky in visible light and two Swift filters.</p><a class="atx-read" href="Lantern_Swift.png" aria-label="View graphic · The ultraviolet view">View graphic</a></article><article class="atx-tile atx-resource" data-match="Aquila’s Lantern Aquila Aquilas Lantern astronomy red giant Gaia DR4 DR3 star companion black hole stellar archival Müller-Horn 4504239959788703744 chart diagram velocity" data-type="Data"><div class="atx-file">Data &nbsp; / &nbsp; PNG</div><h3>Motion of the red giant</h3><p>Trace the star’s changing speed over one orbit.</p><a class="atx-read" href="Lantern_Motion.png" aria-label="View graphic · Motion of the red giant">View graphic</a></article><article class="atx-tile atx-resource" data-match="Aquila’s Lantern Aquila Aquilas Lantern astronomy red giant Gaia DR4 DR3 star companion black hole stellar archival Müller-Horn 4504239959788703744 FEROS Chile telescope radial velocity spectroscopy ESO" data-type="Data"><div class="atx-file">Data &nbsp; / &nbsp; CSV</div><h3>Three nights of measurements</h3><p>Compare the measured and predicted velocities in a table.</p><a class="atx-read" href="Lantern_Velocities.csv" aria-label="Download data · Three nights of measurements">Download data</a></article><article class="atx-tile atx-resource" data-match="Aquila’s Lantern Aquila Aquilas Lantern astronomy red giant Gaia DR4 DR3 star companion black hole stellar archival Müller-Horn 4504239959788703744 FEROS graph Chile chart spectroscopy ESO" data-type="Data"><div class="atx-file">Data &nbsp; / &nbsp; PNG</div><h3>Velocity comparison</h3><p>See how closely each spectrum matches the prediction.</p><a class="atx-read" href="Lantern_Results.png" aria-label="View graphic · Velocity comparison">View graphic</a></article><article class="atx-tile atx-resource" data-match="Aquila’s Lantern Aquila Aquilas Lantern astronomy red giant Gaia DR4 DR3 star companion black hole stellar archival Müller-Horn 4504239959788703744 diagram model eclipse NASA TESS illustration" data-type="Data"><div class="atx-file">Data &nbsp; / &nbsp; PNG</div><h3>A possible three-star system</h3><p>Explore the layout of a giant and a hypothetical close pair.</p><a class="atx-read" href="Lantern_Diagram.png" aria-label="View graphic · A possible three-star system">View graphic</a></article></div></section></div>
+    <p class="atx-miss" hidden>No matches. Try “orbit”, “TESS” or part of the Gaia number.</p>
+    <div class="atx-credit"><p><strong>Aquila’s Lantern</strong> is our nickname for Gaia 4504239959788703744. The identity of its unseen companion remains open. Orbit scenes show models. The lead film uses an AI narrator and on-screen text. The four earlier films use preliminary estimates. The latest working paper takes precedence.</p>
+      <details><summary>Sources and film credits</summary><p>This collection includes selected figures and a velocity table. The separate analysis archives cited in the paper are outside these downloads.</p><p>Candidate selected by <a href="https://doi.org/10.1051/0004-6361/202557587">Müller-Horn et al. (2026)</a>. Sky image from Pan-STARRS1 via CDS. FEROS spectra from the MPG/ESO 2.2 m telescope at La Silla, programme 115.28K4.001. Additional data and models from ESA Gaia and DPAC, 2MASS, NASA TESS, NASA Swift XRT and UVOT via HEASARC, NRAO VLASS via CADC and MIST.</p><p>Based on data obtained from the ESO Science Archive Facility with DOI: <a href="https://doi.eso.org/10.18727/archive/24">https://doi.eso.org/10.18727/archive/24</a></p><a href="index.html#credits">Full acknowledgements and limitations</a></details>
+    </div>
+    <dialog aria-labelledby="atx-film-title"><div class="atx-screen">
+      <button type="button" class="atx-close" aria-label="Close preview">&times;</button>
+      <video controls playsinline preload="none" aria-label="Selected short film"></video>
+      <div class="atx-text">
+        <div class="atx-sig">Short film &nbsp; / &nbsp; <span></span></div>
+        <h2 id="atx-film-title"></h2><p></p>
+        <div class="atx-actions"><a class="atx-action">Explore the evidence</a><a class="atx-more">Open study</a></div>
+        <div class="atx-extras"><a>Read transcripts</a><a>Open video</a></div>
+      </div>
+    </div></dialog>
+  </div>
+</section>
+
+<script>
+(()=>{
+  const root=document.getElementById('atx-research');
+  if(!root||root.dataset.ready)return;
+  root.dataset.ready='true';
+  const get=s=>root.querySelector(s), all=s=>Array.from(root.querySelectorAll(s));
+  const field=get('input'), types=all('[data-kind]'), items=all('[data-match]'), groups=all('.atx-group');
+  const clear=get('.atx-stat button'), status=get('[role=status]');
+  const clean=s=>s.normalize('NFKD').toLowerCase().replace(/[\u0300-\u036f’']/g,'').replace(/[^a-z0-9]+/g,' ').trim();
+  const keys=items.map(i=>clean(Array.from(i.querySelectorAll('h3,p,.atx-file')).map(n=>n.textContent).join(' ')+' '+i.dataset.match+' '+i.dataset.type));
+  let filter='all';
+  function render(){
+    const terms=clean(field.value).split(/\s+/);
+    let count=0;
+    items.forEach((i,k)=>{
+      i.hidden=(filter!=='all'&&filter!==i.dataset.type)||!terms.every(t=>keys[k].includes(t));
+      if(!i.hidden)count++;
+    });
+    types.forEach(t=>t.setAttribute('aria-pressed',String(t.dataset.kind===filter)));
+    groups.forEach(g=>g.hidden=!g.querySelector('[data-match]:not([hidden])'));
+    clear.hidden=filter==='all'&&!field.value;
+    status.textContent=count+(count===1?' result':' results');
+    get('.atx-miss').hidden=!!count;
+    get('.atx-feature').hidden=!clear.hidden;
+  }
+  get('.atx-tools').hidden=get('.atx-stat').hidden=false;
+  field.addEventListener('input',render);
+  types.forEach(b=>b.addEventListener('click',()=>{filter=b.dataset.kind;render()}));
+  clear.addEventListener('click',()=>{field.value='';filter='all';render();field.focus()});
+  const url=new URL(location.href);
+  field.value=(url.searchParams.get('q')||'').slice(0,140);
+  const type=url.searchParams.get('format');
+  if(types.some(t=>t.dataset.kind===type))filter=type;
+  render();
+  const modal=get('dialog'),video=get('video');
+  if(!modal.showModal)return;
+  const films=all('.atx-tile [data-watch]');
+  all('[data-watch]').forEach(a=>a.addEventListener('click',e=>{
+    if(e.metaKey||e.shiftKey||e.ctrlKey||e.altKey)return;
+    const film=films[Number(a.dataset.watch)];
+    if(!film)return;
+    e.preventDefault();
+    const card=film.closest('.atx-tile');
+    const title=card.querySelector('h3').textContent;
+    get('#atx-film-title').textContent=title;
+    get('.atx-text p').textContent=card.querySelector('p').textContent;
+    get('.atx-text .atx-sig span').textContent=card.dataset.study;
+    get('dialog .atx-action').href=card.querySelector('.atx-read').href;
+    get('dialog .atx-more').href=card.dataset.landing;
+    const lead=film.href.endsWith('/Atlas_Lantern_Reel.mp4');
+    get('.atx-extras a').href=card.dataset.landing+(lead?'#lensing-script':'#transcripts');
+    get('.atx-extras a').textContent=lead?'Read the reel':'Read transcripts';
+    get('.atx-extras a:last-child').href=film.href;
+    video.setAttribute('aria-label',title);
+    video.poster=card.querySelector('img').src; video.src=film.href;
+    modal.showModal(); modal.scrollTop=0;
+    video.play().catch(()=>{});
+  }));
+  get('.atx-close').addEventListener('click',()=>modal.close());
+  modal.addEventListener('click',e=>{if(e.target===modal)modal.close()});
+  modal.addEventListener('close',()=>{video.pause();video.removeAttribute('src');video.load()});
+  window.addEventListener('pagehide',()=>{if(modal.open)modal.close()});
+})();
+</script>
+</main><script>if(location.protocol!=='file:')document.getElementById('atlas-root').href='/software';</script></body></html>

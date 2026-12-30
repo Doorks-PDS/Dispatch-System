@@ -4,14 +4,20 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="atlas-page-revision" content="atlas-806">
-  <title>{{ title }} | Atlas by Saddleback Design Co.</title>
-  <meta name="description" content="Explore self-paced AI courses, bring hands-on training to your office, or plan custom software around the way your team works.">
+  {% if page == "home" %}
+  {% set title = "Astronomy, AI research and interactive experiments" %}
+  {% set description = "Explore Aquila’s Lantern through five short films, telescope data and interactive models. Try an AI evidence check or explore Atlas training and software." %}
+  {% else %}
+  {% set description = "Explore self-paced AI courses, bring hands-on training to your office, or plan custom software around the way your team works." %}
+  {% endif %}
+  <title>{{ title }} | Atlas AI by Saddleback Design Co.</title>
+  <meta name="description" content="{{ description }}">
   <meta name="robots" content="index,follow,max-image-preview:large">
   <meta name="theme-color" content="#183a2b">
   <meta property="og:type" content="website">
-  <meta property="og:title" content="{{ title }} | Atlas">
-  <meta property="og:description" content="Self-paced AI courses, on-site workshops for office teams, and custom business software.">
-  <meta property="og:image" content="https://dispatch-system-pl8q.onrender.com{{ '/static/atlas_courses/workshop.webp' if page == 'learning' else '/static/atlas_hero_mountains.webp' }}">
+  <meta property="og:title" content="{{ title }} | Atlas AI">
+  <meta property="og:description" content="{{ description }}">
+  <meta property="og:image" content="https://dispatch-system-pl8q.onrender.com{{ '/static/atlas-research/hero.jpg' if page == 'home' else '/static/atlas_courses/workshop.webp' if page == 'learning' else '/static/atlas_hero_mountains.webp' }}">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="stylesheet" href="/static/atlas_storefront_612.css?v=806-blog2">
   {% if page == 'learning' %}<link rel="stylesheet" href="/static/atlas_courses/catalog.css?v=lang1">{% endif %}
@@ -20,8 +26,11 @@
   <script defer src="/static/atlas_courses/workshop-catalog.js?v=1"></script>
   {% endif %}
   <link rel="stylesheet" href="/static/atlas_moses_public.css">
+  <link rel="stylesheet" href="/static/atlas_research_entry.css?v=5">
   {% if page == 'learning' %}
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"CollectionPage","name":"Atlas Learning Center","description":"Business AI workshops, self-paced courses and instructor-led training.","publisher":{"@type":"Organization","name":"Saddleback Design Co."}}</script>
+  {% elif page == 'home' %}
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"CollectionPage","name":"Atlas AI","description":{{ description|tojson }},"publisher":{"@type":"Organization","name":"Saddleback Design Co."}}</script>
   {% else %}
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Atlas","applicationCategory":"BusinessApplication","operatingSystem":"Web","description":"Custom business software built around service workflows, existing records, scheduling, documents, inventory and reporting.","publisher":{"@type":"Organization","name":"Saddleback Design Co."}}</script>
   {% endif %}
@@ -32,12 +41,13 @@
   <a class="skip-link" href="#main">Skip to content</a>
   <header class="site-header">
     <div class="nav wrap">
-      <a href="/software" class="brand" aria-label="Atlas by Saddleback Design Co.">atlas<span>BY SADDLEBACK DESIGN CO.</span></a>
+      <a href="/software" class="brand" aria-label="Atlas AI by Saddleback Design Co.">atlas AI<span>BY SADDLEBACK DESIGN CO.</span></a>
       <nav class="nav-links" aria-label="Main navigation">
         <div class="nav-pages">
           <a href="/software/learning" {% if page == "learning" %}aria-current="page"{% endif %}>Learning Center</a>
           <a href="/software/custom" {% if page == "custom" %}aria-current="page"{% endif %}>Custom Software</a>
           <a href="/software#blog">Blog</a>
+          <a href="/software#research">Research</a>
           <a href="https://atlas-ai-shop.fourthwall.com/" aria-label="Shop Atlas apparel and accessories">Shop</a>
         </div>
         <a class="button nav-cta" href="/software/contact{% if page == 'learning' %}?topic=Atlas+Learning&amp;locale={{ locale }}{% endif %}" {% if page == "contact" %}aria-current="page"{% endif %}>Let’s talk</a>
@@ -46,8 +56,57 @@
   </header>
   <main id="main">
 {% if page == "home" %}
+<section class="atlas-research-feature wrap" id="research" aria-labelledby="atlas-research-title" tabindex="-1">
+  <div class="atlas-research-copy">
+    <p class="eyebrow">
+      <svg viewBox="0 0 42 42" width="26" height="26" fill="none" aria-hidden="true">
+        <circle cx="21" cy="21" r="16" stroke="currentColor" stroke-width="1.4" stroke-dasharray="17 8" transform="rotate(14 21 21)"/>
+        <path d="M21 0Q22.5 19.5 40 21Q22.5 22.5 21 42Q19.5 22.5 2 21Q19.5 19.5 21 0" fill="currentColor"/>
+      </svg>
+      Atlas AI · Space research
+    </p>
+    <h1 id="atlas-research-title">Aquila’s Lantern</h1>
+    <p>What pulls this red giant around its 3.7-year orbit? We revisited a candidate from Müller-Horn et al. (2026). Two faint stars could explain the motion. A black hole remains unconfirmed.</p>
+    <div class="atlas-research-links">
+      <a class="button light" href="/static/atlas-research/index.html">Open study <span aria-hidden="true">→</span></a>
+      <a href="/static/atlas-research/library.html">Browse research</a>
+      <a href="/static/atlas-research/Lantern_Lensing.html">Try the model</a>
+    </div>
+    <details>
+      <summary>Data and image credits</summary>
+      <p>Original <a href="https://doi.org/10.1051/0004-6361/202557587">candidate study</a>. Sky image from Pan-STARRS1 via CDS. ESA Gaia and DPAC, NASA Swift via HEASARC and NRAO VLASS via CADC. FEROS spectra from the MPG/ESO 2.2 m telescope at La Silla, programme 115.28K4.001. Based on data obtained from the ESO Science Archive Facility with DOI: <a href="https://doi.eso.org/10.18727/archive/24">10.18727/archive/24</a>. <a href="/static/atlas-research/index.html#credits">All sources</a></p>
+    </details>
+  </div>
+  <figure>
+    <video controls playsinline preload="none" poster="/static/atlas-research/Lensing.jpg" width="270" height="480"
+           aria-label="Can gravity reveal the companion? A narrated diagram film with on-screen text"
+           src="/static/atlas-research/Atlas_Lantern_Reel.mp4">
+      <a href="/static/atlas-research/Atlas_Lantern_Reel.mp4">Watch the film (MP4)</a>
+    </video>
+    <figcaption>38 seconds · <a href="/static/atlas-research/index.html#lensing-script">Read the reel</a></figcaption>
+  </figure>
+</section>
+<section class="atlas-evidence wrap" aria-labelledby="evidence-title">
+  <div>
+    <p class="eyebrow">AI research · Evidence check</p>
+    <h2 id="evidence-title">Did the star brighten by 0.0038%?</h2>
+    <p>Imagine an AI summary says it did. Open the two records below to check that claim.</p>
+  </div>
+  <div class="evidence-records">
+    <details>
+      <summary>What the model predicts</summary>
+      <p>In our simulation, a compact object crossing the center of the star’s face could bend enough light toward Earth to produce that tiny increase. Move the path off center to see how the prediction changes.</p>
+      <a href="/static/atlas-research/Lantern_Lensing.html">Adjust the alignment <span aria-hidden="true">→</span></a>
+    </details>
+    <details>
+      <summary>What the telescope recorded</summary>
+      <p>We haven’t observed that flash. A separate search in NASA’s Swift data found one X-ray event in the target circle. Background noise alone could explain it. An accurate summary would describe the 0.0038% increase as a prediction.</p>
+      <a href="/static/atlas-research/index.html#gravity">Inspect the evidence <span aria-hidden="true">→</span></a>
+    </details>
+  </div>
+</section>
 <section class="atlas-entry wrap">
-  <div class="entry-intro"><h1>Put AI to work <em>in your business.</em></h1><p>Learn the tools with your team, or work with Atlas to build software around the jobs you do every day.</p></div>
+  <div class="entry-intro"><h2>Put AI to work in your business.</h2><p>Learn the tools with your team, or work with Atlas to build software around the jobs you do every day.</p></div>
   <div class="entry-choices">
     <a href="/software/learning"><img src="/static/atlas_workflows/lesson.webp" width="800" height="480" alt="Course preview for Build a Better Prompt"><div><h2>Learning Center <span class="entry-arrow" aria-hidden="true"></span></h2><p>Try the free Business AI in Practice workshop in 11 languages, explore six courses or bring a workshop to your office.</p></div></a>
     <a href="/software/custom"><img src="/static/atlas_hero_concept.webp" width="1000" height="500" alt="An Atlas workspace for dispatch and accounting"><div><h2>Custom Software <span class="entry-arrow" aria-hidden="true"></span></h2><p>Connect scheduling, fieldwork, purchasing and billing in one workspace.</p></div></a>
@@ -268,7 +327,7 @@
 </section>
 {% endif %}
   </main>
-  <footer class="site-footer"><div class="wrap"><a href="/software" class="brand">atlas<span>BY SADDLEBACK DESIGN CO.</span></a><p>AI training and custom business software.</p><nav aria-label="Footer"><a href="https://atlas-ai-shop.fourthwall.com/pages/blog">Blog</a><a href="https://atlas-ai-shop.fourthwall.com/" aria-label="Shop Atlas apparel and accessories">Shop</a><a href="/software/contact">Contact</a></nav></div></footer>
+  <footer class="site-footer"><div class="wrap"><a href="/software" class="brand">atlas AI<span>BY SADDLEBACK DESIGN CO.</span></a><p>Space research, AI training and custom software.</p><nav aria-label="Footer"><a href="https://atlas-ai-shop.fourthwall.com/pages/blog">Blog</a><a href="/software#research">Research</a><a href="https://atlas-ai-shop.fourthwall.com/" aria-label="Shop Atlas apparel and accessories">Shop</a><a href="/software/contact">Contact</a></nav></div></footer>
   <div id="atlas-moses-chat-widget" aria-label="Moses public product assistant">
     <button type="button" data-moses-open aria-expanded="false" aria-controls="atlas-moses-chat-panel" aria-label="Moses · Ask about Atlas"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H9l-6 4V5a1 1 0 0 1 1-1ZM8 9h8m-8 4h5"/></svg><span>Moses · Ask about Atlas</span></button>
     <section data-moses-panel id="atlas-moses-chat-panel" role="dialog" aria-label="Moses product chat" hidden>

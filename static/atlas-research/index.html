@@ -1,0 +1,376 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#081424">
+  <meta name="description" content="What’s pulling on this red giant? Explore the modeled lensing signal and inspect real X-ray and radio observations.">
+  <meta name="robots" content="index,follow,max-image-preview:large">
+  <meta name="referrer" content="no-referrer">
+  <title>Aquila’s Lantern · Atlas AI Research</title>
+  <link rel="stylesheet" href="research.css">
+  <script defer src="research.js"></script>
+</head>
+<body id="top">
+  <a class="skip" href="#main">Skip to the study</a>
+  <header>
+    <div class="wrap bar">
+      <a class="brand" href="#top" aria-label="Atlas AI Research home">
+        <svg viewBox="0 0 42 42" width="37" height="37" fill="none" aria-hidden="true">
+          <circle cx="21" cy="21" r="16.2" stroke="currentColor" stroke-width="1.1" stroke-dasharray="17.5 8" transform="rotate(14 21 21)"/>
+          <path d="M21 0Q22.5 19.5 40 21Q22.5 22.5 21 42Q19.5 22.5 2 21Q19.5 19.5 21 0" fill="currentColor"/>
+        </svg>
+        <span>atlas <b>AI</b></span><span class="brand-tag">Research</span>
+      </a>
+      <nav aria-label="Study">
+        <a href="#swift">Swift</a>
+        <a href="#blind">Tilt test</a>
+        <a href="#mass">Mass</a>
+        <a href="#films">Films</a>
+        <a href="Lantern_Lab.html">Eclipse lab <svg viewBox="0 0 18 18" aria-hidden="true" width="15" height="15" stroke="currentColor" stroke-width="1.8" fill="none"><path d="M3 15L15 3M4 3H15V14"/></svg></a>
+      </nav>
+    </div>
+  </header>
+  <main id="main">
+    <section class="hero" aria-labelledby="study-title">
+      <div class="wrap mast">
+        <div class="intro">
+          <p class="kicker"><span>Four giants</span> <span>Study 01 · Rev 5</span></p>
+          <h1 id="study-title">Aquila’s Lantern</h1>
+          <h2>What’s pulling on this red giant?</h2>
+          <p style="font-size:0.98rem;line-height:1.5">An exploratory study of a candidate from <a style="color:inherit;text-decoration:underline" href="https://doi.org/10.1051/0004-6361/202557587">Müller-Horn et al. (2026)</a>. This working paper has yet to undergo peer review.</p><p class="lead">The red giant completes an orbit every 3.7 years. Is it circling two faint stars, a neutron star or a black hole?</p>
+          <div class="actions">
+            <a class="button" href="Lantern_Mass.pdf">Read the study <span>PDF</span></a>
+            <a class="watch" href="#gravity"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><circle cx="12" cy="12" r="10.8" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M10 7.5L17 12 10 16.5Z" fill="currentColor"/></svg>Watch the reel</a>
+            <a href="Lantern_Lensing.html">Try the model →</a><a href="library.html">Research library</a>
+          </div>
+        </div>
+        <figure class="sky">
+          <img src="hero.jpg" alt="The bright central source is one point of light in a dense field of stars." width="1200" height="730" fetchpriority="high">
+          <svg class="target" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+            <circle cx="50" cy="50" r="27"/>
+            <path d="M50 4V16M50 84V96M4 50H16M84 50H96"/>
+          </svg>
+          <figcaption><span>Gaia 4504239959788703744</span>Pan-STARRS1 · g band</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section id="gravity" aria-labelledby="gravity-title">
+      <div class="wrap chapter split swift"><div class="explain">
+        <p class="kicker">New <span>Light bending and X-rays</span></p>
+        <h2 id="gravity-title">Could gravity make the star look brighter?</h2>
+        <p>If a compact object passes in front of the giant, its gravity could bend extra starlight toward Earth. Even a central pass in our model would brighten the star by only <strong>0.0038%</strong>. The available measurements could easily miss it.</p>
+        <p>The strongest X-ray check found one event where the background alone predicts about half an event on average. Four radio images also showed no clear source.</p>
+        <p class="finding">The updated orbit fit gives 2.44 solar masses for one dark object or 2.50 in total for two equal stars. Both fit. Deep blue spectra could reveal two moving sets of lines.</p>
+        <div class="actions"><a class="button" href="Lantern_Lensing.html">Try the model →</a><a href="Lantern_Lensing.html#sky">Inspect the observations</a></div>
+        <details id="lensing-script"><summary>Read the reel in words</summary><p><strong>Narration</strong> · What’s pulling this red giant around its orbit every three point seven years? If the companion passes in front, its gravity can bend more starlight toward us. At this angle, the companion slips just past the edge of the giant. Even a perfect crossing would brighten the star by just thirty-eight parts per million. NASA’s Swift telescope recorded one X-ray event near the star. Background noise could explain it. Two faint stars still fit the orbit. A black hole remains unconfirmed.</p><p><strong>What the diagrams show</strong> · What pulls on this red giant? The giant and its unseen companion circle a shared center of gravity every 3.7 years. A foreground object can focus more light toward Earth. At 87.3° the lens misses the disk and the model brightens by only 0.0026 parts per million. At 90° the idealized central crossing peaks near 38 parts per million. The Swift X-ray count is consistent with background. The companion could be a black hole, a neutron star or a pair of fainter stars.</p></details>
+        <div class="actions"><a href="Atlas_Lantern_Reel.mp4">Open the short film</a><a href="#swift">Continue to ultraviolet ↓</a></div>
+        </div>
+        <figure style="max-width:350px;width:100%;justify-self:center"><video id="lens-video" controls playsinline preload="metadata" width="540" height="960" poster="Lensing.jpg" src="Atlas_Lantern_Reel.mp4" aria-label="Light bending and Swift X-rays. Narrated animation with on-screen explanations."></video><figcaption class="small">37.5 seconds · AI narration · Simulated orbits and recorded X-ray events</figcaption></figure>
+      </div>
+    </section>
+
+    <section id="swift" aria-labelledby="swift-title">
+      <div class="wrap chapter split swift">
+      <div class="explain">
+        <p class="kicker">01 <span>Swift observations</span></p>
+        <h2 id="swift-title">Is there an extra source of ultraviolet light?</h2>
+        <p>NASA’s Swift telescope caught this star in the background while watching a comet. A hot companion could shine in ultraviolet light, so we checked the images.</p>
+        <p>Across two visits, Swift recorded <strong>0.543 ± 0.024 counts per second</strong> through its UVW1 filter. That filter also lets in some visible light. The system’s light at wavelengths of 380 nanometers and longer, measured by Gaia, already predicts about <strong>0.49 counts per second</strong>.</p>
+        <p class="finding">The signal alone can’t reveal a hot companion. In our models, one ordinary main-sequence star with 2.43 times the Sun’s mass would be too bright. Two stars of about 1.22 solar masses each could still hide.</p>
+        <details>
+          <summary>Why the two numbers differ</summary>
+          <p>The smaller number covers only the near-violet and longer wavelengths in the Gaia comparison. The filter also responds to shorter wavelengths. Subtracting the two rates cannot isolate a companion’s light.</p>
+          <p>The ±0.024 describes counting uncertainty. Calibration, nearby sources and the way we estimate background light add uncertainty. In 107 seconds through the UVM2 filter, we expected less than one extra count from the pair. All 1,536 age-matched model samples fell below the rough upper limit for that exposure. The independent Swift reduction still needs a check with the standard software.</p>
+        </details>
+        <div class="actions"><a href="Lantern_Swift.png">Full Swift graphic (PNG)</a><a href="#evidence">Check the spectra ↓</a></div>
+      </div>
+      <figure class="swift-art">
+        <a href="Lantern_Swift.png"><img src="Lantern_Swift.png" alt="One field in three images. The circled star appears in visible light and Swift UVW1. No clear signal appears in UVM2. Open the full comparison." width="1620" height="2025"></a>
+        <figcaption>Swift UVOT · 15–16 March 2022 · Two UVW1 visits</figcaption>
+      </figure>
+      </div>
+    </section>
+
+    <section class="tilt-band" id="blind" aria-labelledby="blind-title">
+      <div class="wrap chapter split">
+        <div class="explain">
+          <p class="kicker">02 <span>TESS eclipse test</span></p>
+          <h2 id="blind-title">Could two faint stars slip past us?</h2>
+          <p>Imagine two equal stars circling each other every ten days. If their orbit lines up with the giant’s, they take turns blocking some of each other’s light every five days.</p>
+          <p>We added simulated eclipses to real NASA TESS data. The search had to find the right period and timing without knowing either in advance. Try changing the angle between the two orbits.</p>
+          <p class="finding">We found no secure eclipse in the original data. The test tells us which pairs we could miss. It can’t tell us the odds that a pair exists.</p>
+          <details>
+            <summary>How the search worked</summary>
+            <p>At each tilt we tried 256 combinations of timing and tilt direction, with the giant’s orbit fixed at 87.51°, almost edge-on. The two faint stars follow a circular orbit. Each disk is brighter in the middle than at its edges. Each contributes about 0.72% of the modeled light in TESS.</p>
+            <p>We searched periods from 2 to 20 days. The best match had to beat the strongest pattern in the original data and recover the simulated timing and period. With no tilt, 21 of the 22 failed trials returned a period close to 20 days.</p>
+            <p>In an earlier test that supplied the correct period and viewing angle, we recovered 256 of 256 aligned signals. The search here has to find the orbit on its own.</p>
+          </details>
+          <div class="actions"><a href="#geometry">What if the giant crosses in front? ↓</a></div>
+        </div>
+        <figure class="blind-card">
+          <div class="model-label"><span>Ten-day pair</span><span>Simulation</span></div>
+          <div id="blind-interactive" hidden>
+            <fieldset>
+              <legend>Angle between the two orbits</legend>
+              <div class="choices">
+                <label><input type="radio" name="mutual" value="0" checked><span>0°</span></label>
+                <label><input type="radio" name="mutual" value="2.5"><span>2.5°</span></label>
+                <label><input type="radio" name="mutual" value="5"><span>5°</span></label>
+                <label><input type="radio" name="mutual" value="10"><span>10°</span></label>
+                <label><input type="radio" name="mutual" value="20"><span>20°</span></label>
+              </div>
+            </fieldset>
+            <div class="blind-chart">
+              <div id="trials" aria-hidden="true"></div>
+              <div class="counts" role="status" aria-live="polite" aria-atomic="true">
+                <p><strong id="found"></strong>Recovered</p>
+                <p><strong id="lost"></strong>Missed or misidentified</p>
+                <p><strong id="outside"></strong>Never eclipsed</p>
+              </div>
+            </div>
+            <p class="small">One tile per trial · 256 trials at each angle</p>
+            <p id="tilt-note"></p>
+          </div>
+          <details id="trial-table" open>
+            <summary>All five simulations</summary>
+            <table>
+              <caption>Counts for a hypothetical ten-day pair</caption>
+              <thead><tr><th scope="col">Tilt</th><th scope="col">Found</th><th scope="col">Missed¹</th><th scope="col">No eclipse</th></tr></thead>
+              <tbody>
+                <tr><th scope="row">0°</th><td>234</td><td>22</td><td>0</td></tr>
+                <tr><th scope="row">2.5°</th><td>160</td><td>96</td><td>0</td></tr>
+                <tr><th scope="row">5°</th><td>142</td><td>42</td><td>72</td></tr>
+                <tr><th scope="row">10°</th><td>61</td><td>43</td><td>152</td></tr>
+                <tr><th scope="row">20°</th><td>30</td><td>18</td><td>208</td></tr>
+              </tbody>
+            </table>
+            <p class="small">¹ Includes eclipses assigned the wrong period or timing.</p>
+          </details>
+        </figure>
+      </div>
+    </section>
+
+    <section class="wrap chapter split mass" id="mass" aria-labelledby="mass-title">
+      <div class="explain">
+        <p class="kicker">03 <span>Weighing the system</span></p>
+        <h2 id="mass-title">First, weigh the star we can see.</h2>
+        <p>We compared the giant’s spectrum with those of other giants. We then used its infrared light, its distance and models of how stars age to estimate its mass. The orbit tells us how much extra mass we need to explain the pull.</p>
+        <p>Parallax is the tiny shift in a star’s position as Earth moves around the Sun. It gives us the distance, and the distance matters. A more distant star must shine more brightly to look this bright from Earth. That changes which models fit.</p>
+        <div class="actions"><a href="Lantern_Motion.png">View the motion diagram (PNG)</a><a href="#evidence">Check the velocities ↓</a></div>
+      </div>
+      <div class="mass-card">
+        <div class="mass-values">
+          <div><span>Red giant</span><strong>1.68</strong><small>1.30–2.11</small></div>
+          <div><span>Hidden mass</span><strong>2.43</strong><small>2.17–2.70</small></div>
+        </div>
+        <p>In solar masses · Median and middle 68% of the model weights.</p>
+        <p>This earlier distance test uses the full tentative correction to Gaia’s parallax. Adding the apparent orbit changes the dark-companion estimate from 2.43 to 2.44 solar masses. Without the parallax adjustment the earlier medians rise to 2.11 and 2.70 solar masses.</p>
+        <details>
+          <summary>How the distance changes the answer</summary>
+          <table>
+            <caption>Mass estimates in units of the Sun’s mass</caption>
+            <thead><tr><th scope="col">Distance</th><th scope="col">Giant</th><th scope="col">Hidden</th></tr></thead>
+            <tbody><tr><th scope="row">3.40 kpc</th><td>1.68</td><td>2.43</td></tr>
+            <tr><th scope="row">3.71 kpc</th><td>1.82</td><td>2.52</td></tr>
+            <tr><th scope="row">4.07 kpc</th><td>2.11</td><td>2.70</td></tr></tbody>
+          </table>
+          <p>One kiloparsec (kpc) is about 3,260 light-years. The three rows apply all, half or none of Gaia’s tentative parallax adjustment to the same star. Each assumes the giant evolved like an isolated star. The ranges above exclude the spread between these assumptions.</p>
+        </details>
+      </div>
+    </section>
+
+    <section id="geometry" class="tilt-band" aria-labelledby="tilt-title">
+      <div class="wrap chapter split">
+        <div class="explain">
+          <p class="kicker">04 <span>Change the angle</span></p>
+          <h2 id="tilt-title">A near miss or an eclipse?</h2>
+          <p>Imagine the unseen companion is a close pair of stars. When the red giant passes in front, it could briefly hide their light. Viewed from Earth, the pair’s center would pass almost exactly along the giant’s edge in this model.</p>
+          <p class="finding">We found no secure eclipse. The angle alone can make one hard to catch.</p>
+          <p>Try 89°, then 87.51°. For a pair orbiting each other every ten days, our search of ZTF observations recovered all 2,048 simulated signals at 89°. At 87.51°, it recovered only 287 of 2,048.</p>
+          <details><summary>What the experiment assumes</summary>
+            <p>We added artificial dimming to actual ZTF g-band measurements. The pair in this example contributes about 4.2% of the g-band light. We kept both orbits in the same plane and varied the event timing and the pair’s orbital phase. These recovery counts describe simulated signals in the available observations.</p>
+            <p>The slider shows the projected separation of the pair’s center at closest approach, using 3.709 astronomical units and a giant radius of 34.685 solar radii. We hold both fixed. The stars can lie on opposite sides of the center, so their light can disappear separately.</p>
+          </details>
+        </div>
+        <figure class="geometry-card">
+          <div class="model-label"><span>Sky view</span><span>Model only</span></div>
+          <svg id="grazing" viewBox="0 0 520 314" role="img" aria-labelledby="sky-name sky-detail">
+            <title id="sky-name">The path of the hidden pair relative to the giant</title>
+            <desc id="sky-detail">At 87.51 degrees the path of the pair’s center grazes the upper edge of the red giant.</desc>
+            <defs>
+              <radialGradient id="photosphere" cx=".43" cy=".41" r=".59">
+                <stop offset="0" stop-color="#ffdb9c"/><stop offset=".57" stop-color="#ffae53"/><stop offset=".86" stop-color="#ed7436"/><stop offset="1" stop-color="#ac3f20"/>
+              </radialGradient>
+              <radialGradient id="haze">
+                <stop offset=".62" stop-color="#f47c24" stop-opacity=".25"/><stop offset="1" stop-color="#e24b1d" stop-opacity="0"/>
+              </radialGradient>
+            </defs>
+            <circle cx="260" cy="204" r="145" fill="url(#haze)"/>
+            <circle cx="260" cy="204" r="90" fill="url(#photosphere)" stroke="#f79946" stroke-width="1.4"/>
+            <g stroke="#92a9c5" fill="none" stroke-dasharray="5 6" stroke-width="1.6">
+              <path d="M25 204H170M350 204H494"/><path d="M170 204H350" stroke="#7d3422"/>
+            </g>
+            <text x="30" y="231" fill="#b9c9dc">Edge-on</text>
+            <text x="260" y="246" text-anchor="middle" fill="#54200e" font-weight="bold">Red giant</text>
+            <circle cx="260" cy="204" r="3.2" fill="#692713"/>
+            <path id="offset-line" d="M417 114V204" stroke="#82d7e5" stroke-width="1.6" stroke-dasharray="3 5"/>
+            <g id="center-path" transform="translate(0 114)">
+              <path d="M25 0H492" stroke="#0a3146" stroke-width="6"/>
+              <path d="M25 0H492M481 -7L492 0L481 7" stroke="#96efff" fill="none" stroke-width="3"/>
+              <circle cx="260" cy="0" r="8" fill="#071323" stroke="#96efff" stroke-width="3"/>
+            </g>
+            <text x="30" y="292" fill="#88e6f4">Pair’s path</text>
+          </svg>
+          <figcaption>The cyan line traces the center of the pair. The dashed line shows a perfectly edge-on orbit.</figcaption>
+          <div id="tilt-controls" hidden>
+            <label for="tilt">Outer orbit inclination <output id="inclination" for="tilt">87.51°</output></label>
+            <input id="tilt" type="range" min="85" max="90" step="0.01" value="87.51" aria-describedby="impact">
+            <div class="presets" role="group" aria-label="Example viewing angles">
+              <button type="button" data-angle="85">85°</button>
+              <button type="button" data-angle="87.51" aria-pressed="true">87.51°</button>
+              <button type="button" data-angle="89">89°</button>
+              <button type="button" data-angle="90">90°</button>
+            </div>
+          </div>
+          <p id="impact" role="status">Near the edge · Offset of 1.00 giant radius</p>
+        </figure>
+      </div>
+    </section>
+
+    <section class="wrap chapter split" id="evidence" aria-labelledby="evidence-title">
+      <div class="explain">
+        <p class="kicker">05 <span>The evidence</span></p>
+        <h2 id="evidence-title">Three nights in Chile</h2>
+        <p>Using 33 measurements from ESA’s Gaia spacecraft, we calculated how fast the giant should have been moving away from us on three nights in 2025.</p>
+        <p>On those nights, the FEROS instrument in Chile recorded the star’s light. We measured shifts in dark lines in its spectrum to estimate its speed along our line of sight, called <strong>radial velocity</strong>.</p>
+        <p class="finding">Using the same method on both nights, the giant’s speed fell by 5.9 km/s from May to September. Gaia predicted a drop of 6.7 km/s.</p>
+        <p>That drop falls inside the model’s 95% range of 5.2–7.9 km/s. We also tried to separate overlapping patterns of dark lines in the three FEROS spectra. No reliable second signal emerged. We missed simulated stars of the expected brightness too.</p><details><summary>How we checked the extra lines</summary><p>Adding two faint stars lowered the error by 23% when we fitted all three nights. When we used two nights to predict the third, the error rose by 24% compared with the giant alone. An extra spectrum should help us predict observations we left out.</p><p>At the expected brightness, the search recovered 0 of 256 simulated pairs in FEROS and 0 of 64 in Gaia’s spectrometer. These data cannot rule out a faint pair.</p></details>
+        <p><a href="Lantern_Paper.pdf">Earlier study on the three spectra (PDF)</a></p>
+      </div>
+      <figure class="plot" aria-labelledby="plot-title">
+        <div class="plot-head">
+          <h3 id="plot-title">Radial velocity <span>km/s</span></h3>
+          <div class="switch" role="group" aria-label="Chart view" hidden>
+            <button type="button" aria-pressed="true" data-mode="velocity">Speed</button>
+            <button type="button" aria-pressed="false" data-mode="residual">Difference</button>
+          </div>
+        </div>
+        <div class="visual" hidden>
+          <div class="legend" aria-hidden="true">
+            <span class="line">Gaia prediction</span><span class="dot">FEROS estimate</span><span class="range">95% model range</span>
+          </div>
+          <svg id="velocity" role="img" aria-labelledby="chart-title chart-desc"></svg>
+          <label class="test"><input id="raw" type="checkbox"> Use the same method for all three nights</label>
+          <p id="readout" role="status"></p>
+        </div>
+        <figcaption>Two reductions of the same May exposure differ by 0.9 km/s. September uses a provisional extraction from raw data.</figcaption>
+        <details id="values" open>
+          <summary>Measurements and method</summary>
+          <table>
+            <caption>Default comparison in km/s, rounded to one decimal place</caption>
+            <thead><tr><th scope="col">2025</th><th scope="col">Predicted</th><th scope="col">FEROS</th><th scope="col">Gap</th></tr></thead>
+            <tbody>
+              <tr data-day="0" data-pred="74.7930" data-lo="73.0716" data-hi="76.0478" data-rv="75.6270" data-raw="74.7030">
+                <th scope="row">22 May</th><td>74.8</td><td>75.6</td><td>+0.8</td>
+              </tr>
+              <tr data-day="34.08774" data-pred="73.3158" data-lo="71.2022" data-hi="75.0124" data-rv="73.7990" data-raw="73.3981">
+                <th scope="row">25 Jun</th><td>73.3</td><td>73.8</td><td>+0.5</td>
+              </tr>
+              <tr data-day="118.86961" data-pred="68.1187" data-lo="65.3301" data-hi="70.6883" data-rv="68.7839">
+                <th scope="row">18 Sep</th><td>68.1</td><td>68.8</td><td>+0.7</td>
+              </tr>
+            </tbody>
+          </table>
+          <p>Gap means measured minus predicted. We fitted the orbit to Gaia data alone. The ranges show the middle 95% of simulated predictions for each date, based on the fitted parameters and their covariance. They exclude FEROS measurement and calibration errors.</p>
+          <p>We matched absorption lines with a K5 stellar mask. For May and June we used ESO’s processed spectra. Our extraction from the raw frames gives 74.7, 73.4 and 68.8 km/s. Comparing the standard May estimate with the provisional September one gives a drop of 6.8 km/s. Select the checkbox above to use the same method on all three nights and see the 5.9 km/s drop.</p>
+          <a href="Lantern_Velocities.csv" download>Download all three comparisons (CSV)</a><br>
+          <a href="Lantern_Results.png">Open the three-night comparison graphic (PNG)</a>
+        </details>
+      </figure>
+    </section>
+
+    <section class="film-band" id="films" aria-labelledby="film-title">
+      <div class="wrap chapter films">
+        <div class="playlist">
+          <p class="kicker">06 <span>Short films</span></p>
+          <h2 id="film-title">Follow the search</h2>
+          <p>These four films follow earlier stages of the study. The latest fit puts a single dark companion at 2.44 solar masses. The earlier films use different assumptions about distance and light from the companion.</p>
+          <div class="chapters">
+            <a href="Lantern_Mass.mp4" data-poster="Mass.jpg" aria-current="true"><span class="num">01</span><span><strong>Weighing the unseen</strong><small>How much mass explains the motion?</small></span><span class="play" aria-hidden="true"></span></a>
+            <a href="Lantern_FEROS.mp4" data-poster="FEROS.jpg"><span class="num">02</span><span><strong>Three nights in Chile</strong><small>Testing the orbit with FEROS</small></span><span class="play" aria-hidden="true"></span></a>
+            <a href="Lantern_Orbit.mp4" data-poster="Orbit.jpg"><span class="num">03</span><span><strong>The unseen companion</strong><small>What the giant’s motion tells us</small></span><span class="play" aria-hidden="true"></span></a>
+            <a href="Lantern_Eclipse.mp4" data-poster="Eclipse.jpg"><span class="num">04</span><span><strong>The missing eclipse</strong><small>Testing one possible pair of stars</small></span><span class="play" aria-hidden="true"></span></a>
+          </div>
+          <p class="small">The orbit and eclipse scenes illustrate models. The FEROS film uses two archive reductions and one provisional extraction. Processing all three spectra the same way gives 74.7, 73.4 and 68.8 km/s.</p>
+          <details class="transcripts" id="transcripts">
+            <summary>Film transcripts</summary>
+            <p><strong>01</strong> · What’s making this star speed up and slow down every three point seven years? We call it Aquila’s Lantern. It’s a red giant. Something we can’t see is pulling it around an orbit. A telescope in Chile gave us a way to check the motion, and weigh the star. These streaks are real. We matched the star’s spectrum against other red giants. Then we combined that with infrared light and models of how stars age. Our best working estimate? About one point seven times the mass of the Sun. That puts the hidden mass near two and a half Suns. It could belong to one compact object, or two fainter stars. So we tested a clue even a tilted pair could leave. A tiny change in brightness. Some tight pairs look less likely. Others could still hide. The black hole question stays open.</p>
+            <p><strong>02</strong> · Can we test a black hole candidate from here on Earth? That little dot is the star we call Aquila’s Lantern. A space telescope called Gaia tracked its motion for more than five years. We used that orbit to predict how fast the star would be moving years later. Then we found three public observations from a telescope in Chile. These bright streaks are real. They’re starlight and calibration light, spread into colors. We matched hundreds of dark lines to measure the star’s speed. In May, we predicted about seventy-five kilometers per second. We measured nearly seventy-six. By September, the prediction fell to sixty-eight. Our first estimate came in just under sixty-nine. The motion checks out. But what’s pulling on the star? We looked for the fingerprints of two faint companions. We couldn’t reliably see them. They could still be hiding. The black hole question stays open.</p>
+            <p><strong>03</strong> · Could a black hole be pulling on this red giant? We’ve nicknamed this system Aquila’s Lantern. This is what a telescope actually sees. One point of light. But watch what happens when we plot the star’s speed. It rises and falls, repeating roughly every three years and eight months. Something is tugging on that star. So where’s the light from its partner? In one model, a single ordinary companion would make the system about four times too bright in violet light. Now take the same mass and split it between two stars. They’re much fainter. And they can orbit each other. So here’s what we’d look for. Two faint sets of lines in the spectrum, sliding in opposite directions as the stars circle. Until we can test that idea, the black hole remains an open question.</p>
+            <p><strong>04</strong> · What if the hidden companion is actually two stars? Imagine they circle each other every two days, nearly edge-on. Once a day, one should briefly block the other. Could we see such a tiny dip? We tried a test. We added artificial eclipses to real observations from a NASA satellite. Our search recovered them at every timing we tried. But look at the original measurements. That dip is missing. So this particular arrangement looks unlikely. A wider pair, or one tilted away from us, could still hide.</p>
+          </details>
+        </div>
+        <div class="screen">
+          <button class="cover" aria-label="Play Weighing the unseen" type="button" hidden><img src="Mass.jpg" width="540" height="960" alt=""><span aria-hidden="true" class="play"></span></button>
+          <video controls playsinline preload="none" poster="Mass.jpg" width="540" height="960" aria-label="Weighing the unseen" src="Lantern_Mass.mp4">Your browser does not support video. Use the film links.</video>
+          <a id="direct-film" href="Lantern_Mass.mp4">Open the film (MP4)</a>
+        </div>
+      </div>
+    </section>
+
+    <section class="wrap chapter split lab" id="experiment" aria-labelledby="lab-title">
+      <div class="explain">
+        <p class="kicker">07 <span>Interactive lab</span></p>
+        <h2 id="lab-title">Can two stars hide?</h2>
+        <p>Try a shorter orbit in the earlier lab. Imagine the two stars circling each other every two days, nearly edge-on. One would briefly block the other each day. We added simulated eclipses to real NASA observations and recovered them at all 256 test timings.</p>
+        <p>That repeating dip is missing from the original data. Tilt the pair or put the stars farther apart and the eclipses can disappear.</p>
+        <details><summary>What if the stars never eclipse?</summary>
+          <p>Tidal forces can stretch both stars. As they turn, the changing area in view makes the system brighten and fade. For an illustrative 0.8-day pair tilted at 45°, the measured signal at the expected frequency was 36 parts per million.</p>
+          <p>Two stars of 1.46 solar masses each would give about 436 parts per million in our model. We recovered that simulated signal at all 128 trial phases. Two stars of 1.12 solar masses each would give about 73 parts per million, and the same search missed all 128 trials. These tests depend on the assumed brightness, stellar shapes and light from nearby stars.</p>
+        </details><p class="small">The separate lab below lets you change the tilt of the two smaller stars relative to us.</p>
+        <div class="actions">
+          <a href="Lantern_Lab.html" class="button">Open the eclipse lab <svg viewBox="0 0 18 18" aria-hidden="true" width="15" height="15" stroke="currentColor" stroke-width="1.8" fill="none"><path d="M3 15L15 3M4 3H15V14"/></svg></a>
+          <a href="Lantern_Diagram.png">Full diagram (PNG)</a>
+        </div>
+      </div>
+      <figure class="lab-image">
+        <a href="Lantern_Diagram.png" aria-label="Open the full diagram of a possible three-star system"><img src="Lantern_Diagram.png" width="1620" height="2025" loading="lazy" alt="The red giant and a hypothetical pair of stars follow separate paths around their common center of mass."></a>
+        <figcaption>One possible arrangement · Illustration, sizes exaggerated</figcaption>
+      </figure>
+    </section>
+
+    <section class="wrap chapter further" aria-labelledby="next-title">
+      <h2 id="next-title">What could settle it?</h2>
+      <ol>
+        <li><strong>Check a fourth night.</strong> ESO lists another exposure on 6 April 2026. Our Gaia-only prediction is <strong>52.5 km/s</strong> with a 95% model range of 49.7–55.5 km/s. The archive lists 6 April 2027 for release. We have no velocity measurement for that night.</li>
+        <li><strong>Refine the distance.</strong> A more precise parallax would help narrow the ranges for both the red giant and its unseen companion.</li>
+        <li><strong>Look for two moving fingerprints.</strong> Near 430 nm our model gives the faint pair about 13% of all the light. Near 610 nm that falls to 3.3%. Deep blue spectra on several nights could test whether the pair’s average speed relative to the giant reverses from May 2025 to May 2027. The existing blue spectra are noisy. <a href="Lantern_Reversal.png">See the predicted reversal (PNG)</a></li>
+      </ol>
+    </section>
+  </main>
+
+  <footer id="credits">
+    <div class="wrap">
+      <div class="end">
+        <div><strong>Atlas AI Research</strong><p>Revision 5 · 30 December 2026 · Exploratory analysis</p></div>
+        <a href="Lantern_Mass.pdf" download>Download the study (PDF) <span aria-hidden="true">↓</span></a>
+      </div>
+      <details>
+        <summary>Data sources and credits</summary>
+        <p>The <a href="library.html?format=Data">public data collection</a> includes selected figures and a velocity table. The separate analysis archives cited in the paper are outside this download.</p>
+        <p>Aquila’s Lantern is a working nickname for Gaia 4504239959788703744. The target had already been selected for follow-up by Müller-Horn and colleagues. See the <a href="https://doi.org/10.5281/zenodo.19181131">published candidate catalog</a> and page 23 of the paper. The estimates shown here are our reanalysis.</p>
+        <p><a href="https://gea.esac.esa.int/archive/">ESA Gaia / DPAC</a> provided the radial velocities. The sky image is a centered crop of Pan-STARRS1 g-band data from <a href="https://alasky.cds.unistra.fr/hips-image-services/hips2fits?hips=CDS%2FP%2FPanSTARRS%2FDR1%2Fg&amp;ra=282.3122863&amp;dec=11.3087978&amp;width=980&amp;height=980&amp;fov=0.077&amp;coordsys=icrs&amp;format=fits&amp;projection=TAN">CDS HiPS2FITS</a>. North is up, east is left. Colors represent brightness in one filter. The ring marks the unresolved system.</p>
+        <p>Based on data obtained from the ESO Science Archive Facility with DOI: <a href="https://doi.eso.org/10.18727/archive/24">https://doi.eso.org/10.18727/archive/24</a>. The FEROS spectrograph on the MPG/ESO 2.2 m telescope at La Silla recorded the spectra under programme 115.28K4.001. Programme 116.29JK.001 includes the later archive record.</p>
+        <p>The target names match. Commanded coordinates agree with Gaia to within 0.08 arcsecond. Telescope pointing coordinates differ by about 110 arcseconds, a <a href="https://www.eso.org/rm/api/v1/public/releaseDescriptions/94#page=6">known FEROS issue</a>. We lack an image showing exactly what entered the fibre.</p>
+        <p>The mass estimates use <a href="https://www.ipac.caltech.edu/2mass/releases/allsky/">2MASS</a> infrared observations and <a href="https://mist.science/model_grids.html">MIST stellar evolution models</a>. The outer eclipse search uses <a href="https://irsa.ipac.caltech.edu/Missions/ztf.html">ZTF via NASA/IPAC IRSA</a>. The mass paper gives the assumptions and model comparisons.</p>
+        <p>The new reel uses the Gaia and FEROS orbit and recorded Swift X-ray events. The radio map combines four <a href="https://science.nrao.edu/vlass">NRAO VLA Sky Survey</a> images via CADC. The additional X-ray checks use NASA HEASARC, ROSAT and ESA XMM-Newton. See pages 14–22 for the observing limits.</p>
+        <p>NASA’s Neil Gehrels Swift Observatory recorded the UVW1 images in observations 05000098001 and 05000100001. The UVM2 exposure is 05000099001. We used <a href="https://heasarc.gsfc.nasa.gov/FTP/swift/data/obs/2022_03/">HEASARC archive products</a> and the Swift UVOT team’s <a href="https://swift.gsfc.nasa.gov/analysis/uvot_digest/redleak.html">guidance on longer wavelengths</a>.</p>
+        <p>The tilt test and earlier lab use Sector 80 brightness data from <a href="https://mast.stsci.edu/tesscut/">NASA TESS via MAST</a>. The simulated eclipses illustrate specific models. Fainter or tilted pairs remain possible.</p>
+      </details>
+      <div class="footline"><a href="library.html">Research library</a><a href="#top">Back to top ↑</a><a href="#top" id="atlas-home" hidden>Return to Atlas</a></div>
+    </div>
+  </footer>
+</body>
+</html>

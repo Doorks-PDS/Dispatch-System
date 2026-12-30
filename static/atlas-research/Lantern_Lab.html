@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="robots" content="index,follow,max-image-preview:large"><meta name="referrer" content="no-referrer"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Aquila’s Lantern • Eclipse lab</title>
+<link href="lab.css" rel="stylesheet">
+<main><a class="back" href="index.html#experiment">← Back to Atlas AI Research</a><noscript><p>The lab needs JavaScript. <a href="Lantern_Diagram.png">View the static eclipse diagram</a>.</p></noscript><header><div class="mono">Aquila’s Lantern &nbsp; / &nbsp; Interactive experiment</div><h1>Can two stars hide?</h1>
+<p>A giant star moves as though something heavy is circling it. Imagine that companion is a pair of smaller stars. Change the viewing angle and see when one blocks the other.</p></header>
+<section class="cols"><div><canvas id="orbit" role="img" aria-label="Projected orbit of two equal stars with a dynamic model of the dip in total light"></canvas>
+<div class="row"><button id="run">Pause</button><button id="align">Show alignment</button><button id="reset">Reset</button></div>
+<div class="sub">Illustration of the inner pair only. The giant is outside the frame. The brightness model includes all three stars. One orbit takes 10 seconds on screen.</div></div>
+<div><div class="mono">01 &nbsp; / &nbsp; Hypothetical pair</div><h2>Change the geometry</h2>
+<label for="period">Inner orbit<select id="period"><option value="2">2 days</option><option value="10">10 days</option><option value="40">40 days</option></select></label>
+<p class="sub">Each star has 1.115 times the Sun’s mass. The stars grow smaller on screen as the orbit widens.</p>
+<label for="tilt">Inclination <output id="theta"></output></label><input type="range" min="50" max="90" step=".01" value="87.51" id="tilt">
+<label for="phase">Orbit progress <output id="phi"></output></label><input type="range" min="0" max="1000" value="0" step="1" id="phase">
+<strong id="result"></strong><p id="why"></p><p id="count"></p><p class="sub">90° means edge-on. The giant’s outer orbit is tilted 87.51°. The inner pair could have its own tilt. Choose 10 days and try 84°.</p></div></section>
+<section class="cols"><div><canvas id="tess" role="img" aria-label="TESS observations folded over 24 hours, with a switch for synthetic eclipses"></canvas><div class="row"><button id="real" aria-pressed="true">Original observations</button><button id="inject" aria-pressed="false">Add test eclipses</button></div></div>
+<div><div class="mono">02 &nbsp; / &nbsp; Actual telescope data</div><h2>Could TESS see the dip?</h2><p id="testhint" aria-live="polite"></p>
+<p>At the known trial period the search recovered the simulated eclipses at all <b>256 trial timings</b>. The actual data disfavor this particular alignment. Wider or tilted pairs remain possible.</p>
+<div class="sub">This fixed comparison always uses a 2-day orbit at 87.51°, independent of the controls above. Equal stars eclipse every 24 hours. The plot groups 1,021 detrended half-hour measurements by time within that cycle.</div></div></section>
+<div id="ft"><p><b>What remains unknown</b> &nbsp; The hidden object could be a faint stellar system or a compact remnant. A black hole has not been established.</p>
+<div class="sub">Aquila’s Lantern is our project nickname for Gaia DR4 4504239959788703744. The example uses circular orbits and uniform disks of radius 1.156 solar radii. Each contributes 0.407% of the total TESS light before any additional crowding. For each tested tilt we searched at the assumed period, using five ways of removing trends or choosing the pixels. Recovery requires a peak within a quarter eclipse duration and above the original search benchmark. The maximum geometric dip differs from the filtered and binned trace. The reference phase gives this eclipse model its best alignment to the real measurements. No probability of discovery follows from this demonstration.<br><br>
+Atlas AI Research &nbsp; · &nbsp; 30 December 2026 &nbsp; · &nbsp; <a href="https://mast.stsci.edu/tesscut/">NASA TESS / MAST, sector 80</a> &nbsp; · &nbsp; Field backdrop from Pan-STARRS1 g via CDS &nbsp; · &nbsp; <a href="https://gea.esac.esa.int/archive/">ESA Gaia / DPAC</a></div></div></main>
+<script src="lab.js" defer></script></html>
