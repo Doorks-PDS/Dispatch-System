@@ -32,20 +32,18 @@ window.PdsCustomerDelivery=function({fetchJSON,scope,listDocuments,canManage,doc
     if(hits.length>1&&hits.some(c=>c[kind]))throw Error('Multiple customers share that name. Select the specific customer before delivering this document.');
     return hits.length===1?hits[0]:null;
   }
-  function copyActions(save,run){
-    return [['Email for PO update','po-update'],['Email copy','invoice-copy']].map(([label,mode])=>{
-      const b=btn(save?(mode==='po-update'?'Save & request PO update':'Save & email copy'):label);
-      b.title='Review the recipient, message and saved invoice PDF before sending.';
-      b.onclick=async event=>{
-        event.stopPropagation();
-        if(b.disabled||!b.isConnected||!canManage())return;
-        b.disabled=true;
-        try{await run(mode);}
-        catch(error){alert(error.message);}
-        finally{b.disabled=false;}
-      };
-      return b;
-    });
+  function invoiceEmail(save,run){
+    const b=btn(save?'Save & email':'Email');
+    b.title='Review an invoice copy or request an updated PO before sending.';
+    b.onclick=async event=>{
+      event.stopPropagation();
+      if(b.disabled||!b.isConnected||!canManage())return;
+      b.disabled=true;
+      try{await run();}
+      catch(error){alert(error.message);}
+      finally{b.disabled=false;}
+    };
+    return b;
   }
   function bind(button,getDoc,getKind,save=false,saveReview){
     const token=scope(),original=button.textContent;if(!token)return ()=>{};
@@ -54,25 +52,32 @@ window.PdsCustomerDelivery=function({fetchJSON,scope,listDocuments,canManage,doc
         const tab=reserve();clickedTab=tab;queueMicrotask(()=>{if(clickedTab===tab){clickedTab=null;tab?.close();}});
       }
     },true);
-    let serial=0,extra=[];
+    let serial=0,extra;
     async function refresh(){
       const seq=++serial,doc=getDoc(),kind=getKind();
-      extra.forEach(control=>control.remove());extra=[];
+      extra?.remove();extra=null;
+      // The original control may become Upload. Never expose it temporarily
+      // as Email while checking the delivery preference for a saved invoice.
+      if(!save && kind==='invoice'){
+        button.inert=true;
+        button.textContent='Checking delivery…';
+      }
       try{
         const customer=await find(doc,kind);
         if(seq!==serial||scope()!==token)return;
         if(kind==='invoice' && customer?.invoice && canManage() && reviewInvoice && (!save||saveReview)){
-          extra=copyActions(save,mode=>{
+          extra=invoiceEmail(save,()=>{
             if(button.disabled||seq!==serial||scope()!==token||getKind()!==kind)return;
-            if(save)return saveReview(mode);
-            return reviewInvoice(doc,{poUpdate:mode==='po-update',invoiceCopy:mode==='invoice-copy'});
+            if(save)return saveReview('invoice-copy');
+            return reviewInvoice(doc,{invoiceCopy:true});
           });
           if(button.parentElement)button.parentElement.style.flexWrap='wrap';
-          button.after(...extra);
+          button.after(extra);
         }
         button.textContent=customer?.[kind]?(save?'Save & Upload':'Upload'):original;
         button.dataset.delivery=customer?.[kind]?'upload':'email';button.dataset.portal=customer?.url?'yes':'no';
       }catch(e){if(seq===serial){button.textContent=save?'Save & deliver':'Deliver';button.dataset.delivery='unknown';button.title=e.message;}}
+      finally{if(!save && seq===serial && scope()===token)button.inert=false;}
     }
     refresh();return refresh;
   }
@@ -134,11 +139,11 @@ window.PdsCustomerDelivery=function({fetchJSON,scope,listDocuments,canManage,doc
     let reviewing=false;
     if(canManage()){
       if(kind==='invoice' && reviewInvoice){
-        dialog.append(...copyActions(false,mode=>{
+        dialog.append(invoiceEmail(false,()=>{
           if(scope()!==token||reviewing)return;
           reviewing=true;
           dialog.close();
-          return reviewInvoice(doc,{poUpdate:mode==='po-update',invoiceCopy:mode==='invoice-copy',afterClose:after});
+          return reviewInvoice(doc,{invoiceCopy:true,afterClose:after});
         }));
       }
       const label=reuploadVersion?'Mark reuploaded':'Mark already uploaded';

@@ -27,9 +27,21 @@ def check(base, chrome, screenshots):
             expect(counter).to_be_visible()
             link = page.locator('#navForms'+menu)
             link.scroll_into_view_if_needed()
-            assert link.locator('span').first.evaluate('e=>getComputedStyle(e,"::before").maskImage.includes("svg")')
+            assert link.locator('span').first.evaluate('e=>getComputedStyle(e,"::before").content==="none"')
             if screenshots:
                 link.screenshot(path=str(screenshots/(menu+'.png')))
+        page.route('**/pds-van-stock/alerts', lambda r: r.fulfill(json={'alerts': {'vans': 0, 'warehouse': 0}}))
+        page.route('**/timeoff?status=Pending*', lambda r: r.fulfill(json={'items': [
+            dict(status='pending', end_date='2020-01-01'), dict(status='approved', end_date='2038-12-31')]}))
+        with page.expect_response('**/pds-van-stock/alerts'), page.expect_response('**/timeoff?status=Pending*'):
+            page.reload()
+        for menu in ('TimeOff', 'VanStock'):
+            link = page.locator('#navForms'+menu)
+            expect(link).to_be_visible()
+            expect(page.locator('#badge'+menu)).to_be_hidden()
+            assert link.locator('span').first.evaluate('e=>getComputedStyle(e,"::before").content==="none"')
+            if screenshots:
+                link.screenshot(path=str(screenshots/(menu+'-quiet.png')))
         api = ctx.request
         job = api.get(base+'/calendar/jobs').json()['jobs'][0]
         form = dict(id='report', form_kind='completion', tech_notes='I adjusted the strike. I tested the door.',

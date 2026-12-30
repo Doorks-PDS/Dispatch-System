@@ -119,7 +119,7 @@ def test_estimate_editor_recovery_on_both_boards(ctx):
     req.state.auth_role='office_admin'
     jobs={job['id']:job}
     context=json.dumps(['estimate',None,job['id'],None,None],separators=(',',':'))
-    content=dict(type='estimate',values={'doc_customer':'Example Offices','doc_work':'Replace the closer.'},
+    content=dict(type='estimate',values={'doc_customer':'Example Offices','doc_work':'Replace the closer.\n'*25+'Check the strike.'},
                  items=[dict(description='Closer',qty=2,rate=90)])
     saved=editors.save_editor_copy(context,editors.EditorCopy(content=content),req)
     def cards():
@@ -131,6 +131,7 @@ def test_estimate_editor_recovery_on_both_boards(ctx):
     req.state.auth_user={'id':'second','name':'Second User'}
     shared,=cards()
     assert shared['created_by_id']==own['created_by_id'] and not shared['context']
+    assert len(shared['title'])<=400 and shared['title'].endswith('…') and 'Check the strike.' not in shared['title']
     assert not personal_board(req,dict(rows=[],other_drafts=[shared]),[],jobs)['other_drafts']
     req.state.auth_user={'id':own['created_by_id'],'name':own['created_by']}
     path=editors._editor_path(req,context)

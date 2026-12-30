@@ -1,0 +1,72 @@
+diff --git a/static/app.js b/static/app.js
+index 825..826
+--- a/static/app.js
++++ b/static/app.js
+@@ -12873 +12873 @@
+-      if(row.title)card.append(make('p',row.title));
++      if(row.title)card.append(window.PDSBillingBoard.scopePreview(row.title));
+@@ -12935 +12935 @@
+-        body.append(window.PDSBillingBoard.section(draftKind,board,draw,()=>{draftsOnly=true;return draw();},draftsOnly));
++        body.append(window.PDSBillingBoard.section(draftKind,board,draw,()=>{draftsOnly=true;return draw();},draftsOnly,{draftBoard:true}));
+@@ -19144 +19144 @@
+-    const purpose=kind==='invoice'?(options.poUpdate?'po_update':options.invoiceCopy?'invoice_copy':options.prior?.email_purpose||'delivery'):'delivery';
++    let purpose=kind==='invoice'?(options.poUpdate?'po_update':options.invoiceCopy?'invoice_copy':options.prior?.email_purpose||'delivery'):'delivery';
+@@ -19146 +19146 @@
+-    const poUpdate=purpose==='po_update'||!!options.poUpdate;
++    let poUpdate=purpose==='po_update'||!!options.poUpdate;
+@@ -19166 +19166 @@
+-    heading.textContent = copyOnly ? (poUpdate?'Review PO update request':'Review invoice copy')
++    heading.textContent = copyOnly ? 'Email invoice '+number
+@@ -19216 +19216 @@
+-    let lastAccepted = "", uploading = false, held = true;
++    let lastAccepted = "", uploading = false, held = true, purposeSelect;
+@@ -19220,0 +19221 @@
++      if(purposeSelect)purposeSelect.disabled = submitting || uploading || !maySend || refreshHistory.disabled;
+@@ -19223,0 +19225 @@
++      if(purposeSelect)purposeSelect.disabled=true;
+@@ -19260 +19262 @@
+-      } finally { refreshHistory.disabled = false; }
++      } finally { refreshHistory.disabled = false;if(purposeSelect)busy(uploading); }
+@@ -19271 +19273 @@
+-      const preview = await request(previewURL);
++      let preview = await request(previewURL);
+@@ -19412,0 +19415,39 @@
++      if(copyOnly){
++        const firstSend=send.textContent;
++        const choice=document.createElement('label');
++        choice.className='mail-purpose';
++        purposeSelect=document.createElement('select');
++        purposeSelect.className='input';
++        purposeSelect.add(new Option('Invoice copy','invoice_copy'));
++        purposeSelect.add(new Option('Request updated PO','po_update'));
++        purposeSelect.value=purpose;
++        choice.append('Email purpose',purposeSelect);
++        details.prepend(choice);
++        purposeSelect.onchange=async()=>{
++          const selected=purposeSelect.value;
++          if(selected===purpose)return;
++          if(submitting || uploading || !maySend || refreshHistory.disabled){purposeSelect.value=purpose;return;}
++          const url=base+'/preview?'+(selected==='po_update'?'po_update':'invoice_copy')+'=true';
++          busy(true);details.inert=true;refreshHistory.disabled=true;
++          status.textContent='Checking the saved invoice…';
++          try{
++            const next=await request(url);
++            const fixed=['kind','number','job_id','job_number','customer','document_customer_id','site_address',
++              'filename','pdf_size','accounting_source_hash','from','reply_to','send_enabled','requires_office_review'];
++            if(next.email_purpose!==selected || !next.attachment_verified || !next.ready_for_approval ||
++               !next.content_fingerprint || !pdsEmailHasMessagePreview(next) || fixed.some(key=>preview[key]!==next[key]))
++              throw Error('The invoice changed. Reopen the saved invoice before emailing.');
++            composer.changePurpose(next,url);
++            preview=next;purpose=selected;poUpdate=purpose==='po_update';
++            send.textContent=firstSend;
++            status.textContent='Review the recipients, message, and attached PDF before sending.';
++            await showHistory();
++          }catch(error){
++            purposeSelect.value=purpose;
++            maySend=false;
++            status.textContent='Could not change the email purpose. '+error.message+' Close and reopen this review.';
++          }finally{
++            details.inert=false;refreshHistory.disabled=false;busy(false);
++          }
++        };
++      }

@@ -36,8 +36,9 @@
     body.oninput = updateBody;
     updateBody();
     title.append(el('strong','Email message'),reset);
-    host.append(title, el('div', 'Subject: ' + preview.subject, 'mail-subject'), body);
-    if (preview.message_warning) host.append(el('small', preview.message_warning, 'mail-warning'));
+    const subject = el('div', 'Subject: ' + preview.subject, 'mail-subject');
+    const messageWarning = el('small', preview.message_warning, 'mail-warning');
+    host.append(title, subject, body, messageWarning);
 
     const files = el('div', '', 'mail-files');
     const heading = el('div', '', 'mail-heading');
@@ -227,7 +228,28 @@
       }
       refresh();
     }
-    return {host, payload, verified, sameBody, restore};
+    // Recipients and selected files stay in the review. Each purpose owns its
+    // wording, so switching templates cannot send a PO request as a copy.
+    const edits = new Map();
+    function changePurpose(next, url) {
+      const choices = next.available_attachments || [];
+      if (loading || [...selected.keys()].some(id => !choices.some(item => item.id === id)))
+        throw Error('The selected files changed. Reopen the invoice and review the attachments.');
+      edits.set(preview.email_purpose, {text:body.value, fingerprint:preview.content_fingerprint});
+      const saved = edits.get(next.email_purpose);
+      if (saved && saved.fingerprint !== next.content_fingerprint)
+        throw Error('The saved invoice changed. Close and reopen the email to review it.');
+      preview = next;
+      previewURL = url;
+      subject.textContent = 'Subject: ' + next.subject;
+      messageWarning.textContent = next.message_warning || '';
+      body.defaultValue = next.text;
+      body.value = saved ? saved.text : next.text;
+      updateBody();
+      available = choices;
+      displayFiles();
+    }
+    return {host, payload, verified, sameBody, restore, changePurpose};
   }
   window.PdsDocumentMail = {mount};
 })();

@@ -12,10 +12,43 @@
     return Number.isNaN(date.valueOf())?'':'Updated '+date.toLocaleString('en-US',{dateStyle:'medium',timeStyle:'short'});
   }
   const billable=row=>['estimate','invoice'].includes(row.kind);
+  // Unconfirmed estimate mail is reviewed in Email batch, outside the drafting queue.
+  const heldEstimate=r=>r.kind==='estimate' && r.delivery_hold;
+  let previewId=0;
+  function measureScope(text){
+    if(!text.clientHeight || text.parentElement.classList.contains('is-expanded'))return;
+    text.nextElementSibling.hidden=text.scrollHeight<=text.clientHeight+1;
+  }
+  const scopeSizes=typeof ResizeObserver==='function'
+    ? new ResizeObserver(entries=>entries.forEach(entry=>measureScope(entry.target))) : null;
+  function scopePreview(value){
+    // A blank line after the PDS heading should not use up the preview.
+    const compact=String(value).trim().replace(/\n\s*\n/g,'\n');
+    const box=el('div',null,'billing-scope-preview'),text=el('p',compact);
+    text.id='billing-scope-'+(++previewId);
+    const toggle=button('Show more',()=>{
+      const expanded=box.classList.toggle('is-expanded');
+      text.textContent=expanded?value:compact;
+      toggle.setAttribute('aria-expanded',String(expanded));
+      toggle.textContent=expanded?'Show less':'Show more';
+      if(!expanded){
+        measureScope(text);
+        if(text.getBoundingClientRect().top<0)box.scrollIntoView({block:'nearest'});
+      }
+    },'billing-scope-toggle');
+    toggle.setAttribute('aria-expanded','false');
+    toggle.setAttribute('aria-controls',text.id);
+    box.append(text,toggle);
+    if(scopeSizes){
+      toggle.hidden=true;
+      scopeSizes.observe(text);
+    }
+    return box;
+  }
   function draftCount(board,kind){
     if(!board)return null;
     const matches=r=>billable(r)&&(!kind||r.kind===kind);
-    return board.rows.filter(r=>matches(r)&&r.bucket!=='Emailed'&&!r.upload_receipt?.uploaded&&(r.draft||r.number)).length+
+    return board.rows.filter(r=>matches(r)&&!heldEstimate(r)&&r.bucket!=='Emailed'&&!r.upload_receipt?.uploaded&&(r.draft||r.number)).length+
       (board.other_drafts||[]).filter(matches).length;
   }
   function invoiceChoices(row){
@@ -722,8 +755,9 @@
   function section(kind,board,reload,prepared=reload,draftsOnly=false,extras={}){
     const section=el('section',null,'moses-center-group billing-board');section.dataset.mosesTab=kind;
     const mixed=kind==='mail';
+    const draftBoard=draftsOnly || extras.draftBoard;
     const rows=board.rows.filter(r=>mixed?billable(r) && (r.delivery_hold || !r.upload && !r.upload_receipt?.uploaded &&
-      !r.deferred && (r.delivery_lane==='Ready to email'||!r.number&&r.draft)):r.kind===kind);
+      !r.deferred && (r.delivery_lane==='Ready to email'||!r.number&&r.draft)):r.kind===kind && !(draftBoard && heldEstimate(r)));
     const head=el('div',null,'moses-center-toolbar');
     head.append(el('strong',mixed?'Email batch ('+rows.length+')':(kind==='estimate'?'Estimates':'Invoices')+' ('+(draftsOnly?draftCount(board,kind):rows.length)+')'));section.append(head);
     const selectionKey=r=>[draftsOnly?'draft':'queue',r.bucket,key(r)].join(':');
@@ -895,7 +929,7 @@
           const history=el('details');history.append(el('summary','Field form dates'),el('small',dates.map(dateLabel).join(' · ')));card.append(history);
         }
         const detail=el('div',null,'billing-board-detail');
-        detail.append(el('p',row.scope || (bucket==='Needs field notes'?'Manual entry needed.':row.draft?'Enter scope in the draft.':'Ready to prepare.')));
+        detail.append(scopePreview(row.scope || (bucket==='Needs field notes'?'Manual entry needed.':row.draft?'Enter scope in the draft.':'Ready to prepare.')));
         const editable=board.can_prepare&&row.quick_edit;
         const lines=el('div',null,'billing-board-lines');
         const shortcuts=el('div',null,'billing-quick-add');
@@ -1107,10 +1141,10 @@
             }
             direct.append(compose,notice);card.append(direct);
           }else if(kind!=='invoice'||!row.issues.length){
-            actions.append(deliver(row.upload?'Upload':'Review email',row.upload?'upload':'email'));
             const portal=row.upload || (row.upload_receipt?.uploaded && row.upload_receipt.method!=='email');
-            if(portal)actions.append(deliver('Email for PO update','po-update'));
-            if(portal && kind==='invoice')actions.append(deliver('Email copy','invoice-copy'));
+            if(row.upload)actions.append(deliver('Upload','upload'));
+            else if(!portal || kind!=='invoice')actions.append(deliver('Review email','email'));
+            if(portal)actions.append(kind==='invoice'?deliver('Email','invoice-copy'):deliver('Email for PO update','po-update'));
           }
           if(row.number||row.can_stage)actions.append(deliver('Print PDF','print'));
         }
@@ -1151,7 +1185,7 @@
           actions.append(button('Set aside',()=>change('defer')));
         }
         if(row.issues.some(s=>s.startsWith('Supplier pricing')))actions.append(button('Request supplier quote',()=>fire('moses-open-pds-jobflow-action',{job_id:row.job_id,action:'supplier'})));
-        card.addEventListener('click',e=>{if(!editable&&!busy&&!e.target.closest('button,input,label,select,a,summary,details')&&!window.getSelection()?.toString())open();});
+        card.addEventListener('click',e=>{if(!editable&&!busy&&!e.target.closest('button,input,label,select,a,summary,details,.billing-scope-preview')&&!window.getSelection()?.toString())open();});
         extras.decorate?.(row,actions);card.append(actions);return card;
       }
     }
@@ -1182,5 +1216,5 @@
     if(action==='schedule')fire('moses-ready-dispatch');
     if(action==='drafts')fire('pds-open-draft-library',{kind:'estimate',personal:!!document.querySelector('#workspaceBody .pds649-todo')});
   });
-  window.PDSBillingBoard={section,api,url,stamp,draftCount,confirmJobs,draftBody};
+  window.PDSBillingBoard={section,api,url,stamp,draftCount,confirmJobs,draftBody,scopePreview};
 })();

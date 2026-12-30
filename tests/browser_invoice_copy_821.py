@@ -6,6 +6,7 @@ from playwright.sync_api import expect, sync_playwright
 
 from browser_moses_billing_board_725 import SERVER, SETUP, TEST_PASSWORD, TEST_PIN
 from browser_moses_office_662 import run_fixture
+from browser_document_mail_801 import PNG
 
 
 CAPTURE = """
@@ -80,6 +81,7 @@ def check(base, chrome, screenshots):
         body = review.get_by_role('textbox', name='Email message', exact=True)
         recipient = review.get_by_placeholder('ap@customer.com; manager@customer.com')
         cc = review.get_by_placeholder('Additional recipients')
+        purpose = review.get_by_role('combobox', name='Email purpose')
         send = review.get_by_role('button', name=re.compile(r'^Send (email|again)$'))
 
         def button(host, label):
@@ -96,8 +98,8 @@ def check(base, chrome, screenshots):
             if not card.is_visible():
                 summary.click()
             expect(card).to_be_visible()
-            for label in ('Email for PO update', 'Email copy'):
-                expect(button(card, label)).to_be_enabled()
+            expect(button(card, 'Email')).to_be_enabled()
+            expect(button(card, 'Upload')).to_be_enabled()
 
         def close():
             button(review, 'Close').click()
@@ -122,19 +124,27 @@ def check(base, chrome, screenshots):
             assert not errors and not downloads and not tabs, (errors, downloads, tabs)
             assert row()['upload_receipt']['uploaded']
 
-        def compose(host, label, count):
-            button(host, label).click()
+        def compose(host, mode, count):
+            expect(button(host, 'Email for PO update')).to_have_count(0)
+            expect(button(host, 'Email copy')).to_have_count(0)
+            button(host, 'Email').click()
+            expect(review).to_have_count(1)
             expect(body).to_be_visible()
+            expect(purpose).to_have_value('invoice_copy')
+            expect(body).to_have_value(re.compile('Attached is a copy of invoice'))
+            if mode == 'po_update':
+                purpose.select_option(mode)
+                expect(body).to_have_value(re.compile('Please update the purchase order'))
             expect(review).to_contain_text(number)
             expect(review).to_contain_text('invoice@prioritydoors.com')
             expect(recipient).to_have_value('ap@example.test')
             expect(send).to_be_enabled()
             message = body.input_value()
-            note = ('Please update the purchase order' if label == 'Email for PO update'
+            note = ('Please update the purchase order' if mode == 'po_update'
                     else 'Attached is a copy of invoice')
             assert note in message and 'Payment is due' not in message and 'Please remit' not in message, message
             assert number in message
-            if label == 'Email for PO update':
+            if mode == 'po_update':
                 assert 'invoice total of $' in message and 'revised PO' in message
             assert len(history()) == count
             verify(count)
@@ -167,22 +177,68 @@ def check(base, chrome, screenshots):
             assert records[-1]['to'] == address
             close()
 
-        compose(card, 'Email copy', 0)
+        compose(card, 'invoice_copy', 0)
+        recipient.fill('someone@example.test')
+        cc.fill('team@example.test')
+        body.fill('Edited invoice copy.')
+        review.locator('input[type=file]').set_input_files(
+            dict(name='entry.png', mimeType='image/png', buffer=PNG))
+        photo = review.get_by_label('Attach entry.png', exact=False)
+        expect(photo).to_be_checked()
+        purpose.select_option('po_update')
+        expect(body).to_have_value(re.compile('Please update the purchase order'))
+        expect(send).to_be_enabled()  # Recipient and message editing resume after the history check.
+        body.fill('Edited PO request.')
+        expect(body).to_have_value('Edited PO request.')
+        purpose.select_option('invoice_copy')
+        expect(body).to_have_value('Edited invoice copy.')
+        purpose.select_option('po_update')
+        expect(body).to_have_value('Edited PO request.')
+        expect(recipient).to_have_value('someone@example.test')
+        expect(cc).to_have_value('team@example.test')
+        expect(photo).to_be_checked()
+        expect(send).to_be_enabled()
+        # A stale or mismatched response cannot silently change the purpose
+        # or leave the previous message available to send.
+        def mismatch(route):
+            reply = route.fetch()
+            route.fulfill(response=reply, json={**reply.json(), 'number': 'JS9999999'})
+
+        page.route(re.compile(r'/preview\?invoice_copy=true$'), mismatch, times=1)
+        purpose.select_option('invoice_copy')
+        expect(review).to_contain_text('Could not change the email purpose')
+        expect(purpose).to_have_value('po_update')
+        expect(send).to_be_disabled()
+        verify(0)
         close()
         expect(board.get_by_text('Marked uploaded', exact=True)).to_be_visible()
         uploaded()
-        compose(card, 'Email for PO update', 0)
+        compose(card, 'po_update', 0)
         submit(0, 'purchasing@example.test')
         assert row()['bucket'] == 'Marked uploaded'
         page.goto(base + '/ui')
         page.locator('#navEstimateInvoice').click()
+        waiting = []
+        page.route('**/crm/document-delivery', lambda route: waiting.append(route))
         page.locator('#pdsBusinessCards').get_by_text('Invoices', exact=True).click()
         saved = page.locator('.jobrow').filter(has_text=name).last
-        compose(saved, 'Email for PO update', 1)
+        # Until the portal preference arrives, the future Upload button must
+        # not look like an Email action or open the portal on a fast click.
+        expect(saved.get_by_text('Checking delivery…', exact=True)).to_be_visible()
+        expect(button(saved, 'Email')).to_have_count(0)
+        assert waiting
+        for pending in waiting:
+            pending.continue_()
+        page.unroute('**/crm/document-delivery')
+        expect(button(saved, 'Upload')).to_be_enabled()
+        compose(saved, 'po_update', 1)
+        expect(send).to_have_text('Send again')
+        purpose.select_option('invoice_copy')
+        expect(send).to_have_text('Send email')
         expect(review).to_contain_text('purchasing@example.test')
         close()
         page.set_viewport_size(dict(width=390, height=844))
-        compose(saved, 'Email copy', 1)
+        compose(saved, 'invoice_copy', 1)
         assert review.evaluate('el=>el.scrollWidth<=el.clientWidth+2')
         if screenshots:
             page.screenshot(path=str(screenshots / 'invoice-copy-mobile.png'))
@@ -190,10 +246,11 @@ def check(base, chrome, screenshots):
         page.set_viewport_size(dict(width=1280, height=855))
         drafts()
         uploaded()
-        compose(card, 'Email copy', 2)
+        compose(card, 'invoice_copy', 2)
         submit(2, 'hold@example.test', held=True)
         drafts()
         expect(button(card, 'Review delivery history')).to_be_visible()
+        expect(button(card, 'Email')).to_have_count(0)
         expect(button(card, 'Email copy')).to_have_count(0)
         expect(button(card, 'Email for PO update')).to_have_count(0)
         button(card, 'Review delivery history').click()

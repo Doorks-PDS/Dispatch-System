@@ -32,7 +32,7 @@ _PAST = re.compile(
     re.I,
 )
 _UNCLEAR = re.compile(
-    r"\b(?:unsure|maybe|possibly|probably|guess|not sure|thinking|i think|tbd|idk|unknown|unclear|"
+    r"\b(?:unsure|maybe|possibly|probably|guess|not sure|think(?:ing)?|suspect|tbd|idk|unknown|unclear|"
     r"verify (?:size|model|qty)|don['’]?t know|might need|may need|could be|"
     r"fix (?:this|it|stuff)|figure (?:it|this) out)\b|[?]{2,}",
     re.I,
@@ -56,7 +56,7 @@ _HARDWARE = re.compile(
     re.I,
 )
 _CONDITION = re.compile(
-    r"\b(?:if|unless|until|only|after|before|subject to|as needed|depending|pending|"
+    r"\b(?:if|unless|until|only|after|before|subject to|as (?:needed|required|necessary)|depending|pending|"
     r"(?:customer|owner)[- ](?:supplied|furnished|provided)|by others|not included|exclude[ds]?|"
     r"requires? access|provided that)\b",
     re.I,
@@ -100,6 +100,12 @@ def _phrases(raw, names):
             r"\b(?:rec(?:om)?m?end(?:ed)?|rec(?:md)?[.:]?|recomend(?:ed)?)\s+", "recommend ", row, flags=re.I
         )
         row = re.sub(r"\bf\s*(?:&|/)\s*i\b", "furnish and install", row, flags=re.I)
+        row = re.sub(r"\b(furnish|supply|provide) & install\b", r"\1 and install", row, flags=re.I)
+        row = re.sub(
+            r"^(?:(?:when|once) (?:we|i) (?:arrived|got (?:there|on ?site)),? |"
+            r"(?:we |i )?(?:checked|inspected) the (?:door|opening) and )"
+            r"(?=(?:(?:we|i) )?(?:found|noticed|observed) )", "", row.strip(), flags=re.I,
+        )
         row = re.sub(r"\b(?:repl|rpl|r&r)\b\.?", "replace", row, flags=re.I)
         row = re.sub(
             r"\b(overhead[- ]concealed|door|surface[- ]mounted) clos(?:et|ure)\b",
@@ -113,14 +119,15 @@ def _phrases(raw, names):
             row,
             flags=re.I,
         )
-        # Split check-in or office details away from a clear request. Never
-        # split off a condition such as "if the adjustment fails, replace ...".
-        for part in re.split(
+        # Keep "if adjustment fails, we recommend ..." together. A split
+        # here would incorrectly turn a conditional request into firm work.
+        parts = [row] if _CONDITION.search(row.partition(",")[0]) else re.split(
             r",\s+(?=(?:office|call|email|text|labor|price|\$|\d+ (?:tech|hr|hour)|"
             r"(?:(?:i|we) )?(?:recommend|found|observed|noticed))\b)",
             row,
             flags=re.I,
-        ):
+        )
+        for part in parts:
             part = part.strip(" •*\t-.")
             if not part or not has_scope(part):
                 continue
@@ -148,8 +155,49 @@ _SUBJECT = (
 )
 _FAULT = (
     r"rubbing|leaking|binding|dragging|broken|damaged|bent|worn|loose|cracked|failed|sticking|"
-    r"slamming|torn|missing|corroded|rusted|misaligned|inoperative|jammed|stuck|warped"
+    r"slamming|torn|missing|corroded|rusted|misaligned|inoperative|jammed|stuck|warped|shot|busted"
 )
+
+_PASSIVE_REPAIR = re.compile(
+    r"^(?:the )?(.{1,110}?) (?:(?:will )?needs? (?:to be )?|should be |requires? )"
+    r"(?:(?P<replace>replace(?:d|ment)?|replacing)|(?P<adjust>adjust(?:ed|ment|ing)?)|"
+    r"(?P<repair>repair(?:ed|ing)?)|(?P<install>installation|installed))$",
+    re.I,
+)
+
+
+def _repair_request(sentence):
+    """Keep the stated fault separate from a passive repair request on the same part."""
+    match = _PASSIVE_REPAIR.fullmatch(sentence)
+    if not match or _CONDITION.search(sentence):
+        return None
+    # Restrict the subject to actual hardware. Never turn a sentence such as
+    # "the customer said it might not need repair" into an instruction.
+    subject = re.sub(r"^(?:found|noticed|observed) (?:that )?(?:the )?", "", match[1], flags=re.I)
+    fault = re.search(
+        rf"(?: (?:is|was|has|are|were|have))? ((?:{_FAULT})(?: oil| out)?|"
+        r"(?:will not|does not|won['’]?t|doesn['’]?t) (?:close|open|lock|latch))(?:,? and|,| so)?(?: it)?$",
+        subject, re.I,
+    )
+    if fault:
+        subject = subject[:fault.start()]
+    if (_ACTION.match(subject) and not _HARDWARE.fullmatch(subject)) or _PAST.match(subject) or not re.fullmatch(r"[\w \-()./×]+", subject):
+        return None
+    if not any(m.end() == len(subject) for m in _HARDWARE.finditer(subject)) or re.search(
+        r"\b(?:not|no|never|or|but|was|were|is|are|may|might|said|believe|thinks?|they|customer|"
+        r"has|have|seems?|looks?|appears?|told|found|did|replaced|installed)\b|n['’]t\b", subject, re.I
+    ):
+        return None
+    if subject[:1].isupper() and subject[1:2].islower():
+        subject = subject[:1].lower() + subject[1:]
+    verb = match.lastgroup.capitalize()
+    article = "" if re.match(r"^(?:\(?\d+[x×]?\)?|one|two|three|four|five|six|both|a|an) ", subject, re.I) else "the "
+    finding = ""
+    if fault:
+        plural = " and " in subject or (subject.endswith("s") and not subject.endswith("ss"))
+        copula = "" if re.match(r"^(?:will|won|does)", fault[1], re.I) else ("were " if plural else "was ")
+        finding = _observation(f"{article}{subject} {copula}{fault[1]}")
+    return finding, f"{verb} {article}{subject}"
 
 
 def _observation(text):
@@ -176,7 +224,7 @@ def _observation(text):
     if not finding:
         return ""
     finding = re.sub(r"\b(?:busted|shot)\b", "damaged", finding, flags=re.I)
-    finding = re.sub(r"\b(?:will not|won['’]?t) (?=close|latch|lock|open)", "would not ", finding, flags=re.I)
+    finding = re.sub(r"\b(?:will not|won['’]?t|does not|doesn['’]?t) (?=close|latch|lock|open)", "would not ", finding, flags=re.I)
     finding = re.sub(
         r"\b(?:(?:is|was) )?not (closing|opening|latching|locking)\b",
         lambda m: (
@@ -207,7 +255,10 @@ def _observation(text):
     finding = finding.rstrip(" .")
     adjective = re.fullmatch(rf"(?:a |an |the )?({_FAULT}) ({_SUBJECT})", finding, re.I)
     trailing = re.match(rf"^(?:the )?({_SUBJECT}) ({_FAULT})\b", finding, re.I)
-    if adjective:
+    plural = re.fullmatch(rf"(both|two|three|four|\d+x?) ([\w -]+s) ({_FAULT}(?: out)?)", finding, re.I)
+    if plural:
+        finding = f"{plural[1]} {plural[2]} were {plural[3]}"
+    elif adjective:
         finding = f"The {adjective[2]} was {adjective[1].lower()}"
     elif trailing:
         part = trailing[1]
@@ -222,8 +273,20 @@ def _observation(text):
 
 def _split(sentence):
     """A finding and a recommendation can share a sentence or adjacent fields."""
+    if sentence.lower().startswith("please ") and _ACTION.match(sentence[7:]):
+        sentence = sentence[7:]
     if _CONDITION.match(sentence) or discouraged(sentence):
         return "", sentence
+    repair = _repair_request(sentence)
+    if repair:
+        return repair
+    # A comma can separate a fault from an explicit instruction. Require
+    # a real finding first so a qualifier cannot be detached from a repair.
+    before, comma, after = sentence.partition(",")
+    if comma and not _CONDITION.search(before) and _ACTION.match(after.strip()):
+        finding = _observation(before)
+        if finding:
+            return finding, after.strip()
     cue = _CUE.search(sentence)
     if cue:
         before = sentence[: cue.start()].rstrip(" -,")
@@ -250,6 +313,7 @@ def proposal_findings(form):
 
 def _action(text, prior):
     text = proposal_language(text.strip(" ."))
+    text = re.sub(r"^(?:(?:the )?(?:customer|client) (?:asked us to|requests?) |please )", "", text, flags=re.I)
     text = re.sub(r"^test & adjust ", "Test and adjust ", text, flags=re.I)
     text = re.sub(r"^(?:we |i )?(?:will |would |should )?need (?:to )?", "", text, flags=re.I)
     if prior and re.fullmatch(r"(?:recommend )?(?:replacement|(?:a )?new one)", text, re.I):
@@ -270,12 +334,14 @@ def _action(text, prior):
                 flags=re.I,
             )
     text = re.sub(
-        r"^(?:(?:we|i) )?(?:would )?(?:recommend(?:ed)?|quote|need|needs)[: ]+(?:that we |to )?",
+        r"^(?:(?:we|i) )?(?:would )?(?:recommend(?:ed)?|quote|need|needs)[: ]+(?:that we |we |to |for )?",
         "",
         text,
         flags=re.I,
     )
     text = re.sub(r"^(?:(?:need|should|will) (?:to )?)+", "", text, flags=re.I)
+    text = re.sub(r"\band (?:we|i) (?:will (?:need to )?|need to )(?=replace|repair|adjust|install|test)",
+                  "and ", text, flags=re.I)
     text = re.sub(
         r"^(?:replace(?:ment)? of|replacing|installing|adjusting|repairing|inspecting|reusing|testing)\b",
         lambda m: {
@@ -293,29 +359,23 @@ def _action(text, prior):
         flags=re.I,
     )
     text = re.sub(r"^cleaning\b", "Clean", text, flags=re.I)
+    # Replace travel narration with the requested action, keeping dates,
+    # conditions and any specific access requirements intact.
     text = re.sub(
-        r"^(?:the )?(.{1,70}?) (?:needs? (?:to be )?|should be |requires? )"
-        r"(replaced?|replacement|adjusted?|adjustment|repair(?:ed)?|installation)$",
-        lambda m: (
-            (
-                "Replace"
-                if m[2].lower().startswith("replac")
-                else "Adjust"
-                if m[2].lower().startswith("adjust")
-                else "Install"
-                if m[2].lower() == "installation"
-                else "Repair"
-            )
-            + " the "
-            + m[1]
-        ),
-        text,
-        flags=re.I,
+        r"^(?:(?:come|go) back|return(?:ing)?(?: to (?:the )?site)?) (?:and|to) "
+        r"(?=replace|repair|install|inspect|adjust|test|service|furnish|tighten|remove|align)",
+        "", text, flags=re.I,
     )
+    text = re.sub(r"^(an? new .+?) (?:is needed|is required)$", r"\1", text, flags=re.I)
+    text = re.sub(r"^A new ", "a new ", text)
+    text = re.sub(r"^New ", "new ", text)
+    text = re.sub(r"^fix (?=(?:the |a |an )?(?:broken |failed |damaged |loose )?\w+)", "Repair ", text, flags=re.I)
     if re.match(r"^new\b", text, re.I) and not re.search(r"s$", text, re.I):
         text = "a " + text
     if re.match(r"^(?:an? )?new\b", text, re.I) and _HARDWARE.search(text):
         text = "Provide " + text
+    if re.match(r"^(?:\(?\d{1,2}[x×]?\)?|one|two|three|four|five|six) new ", text, re.I) and _HARDWARE.search(text):
+        text = "Proposed materials include " + text
     return text
 
 
@@ -324,13 +384,20 @@ def _opening_context(sentence, form, title):
     location = str(form.get("door_location") or form.get("doorLocation") or "").strip()
     equipment = str(form.get("door_type") or form.get("doorType") or "").strip()
     labels = {title, location, " ".join((location, equipment)).strip()}
+    if location and not re.search(r"\bdoor\b", location, re.I) and re.search(r"\bdoor\b", equipment, re.I):
+        labels.add(location + " door")
     for label in sorted(filter(None, labels), key=len, reverse=True):
         start = r"(?i)^(?:the )?" + re.escape(label)
         # Field forms often prefix every recommendation with "Entry: ...".
         # Keep any handing, quantity or secondary location after the prefix.
         match = re.match(start + r"(?:\s*:\s*|\s+[-–—]\s+)(.+)$", sentence)
         if match:
-            return match[1]
+            sentence = match[1]
+        if location and not _CONDITION.search(sentence):
+            # Remove just the location that the heading already supplies.
+            # Keep other openings, numbered leaves and handing in the work.
+            suffix = r" (?:on|at) (?:the )?" + re.escape(label) + r"(?=$| and (?:replace|adjust|repair|test) )"
+            sentence = re.sub(suffix, lambda m: "" if _HARDWARE.search(sentence[:m.start()]) else m[0], sentence, flags=re.I)
         match = re.match(start + r" (?:door )?(needs?|requires?) (?:a |an )?new (.+)$", sentence)
         if match and _HARDWARE.search(match[2]) and not _CONDITION.search(sentence):
             return "Provide a new " + match[2]
@@ -338,6 +405,19 @@ def _opening_context(sentence, form, title):
             sentence = re.sub(start + r" (?:door )?(?=(?:is|was|will|would|won't|drags|rubs|binds)\b)",
                               "The door ", sentence)
     return sentence
+
+
+def _work_clauses(action):
+    """Expose independent actions to the per-opening conflict and duplicate checks."""
+    if _CONDITION.search(action) or re.search(r"\b(?:not|never|no|without|except|or|both|either|on|at|for each)\b", action, re.I):
+        return [action]
+    parts = re.split(
+        r"(?:,? (?:and |then )|, )(?=(?:replace|adjust|repair|align|reuse|tighten|install|remove) "
+        r"(?!(?:it|them|that|this|its|their)\b))", action, flags=re.I,
+    )
+    if len(parts) > 1 and all(_ACTION.match(p) and _HARDWARE.search(p) for p in parts):
+        return parts
+    return [action]
 
 
 def read_scope(form, title, review):
@@ -359,13 +439,16 @@ def read_scope(form, title, review):
         for sentence in _phrases(source, names):
             sentence = _opening_context(sentence, form, title)
             if discouraged(sentence) or re.search(
-                r"\b(?:declined|cancelled|not approved|do not (?:quote|install|recommend)|never recommend|wouldn['’]t recommend|do not proceed)\b",
+                r"\b(?:declined|cancelled|not approved|do not (?:quote|install|recommend)|never recommend|"
+                r"wouldn['’]t recommend|do not proceed|(?:(?:do|does|did|will) not|(?:do|does|did)n['’]?t) "
+                r"(?:need|require|request|ask (?:us )?to quote))\b",
                 sentence,
                 re.I,
             ):
                 veto.append(sentence)
                 continue
-            if _UNCLEAR.search(sentence) and not _CONDITION.search(sentence):
+            if _UNCLEAR.search(sentence) and (not _CONDITION.search(sentence) or
+                                               re.match(r"^(?:think|suspect|guess)\b", sentence, re.I)):
                 if explicit or _HARDWARE.search(sentence):
                     _warn(review, title, "confirm the proposed repair or part before quoting")
                 continue
@@ -374,6 +457,14 @@ def read_scope(form, title, review):
                 observations.append(finding)
                 last = finding
             if not planned:
+                continue
+            if re.fullmatch(r"(?:(?:it|this|that) )?(?:needs? to be|should be) (?:replaced|repaired|adjusted)", planned, re.I):
+                _warn(review, title, "identify the hardware before quoting")
+                continue
+            # An unrecognized observation is not itself proposed work.
+            if re.match(r"^(?:found|noticed|observed|determined)\b", planned, re.I):
+                if explicit:
+                    _warn(review, title, "confirm the proposed work from the original recommendation")
                 continue
             if re.match(
                 r"^(?:same as|see (?:above|attached)|per (?:other|the other)|no info|bring |pick up |call me|no (?:parts|lunch)|all good|as above|done|job complete)\b",
@@ -421,7 +512,7 @@ def read_scope(form, title, review):
             if re.search(
                 r"\b(?:asap|boss|just|stuff|lol|dunno|the guys|you know|assisted|helped|did what|ignore|tell them|"
                 r"disregard|no issue|invoice|gonna|gotta|kinda|wanna|sh[i!]+t|fuck\w*|go back|bring a|no info|"
-                r"sorry|office|(?:not|never) found)\b",
+                r"sorry|office|come back|figure out|(?:not|never) found)\b",
                 action,
                 re.I,
             ):
@@ -436,7 +527,7 @@ def read_scope(form, title, review):
                 if explicit:
                     _warn(review, title, "confirm the proposed work from the original recommendation")
                 continue
-            (recommendations if explicit else notes).append(action)
+            (recommendations if explicit else notes).extend(_work_clauses(action))
     return observations, recommendations + notes, veto
 
 
@@ -684,12 +775,13 @@ def with_materials(title, scope, parts, review, restrictions=()):
 
 _GENERAL_TEST = (
     r"(?:test (?:(?:the )?(?:door|opening|door operation|operation)|it)"
-    r"(?: for proper operation)?|test for proper operation|(?:test|check|verify) (?:proper )?operation)"
+    r"(?: for proper operation| to make sure it works(?: properly)?|,? (?:and )?check for proper operation)?"
+    r"|(?:test|check) for proper operation|(?:test|check|verify) (?:proper )?operation)"
 )
 _TEST_ADJUST = r"(?:test and adjust|adjust and test) (?:the )?(?:door|opening|it)(?: for proper operation)?"
 _DIAGNOSTIC = re.compile(
-    r"(?:test|inspect|check)(?: it| the door)? (?:and |to )?(?:see|determine|find out|identify|verify) "
-    r"(?:what(?:['’]s| is) wrong|(?:the )?(?:issue|problem|cause))(?: with (?:it|the door))?[.]?", re.I
+    r"(?:test|inspect|check)(?: it| the door)?,? (?:and |to )?(?:see|determine|find out|identify|verify) "
+    r"(?:what(?:['’]?s| is) wrong|(?:the )?(?:issue|problem|cause))(?: with (?:it|the door))?[.]?", re.I
 )
 
 
@@ -707,7 +799,7 @@ def _consolidate_tests(items):
             continue
         paired = re.fullmatch(
             r"((?:replace|adjust|repair|install|furnish and install|supply and install|inspect) .{1,160}?)"
-            r"(?:,? and (?:then )?|, )(" + _TEST_ADJUST + "|" + _GENERAL_TEST + r")\.", item, re.I
+            r"(?:,? and (?:then )?|,? then |, )(" + _TEST_ADJUST + "|" + _GENERAL_TEST + r")\.", item, re.I
         )
         if paired:
             clauses.append(paired[1] + ".")
@@ -757,9 +849,22 @@ def polished_actions(items):
             clauses.append(action)
     # A free-text "needs a new closer" often repeats an explicit replacement
     # on another form. Match only singular unqualified work on this opening.
-    replacements = {finding_key(action).removeprefix("replace ") for action in clauses
-                    if re.fullmatch(r"replace (?:the )?(?:door )?(?:closer|sweep|lock|strike|operator)\.", action, re.I)}
+    replacements = {
+        finding_key(action).removeprefix("replace ").removeprefix("existing ") for action in clauses
+        if re.fullmatch(r"replace (?:the )?(?:existing )?(?:door |top |bottom )?"
+                        r"(?:closer|sweep|lock|strike|pivot|hinge|operator)\.", action, re.I)
+    }
+    # Prefer the named positions over a second report of the same pair.
+    paired = {
+        m[1].lower() for line in clauses
+        if (m := re.fullmatch(r"replace (?:the )?top and bottom (pivot|hinge)s?\.", line, re.I))
+    }
     for action in clauses:
+        pair = re.fullmatch(r"replace both (pivot|hinge)s\.", action, re.I)
+        if pair and pair[1].lower() in paired:
+            continue
+        action = re.sub(r"^replace (?:the )?top and bottom (pivot|hinge)s?\.$",
+                        r"Replace the top and bottom \1s.", action, flags=re.I)
         key = finding_key(action)
         if key.startswith("provide new ") and key.removeprefix("provide new ") in replacements:
             continue
@@ -782,7 +887,9 @@ def polished_actions(items):
             flags=re.I,
         )
         text = re.sub(
-            r"^(Replace|Reuse|Adjust|Repair) ((?:(?:top|bottom|upper|lower|existing|damaged) )?(?:arm|lock|pivot|hinge|sweep|strike|closer|threshold|pin))(?=[.,]| only\b)",
+            r"^(Replace|Reuse|Adjust|Repair|Tighten|Align) ((?:(?:top|bottom|upper|lower|existing|damaged|"
+            r"broken|leaking|worn|left|right) )?(?:arm|lock|pivot|hinge|sweep|strike|(?:door )?closer|"
+            r"threshold|pin|door|operator|sensor|closer arm|latch))(?=[.,]| (?:only|and|if|as|on|at|after|before)\b)",
             r"\1 the \2",
             text,
             flags=re.I,

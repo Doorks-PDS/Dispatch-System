@@ -17,7 +17,7 @@ from app.services.pds_invoice_wording import field_language, opening_label, poli
 _ACTION = re.compile(
     r"\b(?:collected|obtained|performed|carried out|completed (?:a |the )?(?:service|inspection|maintenance)|cycled|tensioned|tuned|torqued|flushed|lubed|removed|replaced|installed|repaired|adjusted|lubricated|tightened|secured|"
     r"cleaned|unlocked|freed|fastened|straightened|greased|oiled|recalibrated|refitted|mounted|spliced|soldered|wired|rewired|aligned|realigned|re-aligned|reset|reprogrammed|programmed|serviced|inspected|"
-    r"diagnosed|tested|verified|confirmed|reconnected|connected|disconnected|"
+    r"diagnosed|tested|verified|confirmed|reconnected|connected|disconnected|loosened|"
     r"reattached|reinforced|welded|fabricated|measured|sealed|patched|balanced|"
     r"calibrated|supplied|furnished|rekeyed|troubleshot|restored|attempted|"
     r"changed|reassembled|disassembled|repositioned|checked|found|observed|rehung|hung|shimmed|shimmed out|reinstalled|re-installed|swapped|remounted|re-mounted|reseated|re-seated|drilled|tapped|mortised|planed|trimmed|leveled|levelled|squared|plumbed|anchored|bolted|unbolted|shimmed|ground|cut|sanded|widened|filed|riveted|rethreaded|extended|shortened|reversed|lowered|raised|re-secured|took down|took off|put back|set the (?:door|frame) (?:back )?(?:in place|into (?:the )?(?:frame|opening|track)))\b", re.I)
@@ -26,7 +26,7 @@ _NEGATION = re.compile(
     r"aren't|wasn't|weren't|hasn't|haven't|hadn't|won't|wouldn't)\b", re.I)
 _PROBLEM = re.compile(
     r"\b(?:failed|fails|failing|inoperative|unresolved|broken|damaged|bent|worn|"
-    r"burn(?:ed|t) out|binding|binds|rubbing|rubs|leaking|leaks|jammed|stuck|"
+    r"burn(?:ed|t) out|binding|binds|rubbing|rubs|leaking|leaks|jammed|stuck|slamming|"
     r"does not|did not|could not|will not|not working|not operating|not functioning|"
     r"still (?:open|closed|loose|noisy))\b", re.I)
 _FIELD_OBSERVATION = re.compile(
@@ -53,7 +53,7 @@ _NARRATIVE_START = re.compile(
     r"(?:had to )?wait(?:ed)?\b|arrived\b|checked (?:in|out|with)\b|spoke\b|talked\b|met\b|called\b|"
     r"texted\b|emailed\b|discussed\b|told\b|drove\b|traveled\b|cleaned up\b)", re.I)
 _CONNECTOR = re.compile(r"\s+(?:and|but|then|after|before|while|when|as)\s+|,\s*", re.I)
-_TRAILING_JOIN = re.compile(r"\s+(?:and|but|also|then|as|we|I)\s*$", re.I)
+_TRAILING_JOIN = re.compile(r"\s+(?:and|but|also|then|as|so|we|I)\s*$", re.I)
 _FINANCIAL_TAIL = re.compile(
     r"(?:,\s*|\s+(?:and|for|at|with)\s+)(?:\$\s*\d|(?:the\s+)?"
     r"(?:cost|price|rate|charge|margin|profit|discount|material cost|labor cost|internal note)\b)", re.I)
@@ -342,6 +342,9 @@ def _warranty_handoff(raw):
 def _needs_narrative(form):
     note=field_note_text(form)
     return (len(note.split())>=18 or copy.outstanding(note) or copy.field_voice(note)
+            or bool(re.search(r"\b(?:(?:tested|checked) (?:all )?(?:ok|good|fine)|"
+                              r"works? (?:good|fine|great)|(?:closer|pivot|hinges?|speed|sweep|loose|leaking) "
+                              r"(?:adjusted|tested|tightened|replaced|installed))\b", note, re.I))
             or bool(re.search(r"\b(?:R\s*&\s*R|tried|wrong part|no repairs|no access|unable to|could not|couldn't|replced|tightend|adusted|ajusted)\b",note,re.I)))
 
 
@@ -380,10 +383,18 @@ def invoice_source(data: dict, reviewed: dict | None = None, *, compose=False) -
         # Resolve an unmistakable component *within one report*, before
         # combining it with another employee's account of the same action.
         for index in range(1, len(facts)):
-            prior = re.fullmatch(r"The ((?:top|upper|lower|bottom) (?:pivot|hinge|roller)) was loose\.",
-                                 facts[index-1], re.I)
-            if prior and re.fullmatch(r"Tightened it\.", facts[index], re.I):
-                facts[index] = f"Tightened the {prior[1]}."
+            if (compose and facts[index].lower() == "reinstalled and tested."
+                    and [f.lower() for f in facts[:index] if f.lower().startswith("removed ")] == ["removed the door."]):
+                facts[index] = "Reinstalled the door and tested operation."
+            if not re.match(r"(?:Tightened it|Repaired it|Put a new one on)\b", facts[index], re.I):
+                continue
+            previous = copy.customer_clause(facts[index-1])
+            prior = re.fullmatch(r"The ((?:top|upper|lower|bottom) (?:pivot|hinge|roller)) was loose\.", previous, re.I)
+            if prior:
+                facts[index] = re.sub(r"^(Tightened|Repaired) it(?=\.| and )", rf"\1 the {prior[1]}", facts[index], flags=re.I)
+            if (previous.lower() == "the closer was leaking." and
+                    re.fullmatch(r"Put a new one on and tested\.", facts[index], re.I)):
+                facts[index] = "Installed a new closer and tested operation."
         opening = openings[id(form)]
         existing = next((row for row in records if row['opening'].casefold() == opening.casefold()), None)
         if existing is None:

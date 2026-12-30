@@ -13,9 +13,9 @@ from app.services.pds_scope_evidence import _action, protected_details
 # and replace" and "the customer replaced" are not work by our technician.
 _DONE = (
     r"(?:found|observed|noticed|inspected|replaced|removed|repaired|checked|installed|"
-    r"adjusted|tightened|secured|lubricated|realigned|aligned|cleaned|reinstalled|"
+    r"adjusted|tightened|loosened|secured|lubricated|realigned|aligned|cleaned|reinstalled|"
     r"measured|reconnected|tested|verified|confirmed|cycled|reset|retightened|re-?secured|"
-    r"rehung|reprogrammed|replaced|repositioned|reattached|changed out|swapped out)"
+    r"rehung|reprogrammed|shimmed|repositioned|reattached|changed out|swapped out)"
 )
 _PART = (
     r"(?:door|gate|closer|operator|motor|pivot|hinge|lock|latch|strike|arm|sensor|"
@@ -41,6 +41,7 @@ _JUNK = re.compile(
     r"^(?:(?:i |we )?(?:assisted|helped|signed in|signed out|clocked in|clocked out|came along|"
     r"got there|got to the store|went (?:back )?to .{1,40} (?:and met|to finish)|showed up|went to (?:the )?(?:site|job)|got to (?:the )?(?:site|job)|"
     r"was sent (?:out|to)|were sent (?:out|to)|(?:was|were) on ?site to (?:do|help|assist)|"
+    r"(?:was|were) out there (?:last (?:week|month)|yesterday|earlier)(?=[.!]|$)|"
     r"met with|came to (?:assist|help)|left (?:the )?site)|(?:he|she|they|manager|management|"
     r"security|the manager|the office|the owner|the other (?:tech|guy)) (?:said|mentioned|told|walked|took|showed|did|asked)|"
     r"(?:same as|see (?:the )?(?:other|attached|pictures?|photos?|notes?|above)|per other|"
@@ -81,6 +82,10 @@ _CUES = re.compile(
     r"failed to (?:open|close|latch|operate|lock)|(?:return|another) (?:visit|trip) (?:is )?(?:required|needed)|"
     r"(?:will |still )?need(?:s)? (?:to )?(?:order|come back|return|be ordered)|"
     r"had to (?:order|leave before)|(?:did not|didn't|unable to|could not|couldn't) test|"
+    r"(?:needs? (?:to be )?(?:replaced|repaired)|"
+    r"(?:adjusted|repaired|secured|fixed|adjust|repair|secure|fix) [^\n.!?]{1,62} for now)|"
+    r"(?:tried|attempted) to (?:fix|repair|adjust|install|replace|test) [^.!?\n]{1,55} "
+    r"(?:and|but) (?:i |we )?(?:could not|couldn't|failed)|"
     r"still (?:fucking |damn )?(?:damaged|broken)|"
     r"(?:(?:will |still )?(?:have|has) to|must|will) (?:order|reorder|come back|return with)|"
     r"(?:parts?|materials?|hardware) (?:still )?(?:to be ordered|pending|on back[ -]?order)|"
@@ -118,6 +123,12 @@ def corrected(raw):
     return _TYPO_RE.sub(lambda m: _TYPO[m[0].lower()], raw.replace("’", "'"))
 
 
+_FAILED_TEST = re.compile(
+    r"\b(?:(?:tested|checked)(?: (?:the )?(?:door|gate|operator|operation|it))?[,!. ]+"
+    r"(?:and |but )?(?:(?:the )?(?:door|gate|operator|it) )?(?:still )?|still )"
+    r"(?:did not|didn't|would not|wouldn't|does not|doesn't|will not|won't|cannot|can't) "
+    r"(close|open|latch|lock|work|operate)\b", re.I
+)
 _SYMPTOM = re.compile(
     r"\b(?:does not|doesn't|will not|won't|cannot|can't|failed to|"
     r"(?:could not|couldn't|unable to|cannot|can't) get (?:the )?(?:door|gate|operator|it) to) "
@@ -128,7 +139,9 @@ _SYMPTOM = re.compile(
 
 def verified_symptom(report, symptom):
     return re.search(
-        rf"\b(?:verified|confirmed) (?:that )?(?:the )?(?:door|operator|gate) (?:now )?{re.escape(symptom)}(?:s|es)\b",
+        rf"\b(?:verified|confirmed) (?:that )?(?:the )?(?:door|operator|gate) (?:now )?{re.escape(symptom)}(?:s|es)\b"
+        rf"|(?:^|[.!?\n])\s*(?:the )?(?:door|operator|gate) (?:now {re.escape(symptom)}(?:s|es)(?: properly)?"
+        rf"|{re.escape(symptom)}(?:s|es) properly now)(?=[.!]|$)",
         report,
         re.I,
     )
@@ -136,6 +149,8 @@ def verified_symptom(report, symptom):
 
 def outstanding(raw):
     text = corrected(raw)
+    if any(not verified_symptom(text[m.end():], m[1]) for m in _FAILED_TEST.finditer(text)):
+        return True
     for m in _CUES.finditer(text):
         if re.search(
             r"\b(?:no|not|don't|didn't|won't|doesn't|without|no longer)\s+$", text[: m.start()], re.I
@@ -154,7 +169,7 @@ def outstanding(raw):
 def unresolved_function(raw, later):
     """An unrelated return visit cannot close out a previously failed function."""
     text = corrected(raw)
-    for issue in _SYMPTOM.finditer(text):
+    for issue in (*_SYMPTOM.finditer(text), *_FAILED_TEST.finditer(text)):
         if verified_symptom(text[issue.end() :], issue[1]):
             continue
         if not any(
@@ -209,6 +224,32 @@ def _narration(line):
     if re.search(r"\b(?:asked|stated|said|says?|reported|told|recommend\w*|quote|supposed|if|unless|maybe)\b",
                  line, re.I):
         return line
+    # Only an explicitly successful "get ... to" describes a result. Keep
+    # attempts, intentions and the acquisition of actual parts separate.
+    line = re.sub(r"(?i)^(?:i was able to get|we were able to get|i got|we got) (the (?:door|gate)) to "
+                  r"(close and latch|open and close|close|latch|open|lock)(?=[.!]|$)",
+                  lambda m: m[1] + " " + " and ".join(
+                      verb + ("d" if verb == "close" else "ed") for verb in m[2].lower().split(" and ")
+                  ), line)
+    line = re.sub(r"(?i)\bbecause (?:i|we) (?:did not|didn't) have (?:the )?(parts?|materials?)\b",
+                  lambda m: "because the required " + m[1] + (" were" if m[1].lower().endswith("s") else " was")
+                  + " unavailable during the visit", line)
+    line = re.sub(r"(?i)^(?:i |we )?(?:went out and )?fixed (the (?:door|gate)|it)(?= and (?:the )?(?:door|gate) works\b|[.!]|$)",
+                  r"Repaired \1", line)
+    line = re.sub(r"(?i)^(?:i |we )?loosened up ", "Loosened ", line)
+    line = re.sub(r"(?i)^(?:i |we )?had to replace ((?:\d+|the|both) " + _PART + r") and (?:i|we) did[.!]?$",
+                  r"Replaced \1.", line)
+    line = re.sub(r"(?i)^(?:i |we )?(?:came back today|went on ?site|went out|went there)[, ]+"
+                  r"(?:and )?(?=(?:i |we )?" + _DONE + r"\b)", "", line)
+    line = re.sub(r"(?i)^(?:i |we )?made (?:some )?adjustments to ", "Adjusted ", line)
+    line = re.sub(r"(?i)^(?:i |we )?fixed it(?=\.|$| and (?:i |we )?tested\b)", "Performed a repair", line)
+    line = re.sub(r"(?i)^(?:i |we )?looked at it and found ", "Found ", line)
+    line = re.sub(r"(?i)^(?:i |we )?took the door down and put new (pivots|hinges|rollers) on(?=\.|$)",
+                  r"Removed the door and installed new \1", line)
+    line = re.sub(r"(?i)^(?:i |we )?took the door down[, ]+(?:and )?(?=(?:i |we )?" + _DONE + r"\b)",
+                  "Removed the door. ", line)
+    line = re.sub(r"(?i)^(?:i |we )?put (it|the door) back up and tested\b",
+                  r"Reinstalled \1 and tested", line)
     line = re.sub(r"(?i)\b(i|we) did (tighten|replace|install|adjust|remove|repair|check|test)\b",
                   lambda m: m[1] + " " + m[2] + ("d" if m[2].lower().endswith("e") else "ed"), line)
     line = re.sub(r"(?i)\b(i|we) (?:looked at|looked over) (the [\w -]{1,35}?) and (?:saw|seen)\b",
@@ -221,8 +262,6 @@ def _narration(line):
                   r"\1 removed the \2", line)
     line = re.sub(r"(?i)\b(i|we) put (?:it all|everything) back together\b", r"\1 reassembled the hardware", line)
     line = re.sub(r"(?i)\bput (the [\w -]{1,30}?) back on(?=[,!.]| and |$)", r"reinstalled \1", line)
-    line = re.sub(r"(?i)\b(i|we) got the (door|gate) to (close|latch|open|lock)(?=[.!]|$)",
-                  lambda m: "The " + m[2] + " " + m[3] + ("d" if m[3].lower()=="close" else "ed"), line)
     line = re.sub(r"(?i)^(?:after|once|when) (?:i|we) (" + _DONE + r" [^,.!?]{1,80}?),? "
                   r"(?=(?:i|we) " + _DONE + r"\b)", r"\1. ", line)
     # Separate explicit "I found" from the inspection before adapting the
@@ -231,6 +270,9 @@ def _narration(line):
                   + _DONE + r"|reassembled|(?:was|were) (?:un)?able to|(?:still )?(?:could not|couldn't|did not|didn't|cannot|can't)"
                   r"|will|have to|don't think|do not think)\b)",
                   ". ", line)
+    line = re.sub(r"(?i)^(?:i |we )?found (?:that )?(?:the )?(door|gate) (?:was )?not "
+                  r"(closing|latching|locking|opening)( properly)?, (?=(?:i |we )?" + _DONE + r"\b)",
+                  r"The \1 was not \2\3. ", line)
     line = re.sub(r"(?i)\b(?:i|we) still (?:could not|couldn't) (?:get )?(?:the )?(door|gate|it) to "
                   r"(latch|close|open|lock)\b",
                   lambda m: ("It" if m[1].lower()=="it" else "The "+m[1]) + " still would not " + m[2], line)
@@ -320,6 +362,8 @@ def clean_report(raw):
             line,
         )
         line = re.sub(r"(?i)^when (?:i|we) (?:got there|arrived(?: on ?site)?)[, ]+", "", line)
+        line = re.sub(r"(?i)^(?:i |we )?showed up and (?=(?:the )?(?:(?:front|rear|back) )?"
+                      r"(?:door|gate|operator) (?:was|would|did|is)\b)", "", line)
         line = re.sub(
             r"(?i)^(?:i |we )?went to (?:check|look at|inspect) [^.]{1,45}? and (?=(?:found|noticed|observed) )",
             "",
@@ -424,7 +468,8 @@ def clean_report(raw):
             )
             line = re.sub(
                 r"\b(loose|rubbing|dragging|broken|leaking|binding|latching|closing|worn out|damaged|"
-                r"threshold|screws?|closer|hinges?|pivot|arm|strike|lock|latch|door|rollers?|guides?|tracks?)"
+                r"threshold|screws?|closer|hinges?|pivots?|arm|strike|lock|latch|door|rollers?|guides?|tracks?|"
+                r"sweep|speeds?)"
                 r"[, ]+(?:(?:so|then) )?(?:(?:i|we) )?(?=" + _DONE + r"\b)",
                 r"\1. ",
                 line,
@@ -455,23 +500,69 @@ def clean_report(raw):
     return "\n".join(lines)
 
 
+_GOOD = r"(?:good|fine|ok(?:ay)?|great|perfect(?:ly)?|properly|like a charm|as it should)"
+
+
+def _service_result(s):
+    """Separate an explicit result from a repair, without adding a test."""
+    failed = _FAILED_TEST.fullmatch(s)
+    item = re.match(r"(?i)^tested (?:the )?(door|gate|operator)\b", s)
+    if failed and item and not re.search(r"\b(?:door|gate|operator)\b", s[item.end():], re.I):
+        return f"The {item[1].lower()} did not {failed[1].lower()} during testing"
+    if _RISK.search(s):
+        return s
+    checked = re.fullmatch(
+        r"(tested|checked)(?: (?:the )?(door|gate|operator|operation|it))?"
+        r"( (?:several|a few|\d+) times)?,? (?:and )?(?:all |(?:it |everything )?(?:is |was )?"
+        r"(?:now )?(?:works? |worked |working |operated )?(?:just )?)" + _GOOD + r"(?: now)?", s, re.I
+    )
+    if checked:
+        verb, item, count = checked.groups()
+        target = "the " + item.lower() if item and item.lower() not in {"it", "operation"} else "operation"
+        result = " and verified proper operation" if target != "operation" else " with satisfactory results"
+        return verb.capitalize() + " " + target + (count or "") + result
+    if re.match(_DONE + r"\b", s, re.I):
+        s = re.sub(r"(?i) and then it worked$", ". Operation resumed", s)
+        s = re.sub(r"(?i)(?:, |,? and | )(?:now )?(it|everything|the door|the gate) (?:is |was )?(?:now )?"
+                   r"(?:works?|worked|working|operated) (?:just )?" + _GOOD + r"(?: now)?$",
+                   lambda m: ". " + m[1].capitalize() + " operated properly", s)
+        s = re.sub(r"(?i)(?:, |,? and | )(?:now )?it (?:now )?closes( and latches)?(?: " + _GOOD + r")?(?: now)?$",
+                   lambda m: ". It closed" + (" and latched" if m[1] else "")
+                   + (" properly" if re.search(_GOOD, m[0], re.I) else ""), s)
+    return s
+
+
 def customer_clause(text):
     """Convert standalone fragments to service language without promising an outcome."""
-    s = text.strip(" ,.")
+    s = _service_result(text.strip(" ,."))
+    s = re.sub(r"(?i)^had to adjust (?:the )?(" + _PART + r")$", r"The \1 required adjustment", s)
+    s = re.sub(r"(?i)^checked the (door|gate), it's still dragging and needs a new (" + _PART + r")$",
+               r"Checked the \1. It continued to drag and required a new \2", s)
+    s = re.sub(r"(?i)^found (?:the )?spindle loose$", "The spindle was loose", s)
+    s = re.sub(r"(?i)^door now closes and latches$", "The door closed and latched", s)
+    s = re.sub(r"(?i)^it still doesn't (close|open|lock|latch)$", r"It still did not \1", s)
+    if re.match(_DONE + r"\b", s, re.I) and not _RISK.search(s):
+        s = re.sub(r"(?i) and tested$", " and tested operation", s)
+    s = re.sub(r"(?i)^(?:the )?(" + _PART + r") (?:is|was) (leaking|damaged|broken|worn) and "
+               r"needs (?:to be )?replaced$", r"The \1 was \2 and required replacement", s)
+    s = re.sub(r"(?i)^((?:adjusted|repaired|secured) .+?) for now$", r"\1 as a temporary measure", s)
+    s = re.sub(r"(?i)^tried to make adjustments but it still (?:wouldn't|would not) (open|close|latch|lock)$",
+               r"Attempted an adjustment. It still would not \1", s)
+    s = re.sub(r"(?i)^it (?:won't|wouldn't|didn't) (open|close|latch|work|lock)$", r"It did not \1", s)
+    s = re.sub(r"(?i)^the (door|gate) latches properly now$", r"The \1 latched properly", s)
+    s = re.sub(r"(?i)^(adjusted .+?) but the (door|gate) still isn't closing all the way$",
+               r"\1. The \2 still did not close fully", s)
     s = re.sub(r"(?i)^didn't ", "Did not ", s)
+    s = re.sub(r"(?i)^(?:tried|attempted) to (fix|repair|adjust|install|replace|test) ([\w -]{1,55}?) "
+               r"(?:and|but) (?:couldn't|could not|failed)$", r"Could not \1 \2", s)
     s = re.sub(r"(?i)^tightened up ", "Tightened ", s)
     s = re.sub(r"(?i)^did not test it$", "Operation was not tested", s)
     s = re.sub(r"(?i)^(?:could not|couldn't|unable to) (?:fix|repair) it$", "The repair could not be completed", s)
     s = re.sub(r"(?i)^found (?:the )?(closer|arm|strike|hinge|belt|lock) was (damaged|loose|worn|broken)$",
                r"The \1 was \2", s)
-    s = re.sub(r"(?i)^tested (?:the )?(door|gate) (?:will not|won't|wouldn't|would not|didn't|did not) (open|close|latch|lock)$",
-               r"The \1 did not \2 during testing", s)
     s = re.sub(r"(?i)^fixed the (door|gate) and it opens and closes (?:fine|ok|properly)(?: now)?$",
                r"Repaired the \1 and restored proper opening and closing", s)
     s = re.sub(r"(?i)^took the (cover|panel|arm|header) off$", r"Removed the \1", s)
-    s = re.sub(r"(?i)^tested(?: it)?(?: (several|a few) times)? and (?:it|everything) "
-               r"(?:is|was|works|worked|operated)(?: working)? (?:ok|good|fine|properly)(?: now)?$",
-               lambda m: "Tested operation" + (" several times" if m[1] else "") + " with satisfactory results", s)
     s = re.sub(r"(?i)^(?:the )?(door|gate) wouldn't (open|close|lock|latch)$", r"The \1 would not \2", s)
     s = re.sub(r"(?i)^found (?:the )?((?:top|upper|bottom|lower) pivot) (loose|worn|bent|damaged)$",
                r"The \1 was \2", s)
@@ -490,6 +581,15 @@ def customer_clause(text):
     s = re.sub(r"(?i)^found (?:a |the )?(worn|loose|damaged|broken|bent) ((?:bottom |top |lower |upper )?" + _PART + r")$",
                lambda m: f"The {m[2]} {'were' if m[2].endswith('s') and m[2] != 'glass' else 'was'} {m[1]}", s)
     s = re.sub(r"(?i)^tested$", "Tested operation", s)
+    s = re.sub(r"(?i)^found (?:that )?(?:the )?(door|gate) (?:was )?not (closing|latching|opening|locking)( properly)?$",
+               r"The \1 was not \2\3", s)
+    s = re.sub(r"(?i)^found (?:that )?(?:the )?(door|gate) (?:was )?(rubbing|dragging) on (?:the )?(frame|threshold|floor)$",
+               r"The \1 was \2 against the \3", s)
+    s = re.sub(r"(?i)^found (?:that )?(?:the )?(closer|operator) (?:was )?(leaking(?: oil)?)$",
+               r"The \1 was \2", s)
+    s = re.sub(r"(?i)^adjusted (sweep and latch speeds?|sweep speed|latch speed)$", r"Adjusted the \1", s)
+    s = re.sub(r"(?i)^removed and replaced ((?:(?:top|bottom|upper|lower) )?" + _PART + r")$",
+               r"Removed and replaced the \1", s)
     s = re.sub(r"(?i)^tested (\d+)x$", lambda m: "Tested operation " + (m[1] + " times" if m[1] != "1" else "once"), s)
     s = re.sub(r"(?i)^(?:the )?(door|gate|operator) (?:works|is working) (?:good|fine|ok|properly) now$",
                r"The \1 operated properly", s)
@@ -633,7 +733,7 @@ def customer_clause(text):
     s = re.sub(r"(?i)^parts (?:are )?on order$", "Parts were on order", s)
     s = re.sub(r"(?i)\bsealed perimeter\b", "sealed the perimeter", s)
     s = re.sub(
-        r"^(?:the )?(door|gate|operator|lock) (?:is )?(?:now )?(?:works?|working|operates?) (?:fine|ok|good|great|as it should|properly)(?: now)?$",
+        r"^(?:the )?(door|gate|operator|lock) (?:is )?(?:now )?(?:works?|working|operates?) " + _GOOD + r"(?: now)?$",
         r"The \1 operated properly",
         s,
         flags=re.I,
@@ -681,11 +781,16 @@ def customer_clause(text):
 
 
 def fact_parts(fact):
+    clauses = [fact]
     if not _RISK.search(fact):
-        clauses = re.split(r"(?:,?\s+(?:and then|and|then)\s+|,\s+)(?=" + _DONE + r"\s)", fact, flags=re.I)
-        if len(clauses) > 1 and all(re.match(_DONE + r"\s+\S", part, re.I) for part in clauses):
-            return [customer_clause(c) for c in clauses]
-    return [customer_clause(fact)]
+        parts = re.split(r"(?:,?\s+(?:and then|and|then)\s+|,\s+)(?=" + _DONE + r"\s)", fact, flags=re.I)
+        if len(parts) > 1 and all(re.match(_DONE + r"\s+\S", part, re.I) for part in parts):
+            clauses = parts
+    # An adjustment and its result may be reported together by one tech
+    # and separately by another. Compare both facts independently.
+    return [part for clause in clauses for part in re.split(
+        r"(?<=\.) (?=Operation resumed\b|(?:It|The door|The gate) (?:closed|operated)\b)", customer_clause(clause)
+    )]
 
 
 def selected_facts(facts, key, *, expand):
@@ -709,6 +814,9 @@ def selected_facts(facts, key, *, expand):
                 selected[token] = action
     if not expand:
         return list(selected.values())
+    for result in ("closed properly", "closed and latched properly", "operated properly"):
+        if "door " + result in selected or "gate " + result in selected:
+            selected.pop("it " + result, None)
     # Include the more specific account regardless of which form was entered first.
     # Avoid prefix matching dimensions, model numbers or negatives.
     for token, action in list(selected.items()):
@@ -743,8 +851,19 @@ def selected_facts(facts, key, *, expand):
         and not re.fullmatch(r"(?:tested|checked) (?:the )?(?:door|operation|door operation)\.", v, re.I)
     ]
     if tests:
-        for keyname in ("tested operation", "tested door", "checked operation", "checked door operation"):
+        for keyname in ("tested operation", "checked operation", "checked door operation"):
             selected.pop(keyname, None)
+        # Keep explicit tests of another component, even if a coworker
+        # reported a separate door test. Only remove less specific accounts.
+        if any(re.match(r"(?i)^(?:tested|cycled) (?:the )?door\b", t) for t in tests):
+            selected.pop("tested door", None)
+    if "tested door and verified proper operation" in selected:
+        selected.pop("tested operation with satisfactory results", None)
+    if "tested operation with satisfactory results" in selected or "tested door and verified proper operation" in selected:
+        selected.pop("tested it", None)
+    if any(k.startswith("adjusted ") and not k.startswith("adjusted and ") for k in selected):
+        if any(k.startswith("tested ") for k in selected):
+            selected.pop("adjusted and tested operation", None)
     # "Replaced the belt" is covered by detailed removal and installation
     # of that same item. Never infer a replacement from a lone parts list.
     for token in list(selected):
@@ -888,24 +1007,28 @@ def conflict_copy(facts, opening, review, *, field_reports=()):
     # verification by a coworker. A repair followed by verification in
     # that same report, or a later visit, is a different situation.
     for report in field_reports:
-        for issue in re.finditer(
-            r"\bstill (?:does not|doesn't|will not|won't|cannot|can't) (open|close|latch|lock|operate|work)\b",
-            report,
-            re.I,
-        ):
+        report = corrected(report)
+        for issue in _FAILED_TEST.finditer(report):
             function = issue[1].lower()
             if verified_symptom(report[issue.end() :], function):
                 continue
+            # A generic positive test cannot resolve a specific failure
+            # reported on this visit. Keep the test and withhold its result.
+            for i, fact in enumerate(keep):
+                summary = re.sub(r"(?i)^((?:tested|checked) (?:the door|operation)(?: (?:\d+|several|a few) times)?) "
+                                 r"(?:and verified proper operation|with satisfactory results)\.$", r"\1.", fact)
+                if summary != fact:
+                    keep[i] = summary
+                    warning = f"{opening or 'Selected opening'} — confirm the test result. A technician reported a failure to {function}."
+                    if warning not in review:
+                        review.append(warning)
             if any(verified_symptom(other, function) for other in field_reports if other != report):
                 blocked.update(
                     i
                     for i, fact in enumerate(keep)
                     if verified_symptom(fact, function)
-                    or re.search(
-                        r"\bstill (?:does not|doesn't|will not|won't|cannot|can't) " + function + r"\b",
-                        fact,
-                        re.I,
-                    )
+                    or (failed := _FAILED_TEST.search(fact)) and failed[1].lower() == function
+                    or f"did not {function} during testing" in fact.lower()
                 )
                 warning = f"{opening or 'Selected opening'} — conflicting reports. Confirm whether the door can {function}."
                 if warning not in review:

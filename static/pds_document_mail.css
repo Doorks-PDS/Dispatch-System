@@ -9,6 +9,8 @@
 .pds-mail-review .mail-details>*{min-width:0}
 .pds-mail-review .mail-details .input{box-sizing:border-box}
 .pds-mail-review .mail-details textarea{width:100%;resize:vertical}
+.pds-mail-review .mail-purpose{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;margin:0;font-weight:700}
+.pds-mail-review .mail-purpose select.input{flex:1 1 200px;min-width:0;max-width:100%;min-height:42px;font-size:16px}
 .pds-mail-review .mail-meta{display:flex;flex-wrap:wrap;column-gap:14px;row-gap:4px;font-size:13px;color:#475569}
 .pds-mail-review .mail-meta strong{color:#273548}
 .pds-mail-review .mail-status{font-size:13px;line-height:1.45;color:#455667;overflow-wrap:anywhere}

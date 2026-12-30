@@ -54,9 +54,14 @@ def board_rows(request, jobs):
         mine=user['id']==current['id']
         if not (mine or office):
             return
+        # An author can expand their saved description in place. Keep the
+        # existing excerpt boundary for another person's editor recovery.
+        scope=values.get('doc_work') or ''
+        if not mine and len(scope)>400:
+            scope=scope[:399].rstrip()+'…'
         found.append(dict(id=path.stem,origin='editor',kind='estimate',job_id=parts[2] or '',
                           job_number=job.get('job_number',''),customer=values.get('doc_customer') or job.get('customer',''),
-                          address=values.get('doc_address') or job.get('address',''),title=values.get('doc_work','')[:400],
+                          address=values.get('doc_address') or job.get('address',''),title=scope,
                           created_by_id=user['id'],created_by=user.get('name') or '',context=context if mine else '',
                           updated_at=copy['updated_at']))
     for path in (folder/'pds_editor_drafts').glob('*.json'):
