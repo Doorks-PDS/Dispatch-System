@@ -25,6 +25,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.services import pds_center_intake as intake_reading, pds_ready_work, pds_billing_replies, pds_shipment_inbox
 from app.services import pds_payment_evidence, pds_reply_drafts, pds_visit_watch
+from app.services import pds_customer_answers, pds_customer_requests
 from app.services import pds_vendor_onboarding, pds_bill_reading, pds_inquiry_jobs, pds_work_order_review
 from app.services import pds_center_access as access
 from app.routers.pds_office_reports import PinInput
@@ -431,7 +432,7 @@ def classify(data,extracted,files=()):
         kind='Invoice correspondence'
     from app.services import pds_po_evidence as evidence
     if not link_po or not reading.portal_po(data.subject,current):
-        kind=evidence.classify(kind,data.subject,current)
+        kind=evidence.classify(kind,data.subject,current+'\n'+extracted)
     pickup_pending=kind in ('Shipment','Order confirmation') and pds_shipment_inbox.will_call_method(content)
     if pickup_pending:
         kind='Will-call pickup'
@@ -573,15 +574,20 @@ def read_attachment(name,raw,warnings,depth=0):
         try:
             from pypdf import PdfReader
             pages=PdfReader(BytesIO(raw)).pages
+            clipped=len(pages)>20
             def page_text(page):
+                nonlocal clipped
                 # Forms often draw the labels before all values. Preserve their visual order.
                 try:
                     layout = page.extract_text(extraction_mode='layout') or ''
                 except (ValueError, TypeError, KeyError):
                     layout = ''
-                return (layout if layout.strip() else page.extract_text() or '')[:18000]
+                value=layout if layout.strip() else page.extract_text() or ''
+                if len(value)>18000:
+                    clipped=True
+                return value[:18000]
             text='\n'.join(page_text(page) for page in pages[:20])
-            if len(pages)>20 or not text.strip():
+            if clipped or not text.strip():
                 warnings.append('Review the original PDF for additional work order details: '+name)
             return text,''
         except Exception:
@@ -816,6 +822,7 @@ def read_case(req,row):
         if view.get('kind') in ('Shipment','Order confirmation','Will-call pickup') and not view.get('order_id'):
             pds_shipment_inbox.describe(req,view)
         context,_=pds_reply_drafts.contextual(view,req)
+        context = pds_customer_answers.cue(view) or context
         if context:view['contextual_reply']=context
     return view
 
@@ -998,6 +1005,20 @@ def store(req,data,source,files=(),warnings=(),auto_route=False,estimate=None,ma
             _, original, _ = reading.forward(content.subject,content.body,content.sender)
             row['original_headers'] = pds_mail_threads.forwarded_headers(original)
         row.update(mail or {})
+        if row['kind'] in ('Shipment','Order confirmation','Will-call pickup'):
+            # The card only shows an excerpt. Check references and instructions
+            # on later PDF pages too, before allowing a silent match.
+            from app.services import pds_po_evidence as po, pds_supplier_notices as notices
+            from app.services.mail_filing_review import stop_requested
+            full=po.clean('\n'.join(text))
+            shown=po.clean('\n'.join(readings))
+            if any(len(part.strip())>1400 for part in text) and (
+                    po.tokens(full)!=po.tokens(shown) or po.vendor_orders(full)!=po.vendor_orders(shown)
+                    or po.codes(full)!=po.codes(shown) or set(po.VENDOR.findall(full))!=set(po.VENDOR.findall(shown))
+                    or po.UNSAFE.search(full) or notices.HOLD.search(full) or stop_requested(full)
+                    or any(po.LIST.match(full,m.end()) for m in po.REFERENCE.finditer(full))
+                    or po.PACKING_EXCEPTION.search(full)):
+                row['warnings'].append('Review the full supplier attachment before linking this PO.')
         row.setdefault('channel','Email')
         row['thread_key']=pds_mail_threads.assign(db,row)
         row=reading.reminder_case(row)
@@ -1202,7 +1223,10 @@ def receive(req,event):
     cc=reading.addresses(email.get('cc') or meta.get('cc'))
     mail['moses_cc']=bool(unified and unified in cc and unified not in reading.addresses(email.get('to') or meta.get('to')))
     if not mail['moses_cc']:
+        from app.services import pds_simple_ack
         mail['mail_trust']=moses_mail_actions.trust(req,email)
+        if pds_simple_ack.authenticated(email):
+            mail['ack_authenticated']=True
     case_id=store(req,item,ident,files,warnings,auto_route=True,mail=mail)
     if pds_payment_evidence.example(item.subject,item.body,item.sender):
         return {'tracked':True,'id':case_id}
@@ -1734,19 +1758,27 @@ def missing_details(row):
     return [label for key, label in required if not str(row.get(key) or '').strip()]
 
 
-def suggested_reply(row, req=None):
+def suggested_reply(row, req=None, *, answer_info=None):
+    plan=pds_customer_answers.prepare(req,row,allow_copy=answer_info is not None)
+    if plan:
+        if answer_info is not None:
+            answer_info.update(plan['info'])
+        return plan['body']
     context,wording=pds_reply_drafts.contextual(row,req)
+    customer,reply=pds_customer_requests.contextual(row,req,existing=context)
+    if customer:
+        context,wording=customer,reply
     kind=row['kind']
     message={
         'Customer purchase order': 'Thanks for sending the PO. We’ll check it against the job and get back to you if anything needs a closer look.',
         'Service request': 'Thank you for your service request. Our office will review the work and follow up with the next steps.',
         'Estimate request': 'Thanks for the details. We’ll put together an estimate and let you know if we need anything else.',
         'Estimate approval': 'Thank you for your approval. Our office will check the estimate details and follow up about scheduling.',
-        'Estimate correspondence': 'Thanks for following up. Let me check the estimate and get back to you.',
-        'Invoice correspondence': 'Thank you for contacting us about the invoice. Our accounting team will review your message and follow up.',
+        'Estimate correspondence': 'Which part of the proposal would you like clarified or revised? If the scope has changed, please include the opening and the work you’d like added or removed.',
+        'Invoice correspondence': 'Which line or part of the invoice would you like clarified? The item name or amount will help us address the right charge.',
         'Purchase order correspondence': 'Thanks for checking in. We’ll review the purchase order and get back to you.',
         'Supplier bill': 'Thank you for sending the bill. Our accounting team will review it and contact you if we need additional information.',
-        'Payment inquiry': 'Thanks for checking in. I’ll have accounting confirm the payment details and get back to you.',
+        'Payment inquiry': 'To help us confirm the payment details, please send the payment date and check number or transaction reference. Please leave out bank and card details.',
         'Schedule inquiry': 'Let me check with dispatch on the timing for your visit. I’ll get back to you with an update.',
         'Shipment': 'Thank you for the shipping update. Our office will review the details against the purchase order.',
         'Service concern': 'Thanks for letting us know. I’ll review the service ticket with our team and follow up with you.',
@@ -1781,6 +1813,9 @@ def suggested_reply(row, req=None):
         message='Thanks for sending the fully signed purchase order. We’ll match the signed copy to the job.'
     if kind=='Customer purchase order' and row.get('job_number') and row.get('po_number'):
         message=f"Thank you for sending purchase order {row['po_number']}. We have linked it to job {row['job_number']}."
+    if kind in ('Invoice correspondence','Estimate correspondence','Invoice receipt confirmation','Payment inquiry') and re.fullmatch(
+            r'\s*(?:(?:got it|received|all set)[,!. ]*)?(?:thanks|thank you)(?: so much| very much)?[!. ]*',row.get('body',''),re.I):
+        message='You’re welcome! Please let us know if you need anything else.'
     if kind == "Estimate request" and row.get("estimate_review") == "site_visit":
         message = "Thanks for reaching out. We can arrange a visit to look at the door. What days or times work for access?"
     if not context and kind == 'Service request':
@@ -1813,7 +1848,7 @@ def suggested_reply(row, req=None):
     from app.services.pds_mail_signature import signed_text
     department = "reception"
     if row.get('mail_signal')=='paperwork':
-        message='Thanks for the heads-up. I’ll check the invoice and the signed paperwork with our office and follow up with you.'
+        message='Thanks for letting us know you need the invoice and signed paperwork. Does your billing team require a specific sign-off form, or will the signed service ticket work?'
     if kind.startswith("Estimate"):
         department = "estimate"
     elif kind in {"Invoice correspondence", "Supplier bill"}:
@@ -2015,6 +2050,28 @@ def document_source(req: Request, case_id: str = '', job_id: str = ''):
     return {'items': items}
 
 
+@router.get('/cases/{ident}/reply-pdf')
+def reply_pdf(req:Request,ident:str,revision:str):
+    actor=admin(req)
+    with database(req) as db:
+        hit=db.execute('SELECT data FROM cases WHERE id=?',(ident,)).fetchone()
+    if not hit:
+        raise HTTPException(404,'Inquiry unavailable.')
+    row=json.loads(hit[0])
+    if row.get('reply_owner')!=str(actor['id']) or not row.get('reply_id'):
+        raise HTTPException(403,'Open your own reply first.')
+    plan=pds_customer_answers.prepare(req,row)
+    if not plan or not plan['doc'] or plan['info']['revision']!=revision:
+        raise HTTPException(409,'Reopen the current document before reviewing this reply.')
+    from app.services.pds_reply_document import copy_pdf
+    original=plan['attachment'] or copy_pdf(req,plan['doc'])
+    if not original:
+        raise HTTPException(409,'Open the original document in the Business Hub.')
+    return Response(original[1],media_type='application/pdf',headers={
+        'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff',
+        'Content-Disposition':'inline; filename="'+original[0]+'"'})
+
+
 @router.post('/cases/{ident}/reply-wording')
 def reply_wording(req:Request, ident:str):
     actor=admin(req)
@@ -2028,7 +2085,12 @@ def reply_wording(req:Request, ident:str):
     if pds_business_mail.load(req,row['reply_id'])['status']!='draft':
         raise HTTPException(409,'Only an editable reply can be rewritten.')
     from app.services.office_email_writing import reply_copy
-    return reply_copy('pds',row,suggested_reply(row,req))
+    info={}
+    baseline=suggested_reply(row,req,answer_info=info)
+    if info:
+        # Never ask a free-form rewrite to reinterpret prices, dates or policy.
+        return dict(body=baseline,generated=True,customer_answer=info)
+    return reply_copy('pds',row,baseline)
 
 
 @router.get('/cases/{ident}/conversation')
@@ -2179,7 +2241,7 @@ def review(req:Request,ident:str,payload:Decision):
         action=payload.action
         if row['state']!='Review' and action!='Reopen' and not (action=='Draft reply' and row['state'] in ('Approved','Resolved')):raise HTTPException(409,'Reopen this case first.')
         schedule_reply = inbox_reply_action(row) == 'Review requested installation dates'
-        contextual=action=='Draft reply' and pds_reply_drafts.contextual(row)[0]
+        contextual=action=='Draft reply' and (pds_customer_answers.cue(row) or pds_reply_drafts.contextual(row)[0])
         direct_reply=action=='Draft reply' and (schedule_reply or contextual or row.get("estimate_review")=="site_visit" or row['kind'] in ('Job status inquiry','Schedule inquiry','Question','Document request'))
         if payload.ticket_stamp and not (payload.reply_job_id or payload.link_work_job_id):
             raise HTTPException(409,'Choose the ticket again before linking.')
@@ -2278,14 +2340,16 @@ def review(req:Request,ident:str,payload:Decision):
                 raise HTTPException(409,'Another reviewer already owns the reply for this ticket.')
             if not row['reply_id']:
                 defaults=pds_mail_threads.reply_defaults(row,pds_business_mail.approver_address(req))
-                draft=pds_business_mail.Draft(**{**defaults,'cc':';'.join(defaults['cc'])},body=suggested_reply({**row,'reply_job_id':payload.reply_job_id},req))
+                answer_info={}
+                message=suggested_reply({**row,'reply_job_id':payload.reply_job_id or ''},req,answer_info=answer_info)
+                draft=pds_business_mail.Draft(**{**defaults,'cc':';'.join(defaults['cc'])},body=message)
                 if direct_reply:
                     if payload.reply_job_id:
                         row.pop('ticket_override',None)
                         row.pop('ticket_detached',None)
                     row.update(routing_pending=False,lane=destination(row['kind']) if schedule_reply or contextual else 'Reception',reply_job_id=payload.reply_job_id or '')
                 row['reply_owner']=actor['id']
-                row['reply_id']=pds_business_mail.save(req,hashlib.sha256(('reply'+ident).encode()).hexdigest()[:32],draft,case_id=ident)['id']
+                row['reply_id']=pds_business_mail.save(req,hashlib.sha256(('reply'+ident).encode()).hexdigest()[:32],draft,case_id=ident,answer_info=answer_info)['id']
         elif action in ('Reopen','Resolve','Deny'):
             row['state']={'Reopen':'Review','Resolve':'Resolved','Deny':'Denied'}[action]
             if row.get('phone_message_id'):
@@ -2320,6 +2384,7 @@ def original_recipients(req:Request,ident:str):
     draft=pds_business_mail.load(req,row['reply_id'])
     defaults=pds_mail_threads.reply_defaults(row,pds_business_mail.approver_address(req),estimate=bool(draft.get('estimate_file')))
     context,_=pds_reply_drafts.contextual(row,req)
+    context=pds_customer_answers.cue(row) or context
     if context:defaults['contextual_reply']=context
     from app.services.pds_estimate_replies import reference
     sender = reading.mailbox(row['sender'])[1]

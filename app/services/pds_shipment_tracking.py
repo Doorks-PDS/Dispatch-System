@@ -203,6 +203,8 @@ def attach_to_jobs(request, rows, current=None):
             notice=links.get(order.get('id'))
             if notice:
                 status={'Will-call pickup':'Ready for pickup','Shipment':'Shipment update'}.get(notice['kind'],'Order confirmed')
+                if notice.get('packing_source'):
+                    status='Packing slip linked'
                 jobs[order['job_id']].setdefault('shipment_labels',[]).append(order['po_number']+' · '+status)
                 jobs[order['job_id']].setdefault('shipments',[]).append(dict(po=order['po_number'],status=status))
     except (ValueError, OSError, sqlite3.Error):

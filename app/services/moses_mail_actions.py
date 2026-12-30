@@ -94,6 +94,10 @@ def process(req, source, *, retry_scope=None, recheck=False):
         # Never replay a legacy receivable reminder as a supplier invoice.
         from app.services.pds_inquiry_reading import reminder_case
         row = reminder_case(json.loads(raw[0]))
+        if row.get('ack_authenticated') and not recheck and not retry_scope:
+            from app.services import pds_simple_ack
+            if pds_simple_ack.file_if_safe(req,db,row):
+                return
         if recheck:
             if not eligible_recheck(row):
                 return
@@ -183,17 +187,27 @@ def process(req, source, *, retry_scope=None, recheck=False):
                 return
             row.pop('waiting_company',None)
             row.pop('auto_reason',None)
+            candidate=shipment.notice_candidate(req,row,match) if match.status=='linked' else None
+            packing=evidence.packing(row,candidate) if candidate else None
             if row['kind'] in notices.ACK or not row.get('tracking'):
-                if match.status=='linked' and evidence.link_only(row,shipment.notice_candidate(req,row,match)):
+                if candidate and (packing and not row.get('tracking') or evidence.link_only(row,candidate)):
                     order=match.order
                     row.update(auto_intake='checked',auto_notice=True,state='Approved',routing_pending=False,
                                order_id=order['id'],po_number=order['po_number'],version=row['version']+1)
-                    row['history'].append(dict(at=center.now(),actor='Moses',action=row['kind']+' linked to '+order['po_number']))
+                    if packing:
+                        row.update(packing,lane='Parts & shipping')
+                    label='Packing slip' if packing else row['kind']
+                    row['history'].append(dict(at=center.now(),actor='Moses',action=label+' linked to '+order['po_number']))
                     db.execute('UPDATE cases SET data=? WHERE source=?',(json.dumps(row),source))
                     return
                 order=None
             else:
                 order = shipment.verified_order(req,db,items,row,match)
+                if order and evidence.PACKING.search(notice):
+                    if not packing:
+                        order=None
+                    else:
+                        row.update(packing)
             if recheck and not order:
                 return
             if order and match and match.external:
@@ -226,12 +240,10 @@ def process(req, source, *, retry_scope=None, recheck=False):
                 row['history'].append(dict(at=center.now(),actor='Moses',action='Updated tracking on '+order['po_number']))
                 order.update(after)
                 orders._write(path,items)
-            elif match.status=='linked' and not match.external and (slip:=notices.packing_reference(items,row,tracking.notice_text(row)+'\n'+row['body'])):
-                row.update(packing_source=slip['id'],ticket_override=slip['job_id'],po_number=slip['po_number'],
-                           lane='Parts & shipping',routing_pending=False,
-                           auto_reason='Packing slip matched to the PO. Verify the delivery before recording quantities.')
-                row['history'].append(dict(at=center.now(),actor='Moses',action='Referenced packing slip for '+slip['po_number']))
             else:
+                row.pop('packing_job',None)
+                row.pop('packing_file',None)
+                row.pop('packing_source',None)
                 if recheck:
                     return
                 row['auto_reason'] = (match.review()['summary'] if match.status!='linked'
@@ -248,6 +260,10 @@ def undo(req, ident, version, actor):
         db.execute('BEGIN IMMEDIATE')
         raw = db.execute('SELECT data FROM cases WHERE id=?',(ident,)).fetchone()
         row = json.loads(raw[0]) if raw else {}
+        # Removing the link never deletes the original inbound files.
+        row.pop('packing_job',None)
+        row.pop('packing_file',None)
+        row.pop('packing_source',None)
         if row.get('auto_notice') and row['version']==version and row['state']=='Approved':
             row.pop('auto_notice')
             row.update(state='Review',routing_pending=True,order_id='',version=version+1)

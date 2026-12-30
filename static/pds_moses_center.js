@@ -597,7 +597,7 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
       window.PdsTicketMail?.refresh();
       compose(current,'',!replyTopic(row));
     }
-    if(['keys','schedule','question','billing'].includes(replyTopic(row)) || row.kind==='Document request' || row.estimate_review==='site_visit')return draft(null);
+    if(['keys','schedule','question','billing','document'].includes(replyTopic(row)) || row.kind==='Document request' || row.estimate_review==='site_visit')return draft(null);
     const {items}=await fetchJSON(base+'/cases/'+encodeURIComponent(row.id)+'/related-jobs');
     if(!items.length)return draft(null);
     if(items.length===1 && items[0].reference_match && !row.ticket_override && !row.ticket_detached)return draft(items[0]);
@@ -840,11 +840,26 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
     try{
       const url='/pds-business-mail/'+encodeURIComponent(row.reply_id);
       let draft=await fetchJSON(url);
+      let answer=draft.customer_answer;
+      const source=el('div','','moses-answer-source');
+      function showSource(){
+        source.hidden=!answer;
+        source.replaceChildren();
+        if(!answer)return;
+        if(answer.filename){
+          const link=el('a','View '+answer.document);
+          link.href=base+'/cases/'+row.id+'/reply-pdf?revision='+encodeURIComponent(answer.revision);
+          link.target='_blank';link.rel='noopener';
+          source.append(link);
+        }else source.append(el('strong','General policy only'));
+        for(const note of answer.review||[])source.append(el('small',note));
+      }
+      showSource();box.append(source);
       const draftCue=draft.status==='draft'?el('div'):null;
       let history=conversation(row,draftCue);const heading=el('h4',draft.status==='submitted'?'Sent reply':'Reply draft');
       if(replyTopic(row) && draft.status==='draft'){
         const context=el('section','','moses-reply-context');
-        const title={billing:'Billing correction',schedule:'Scheduling request',parts:'Parts update',keys:'Key request',status:'Job update',question:'Customer question'}[replyTopic(row)];
+        const title={document:'Document question',billing:'Billing correction',schedule:'Scheduling request',parts:'Parts update',keys:'Key request',status:'Job update',question:'Customer question'}[replyTopic(row)];
         context.append(el('strong',title||'Customer request'),el('span',row.contextual_reply.summary));
         const thread=el('details');thread.append(el('summary','View email thread'),history);
         box.prepend(context,thread);
@@ -885,12 +900,12 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
         body.addEventListener('input',check);check();
       }
       const files=el('p');form.append(files);
-      const paperwork=row.kind==='Document request';
+      const paperwork=row.kind==='Document request'&&!answer?.copy;
       const filePicker=el('input');filePicker.type='file';filePicker.accept='.pdf';filePicker.multiple=true;
       if(paperwork){
         const label=el('label','Choose current office PDFs');label.append(filePicker);form.append(label);
       }
-      const docs=paperwork?[]:(await fetchJSON(base+'/cases/'+row.id+'/estimates')).items;
+      const docs=paperwork||answer?.copy?[]:(await fetchJSON(base+'/cases/'+row.id+'/estimates')).items;
       if(!box.isConnected||document.body.dataset.platform!=='pds')return;
       const select=field(form,'Saved estimate','','',['Select an estimate',...docs.map(d=>d.filename)]);
       const preview=el('a','View selected PDF','btn');preview.target='_blank';preview.rel='noopener';form.append(preview);
@@ -918,7 +933,7 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
           ids.push(uploaded.get(file));
         }
         draft=await fetchJSON(url,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({
-          version:draft.version,to:to.value,cc:cc.value,subject:subject.value,body:body.value,attachment_ids:ids})});
+          version:draft.version,to:to.value,cc:cc.value,subject:subject.value,body:body.value,answer_revision:answer?.revision||'',attachment_ids:ids})});
         filePicker.value='';uploaded.clear();removed.clear();
       };
       const act=(label,fn)=>{const b=button(label,async()=>{
@@ -961,15 +976,19 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
         if(explicit && before && !confirm('Generate new wording for this reply?'))return;
         const copy=await post(base+'/cases/'+encodeURIComponent(row.id)+'/reply-wording',{});
         if(!body.isConnected||body.value!==before||draft.version!==version)return;
-        if(copy.generated){body.value=copy.body;body.dispatchEvent(new Event('input',{bubbles:true}));}
+        if(copy.generated){
+          if(copy.customer_answer){answer=copy.customer_answer;showSource();}
+          body.value=copy.body;body.dispatchEvent(new Event('input',{bubbles:true}));
+          reviewed=false;
+        }
         else if(explicit)feedback.textContent='AI wording is unavailable. You can edit the current draft.';
       }
       let rewrite;
       if(draft.status==='draft'){
         rewrite=act('Rewrite with Moses',()=>writeReply(true));
-        if(fresh)writeReply(false).catch(()=>{});
+        if(fresh&&!answer)writeReply(false).catch(()=>{});
       }
-      const dirty=()=>draft.status==='draft' && (body.value!==draft.body||to.value!==draft.to.join('; ')||
+      const dirty=()=>draft.status==='draft' && (answer?.revision!==draft.customer_answer?.revision||body.value!==draft.body||to.value!==draft.to.join('; ')||
         cc.value!==draft.cc.join('; ')||subject.value!==draft.subject||removed.size||filePicker.files?.length||pendingFile);
       const overlay=box.closest('.overlay');
       if(overlay && !overlay.editorGuard)overlay.editorGuard={leave(close){
@@ -1015,7 +1034,9 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
         if(acknowledgment)acknowledgment.hidden=!editable;
         reset.hidden=!editable;if(rewrite)rewrite.hidden=!editable;
         for(const f of [to,cc,subject,body,select])f.disabled=!editable;
-        files.textContent=draft.attachments.length?'Attached: '+draft.attachments.map(f=>f.filename).join(', '):'No attachment';
+        const names=answer?.copy?[answer.copy.filename]:draft.attachments.map(f=>f.filename);
+        files.textContent=names.length?'Attached: '+names.join(', '):'No attachment';
+        if(answer?.copy)select.closest('label').hidden=true;
         if(paperwork){
           filePicker.disabled=!editable;
           const kept=draft.attachments.filter(f=>!removed.has(f.id));
@@ -1036,7 +1057,7 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
         }else if(!approval.hidden){
           approval.replaceChildren(el('strong','Ready for '+draft.to.join(', ')),el('small','Subject · '+draft.subject));
           if(draft.cc.length)approval.append(el('small','CC '+draft.cc.join(', ')));
-          approval.append(el('small',draft.attachments.length?'Files · '+draft.attachments.map(f=>f.filename).join(', '):'No files to send'));
+          approval.append(el('small',names.length?'Files · '+names.join(', '):'No files to send'));
         }
         if(!editable)feedback.replaceChildren(el('span',draft.status==='submitted'?'Accepted by the email provider.':'Check provider delivery before taking further action.'));
         if(draft.status==='submitted')feedback.append(' ',CenterReview.delivery(fetchJSON,'pds',row.id));
@@ -1558,7 +1579,7 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
         box.insertBefore(el('p','Linked in Payables · '+(r.order_id.startsWith('qbpo-')?'QuickBooks #'+r.po_number:poLabel(r.po_number)),'moses-link-receipt'),actions);
       }
       if(r.auto_notice){
-        box.insertBefore(el('p','Linked by Moses · '+r.po_number+' · '+r.kind,'hint'),actions);
+        box.insertBefore(el('p','Linked by Moses · '+r.po_number+' · '+(r.packing_source?'Packing slip · Quantities unchanged':r.kind),'hint'),actions);
         actions.append(button('Undo PO link',async()=>{
           if(!confirm('Return this notice to the inbox?'))return;
           try{await post(base+'/cases/'+r.id+'/undo-shipment',{version:r.version});await reload();r=rows.find(i=>i.id===r.id);paint();}catch(e){status.textContent=e.message}

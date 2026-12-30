@@ -403,7 +403,7 @@ def list_orders(request: Request, payables: bool=False, case_link: bool=False, h
                         entry=json.loads(case)
                         order=by_id.get(entry['order_id'])
                         if order is not None and entry.get('inbox_folder')!='Trash':
-                            order.setdefault('shipping_updates',[]).append({k:entry.get(k,'') for k in ('subject','kind','tracking','carrier','created','packing_slip_id','job_number','auto_notice','vendor_order_number')})
+                            order.setdefault('shipping_updates',[]).append({k:entry.get(k,'') for k in ('subject','kind','tracking','carrier','created','packing_slip_id','packing_source','packing_file','job_number','auto_notice','vendor_order_number')})
         elif can_view_prices(request):
             from app.services.pds_native_purchase_orders import payable_orders
             items=payable_orders(request,items,include_external=False)

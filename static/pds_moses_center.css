@@ -446,3 +446,7 @@ body[data-platform=pds] .overlay[data-workspace-drawer]>.drawer>.drawer-bd{paddi
  .moses-thread .moses-mail-content{padding:.6rem}
  .moses-thread .moses-mail-who::after{font-weight:450}
 }
+
+.moses-answer-source:not([hidden]){display:grid;gap:.4rem;margin:.5rem 0 .75rem;padding:.8rem;background:#eff8f6;border:1px solid #c8e4df;border-radius:.6rem;color:#174b45}
+.moses-answer-source a{font-weight:700;color:#175751;text-underline-offset:3px;justify-self:start}
+.moses-answer-source small{line-height:1.45;color:#543719}

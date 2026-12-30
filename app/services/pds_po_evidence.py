@@ -20,15 +20,20 @@ VENDOR_ORDER = re.compile(
     r'\b(?<!purchase )(?<!work )(?<!change )(?:(?:your|sales|supplier|vendor|our) )?order'
     r'(?: confirmation)?[ \t]*(?:number|no\.?|#|:)[ \t]*[:#]?[ \t]*'
     r'(?P<code>[a-z0-9-]{0,20}\d[a-z0-9-]{0,20})\b',re.I)
-VENDOR = re.compile(r'^[ \t]*(?:supplier|vendor|sold by)[ \t]*:[ \t]*([^\r\n|]+)',re.I|re.M)
+VENDOR = re.compile(r'^[ \t]*(?:supplier|vendor|sold by|merchant)[ \t]*:[ \t]*([^\r\n|]+)',re.I|re.M)
+PACKING = re.compile(r"\bpacking[ -](?:slip|list)\b", re.I)
+PACKING_EXCEPTION = re.compile(
+    r"\b(?:invoice|amount\s+due|payment|credit\s+memo|partial|review|discrepanc(?:y|ies)|short[\s-]+shipped|damaged)\b", re.I)
 ACK = re.compile(
     r"\b(?:order (?:confirmation|acknowledg(?:e)?ment|(?:has been |is )?confirmed)|"
+    r"(?:order|purchase order) (?:received|acknowledged|accepted)|confirmation of your (?:purchase )?order|"
     r"we(?:['’]ve| have)? (?:received|confirmed|accepted) your (?:purchase )?order|"
     r"(?:thank you|thanks) for your (?:purchase )?order|"
     r"(?:your (?:purchase )?order|order\s*#\s*[\w-]*\d[\w-]*) (?:has been|was|is) "
     r"(?:submitted for processing|being processed|received|placed|confirmed|accepted))\b", re.I)
 SHIPPED = re.compile(
     r"\b(?:shipment notification|shipment confirmation|shipping confirmation|shipping notification|"
+    r"dispatch confirmation|shipping notice|shipment notice|shipping advice|advance ship(?:ment)? notice|"
     r"shipped|(?:order|package|shipment|parcel) (?:has shipped|is (?:on (?:its|the) way|in transit)|was dispatched))\b", re.I)
 UNSAFE = re.compile(
     r"\?|\b(?:don['’]t|do not|not (?:(?:yet|been) )*(?:processed|shipped|dispatched|delivered|accepted|confirmed)|"
@@ -75,13 +80,18 @@ def codes(text):
 
 
 def classify(kind, subject, latest):
+    if kind=='Service request' and re.fullmatch(r'(?:(?:fwd?|re):\s*)?dispatch confirmation[.! ]*',subject,re.I):
+        # A supplier's dispatch notice may be mistaken for a service call.
+        # Only a bare PO reference is enough to disambiguate this subject.
+        if REFERENCE.fullmatch(latest.strip().rstrip('.')):
+            return 'Shipment'
     if kind not in ('Question','Customer purchase order','Purchase order correspondence','Order confirmation'):
         return kind
     text=clean(subject+'\n'+latest)
     if (not tokens(text) or UNSAFE.search(text) or
             re.search(r'\b(?:invoice|quote|estimate|work order|service request|portal|our purchase order|attached (?:is )?(?:our |the )?(?:PO|purchase order))\b',text,re.I)):
         return kind
-    if SHIPPED.search(text):
+    if SHIPPED.search(text) or PACKING.search(text):
         return 'Shipment'
     if ACK.search(text):
         return 'Order confirmation'
@@ -196,6 +206,35 @@ def resolve(req,items,row,db=None):
         return uncertain
 
 
+def packing(row, order):
+    """Link original evidence, never post quantities or authorize a payable.
+
+    A supplier must match the order. For an internal forward, additionally
+    require a supplier label on the slip or an independently verified vendor.
+    """
+    if (not notices.permitted(row, order) or row.get('warnings') or row.get('pickup_pending')
+            or row.get('mail_signal') or row.get('document_change') or row.get('moses_cc')
+            or row.get('reply_id') or row.get('ticket_override') or row.get('owner')):
+        return None
+    full=clean(tracking.notice_text(row)+'\n'+row.get('body',''))
+    if (not PACKING.search(full) or UNSAFE.search(full) or notices.HOLD.search(full)
+            or PACKING_EXCEPTION.search(full)):
+        return None
+    files=[item for item in row.get('files',[]) if not item.get('signature_image')]
+    if len(files)>1:
+        return None
+    original=files[0] if files else {}
+    if original and (not original.get('id') or not original.get('name','').lower().endswith('.pdf')):
+        return None
+    text=original.get('excerpt','') if original else tracking.notice_text(row)
+    if not PACKING.search(text) or not tokens(text):
+        return None
+    # resolve() has already validated all PO aliases and vendor labels.
+    if row.get('mail_trust')=='office' and not VENDOR.search(text):
+        return None
+    return {'packing_file':original.get('id',''), 'packing_source':order['id'], 'packing_job':order.get('job_id','')}
+
+
 def link_only(row,order):
     """Acknowledge an order or attach a shipping email without creating a parcel or a receipt."""
     if (row.get('warnings') or row.get('mail_signal') or row.get('tracking') or row.get('pickup_pending')
@@ -205,6 +244,8 @@ def link_only(row,order):
     full=clean(latest+'\n'+row.get('body',''))
     if UNSAFE.search(full) or notices.HOLD.search(full):
         return False
+    if PACKING.search(full):
+        return False  # Require independent packing slip evidence, even on a confirmation.
     if row['kind']=='Will-call pickup':
         return bool(re.search(r'\b(?:ready for (?:will[ -]?call|pick[ -]?up|collection)|all set for will[ -]?call|'
                               r'available for pick[ -]?up|will[ -]?call (?:is )?ready)\b',latest,re.I))

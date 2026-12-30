@@ -14,9 +14,13 @@ window.pdsDesktopOrderTicket=function(card,order,info,money,review,expanded=fals
     }
     if(local)box.append(node('p',title+' · '+order.status+' · '+money(order.total)));
     for(const update of order.shipping_updates||[]){
-      const event=update.auto_notice?(update.kind==='Will-call pickup'?'Ready for pickup':'Order confirmed'):'';
+      const event=update.packing_source&&!update.tracking?'Packing slip linked':
+        update.auto_notice?(update.kind==='Will-call pickup'?'Ready for pickup':update.kind==='Shipment'?'Shipment update':'Order confirmed'):'';
       box.append(node('strong',update.subject),node('p',event||[update.carrier,update.tracking||'Tracking not provided'].filter(Boolean).join(' · ')));
-      if(update.packing_slip_id){
+      if(update.packing_file){
+        const link=node('a','View packing slip');link.href='/pds-moses-center/files/'+encodeURIComponent(update.packing_file)+'?preview=true';
+        link.target='_blank';link.rel='noopener';box.append(link);
+      }else if(update.packing_slip_id){
         const link=node('a','View packing slip');link.href='/receipts/'+encodeURIComponent(update.packing_slip_id)+'/file';
         link.target='_blank';link.rel='noopener';box.append(link);
       }

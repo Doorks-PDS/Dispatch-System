@@ -59,7 +59,8 @@ def test_packing_slip_from_authenticated_office_is_read_only_evidence(req):
             return json.loads(db.execute("SELECT data FROM cases WHERE id=?",(ident,)).fetchone()[0])
     good=send()
     assert good.get("packing_source")=="approved",good
-    assert good["state"]=="Review" and good["lane"]=="Parts & shipping" and not good.get("auto_filing")
+    assert good["state"]=="Approved" and good["lane"]=="Parts & shipping" and not good.get("auto_filing")
+    assert good["order_id"]=="approved" and good["auto_notice"] and good["packing_file"]==good["files"][0]["id"]
     assert pds_ticket_mail.Sources(req).links(good)=={job["id"]:"Packing slip"}
     assert len([r for r in good["history"] if r.get("actor")=="Moses"])==1
     for kwargs in [dict(message=note) for note in ("Hold", "PO-76201", "Vendor: Other", "Disregard",

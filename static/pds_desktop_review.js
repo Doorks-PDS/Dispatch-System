@@ -171,8 +171,15 @@ window.PdsDesktopReview = (() => {
           const title=[o.po_number,o.vendor||o.supplier,notice.kind].filter(Boolean).join(' · ');
           list.append(action(title,()=>window.PDSOfficePanels(title,box=>{
             showOrder(box,o);
-            if(!o.desktop_order)for(const item of o.shipping_updates.filter(u=>u.auto_notice))
-              box.append(node('p',[item.created?.slice(0,10),item.kind,item.subject].filter(Boolean).join(' · ')));
+            if(!o.desktop_order)for(const item of o.shipping_updates.filter(u=>u.auto_notice)){
+              const summary=node('p',[item.created?.slice(0,10),item.kind,item.subject].filter(Boolean).join(' · '));
+              if(item.packing_file){
+                const link=node('a','View packing slip');
+                link.href='/pds-moses-center/files/'+encodeURIComponent(item.packing_file)+'?preview=true';
+                link.target='_blank';link.rel='noopener';summary.append(' · ',link);
+              }
+              box.append(summary);
+            }
           })));
         }
         billList.append(list);

@@ -24,6 +24,7 @@ INVOICE_LIMIT = 10 * 1024 * 1024
 
 
 class Draft(BaseModel):
+    answer_revision: str = Field(default='',max_length=64)
     supplier_request: bool | None = None
     version: int = Field(default=0, ge=0)
     to: str = Field(default='', max_length=3400)
@@ -171,7 +172,17 @@ def approver_address(request):
     return ''
 
 
-def save(request, ident, draft, *, reminder=None, case_id=None, estimate_file=None, cc_reviewed=False):
+def _verified_answer(request,case_id,info,recipients):
+    from app.routers.pds_moses_center import database
+    from app.services import pds_customer_answers
+    with database(request) as db:
+        incoming=db.execute('SELECT data FROM cases WHERE id=?',(case_id,)).fetchone()
+    if not incoming:
+        raise HTTPException(409,'Reopen the original customer request before replying.')
+    return pds_customer_answers.verify(request,json.loads(incoming[0]),info,recipients)
+
+
+def save(request, ident, draft, *, reminder=None, case_id=None, estimate_file=None, cc_reviewed=False, answer_info=None):
     path = path_for(request, ident)
     _require_visible(request, dict(invoice_reminder=reminder, estimate_file=estimate_file, case_id=case_id,
                                    subject=draft.subject, body=draft.body))
@@ -198,6 +209,13 @@ def save(request, ident, draft, *, reminder=None, case_id=None, estimate_file=No
         fields['body'] = signed_text(fields['body'], department)
         if case_id or row.get('case_id'):
             fields['case_id'] = case_id or row['case_id']
+            if answer_info:
+                fields['customer_answer']=answer_info
+            elif draft.answer_revision or row.get('customer_answer'):
+                expected={'revision':draft.answer_revision} if draft.answer_revision else row['customer_answer']
+                fields['customer_answer']=_verified_answer(request,fields['case_id'],expected,to+cc)['info']
+            if fields.get('customer_answer',{}).get('copy') and fields['attachments']:
+                raise HTTPException(409,'Only the original PDF can accompany this copy request.')
             fields['reply_to'] = 'moses@prioritydoors.com'
         elif reminder or row.get('invoice_reminder'):
             fields['cc'] = routing.reminder_copies(to)
@@ -245,6 +263,9 @@ def submit(request, ident, version):
             identity['reply_to'] = 'moses@prioritydoors.com'
         if any(row[k] != v for k, v in identity.items()):
             raise HTTPException(409, 'The sending identity changed. Save and review the message again.')
+        answer=None
+        if row.get('customer_answer'):
+            answer=_verified_answer(request,row['case_id'],row['customer_answer'],row['to']+row['cc'])
         transport.ready(row['from'])
         if len(_mailboxes(row['reply_to'], field='Reply-To')) != 1:
             raise HTTPException(422, 'Configure a valid PDS reply-to address.')
@@ -252,6 +273,12 @@ def submit(request, ident, version):
         parts = attachments(request, [a['id'] for a in row['attachments']], contents=True,invoice_file=invoice_file)
         if [a['sha256'] for a in parts] != [a['sha256'] for a in row['attachments']]:
             raise HTTPException(409, 'Review the changed attachments before sending.')
+        if answer and answer['attachment']:
+            # The draft stores the approved digest. Re-read the exact original only in memory.
+            if parts or answer['info']['copy']!=row['customer_answer'].get('copy'):
+                raise HTTPException(409,'Review the original PDF again before sending.')
+            name,raw=answer['attachment']
+            parts.append(dict(**answer['info']['copy'],mime='application/pdf',size=len(raw),content=raw))
         if row.get('estimate_file'):
             name = row['estimate_file']
             estimate_path = request.app.state.documents_store.dir / name

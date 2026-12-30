@@ -82,7 +82,12 @@ class Sources:
             if ident and ident not in links:
                 links[ident] = reason
         add(row.get("job_id"), "Linked work")
-        add(self.po_job(row.get("order_id")), "Purchase order")
+        if row.get("packing_source") and row.get("order_id"):
+            po=self.get("pds_purchase_orders/records.json",row["packing_source"])
+            if row["order_id"]==row["packing_source"] and po.get("po_number")==row.get("po_number") and po.get("job_id")==row.get("packing_job"):
+                add(po.get("job_id"),"Packing slip")
+        else:
+            add(self.po_job(row.get("order_id")), "Purchase order")
         for field,path,label in (("bill_id","accounting_ledger/pds/bills.json","Supplier bill"),
                                   ("expense_id","receipts/receipts.json","Receipt")):
             record = self.get(path,row.get(field))
@@ -134,7 +139,7 @@ def ticket_mail(req:Request, response:Response, job_id:str):
     # Fetch a small projection, never thread text, draft text, notes or binary attachments.
     fields = ("id","subject","kind","state","channel","created","sender","original_sender","inbox_folder",
               "platform","reply_example","job_id","order_id","bill_id","expense_id","reply_job_id",
-              "ticket_override","ticket_detached","reply_id","packing_source","po_number","packing_slip_id")
+              "ticket_override","ticket_detached","reply_id","packing_source","po_number","packing_slip_id","packing_job")
     columns = ",".join("json_extract(data,'$."+field+"')" for field in fields)
     sql = ("SELECT id,"+columns+" FROM cases WHERE json_extract(data,'$.job_id')=? OR "
            "json_extract(data,'$.reply_job_id')=? OR json_extract(data,'$.ticket_override')=? OR "

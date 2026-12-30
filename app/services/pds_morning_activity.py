@@ -33,6 +33,8 @@ def completed(db,start,end):
             label='Estimating visit'
         elif row.get('auto_open_work') and row.get('job_id') and row.get('job_number'):
             label='Job in Open Work'
+        elif row.get('packing_source') and row.get('order_id') and row.get('auto_notice'):
+            label='Packing slip'
         elif row.get('auto_shipment') and row.get('order_id') and row.get('po_number'):
             label='PO shipment update'
         elif row.get('auto_notice') and row.get('order_id') and row.get('po_number'):
