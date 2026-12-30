@@ -1,6 +1,10 @@
 /* Atlas public storefront: real demos and a short inquiry. No business-data access. */
 (() => {
   'use strict';
+  const studyNotes = document.querySelector('#research .atlas-evidence');
+  studyNotes?.addEventListener('toggle', () => {
+    if (!studyNotes.open) studyNotes.querySelector('video')?.pause();
+  });
   const form = document.getElementById('lead');
   if (location.pathname === '/software' && location.hash) {
     const key = location.hash.slice(1);
