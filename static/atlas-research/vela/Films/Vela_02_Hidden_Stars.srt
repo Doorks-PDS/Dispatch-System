@@ -1,0 +1,50 @@
+1
+00:00:00,200 --> 00:00:03,820
+Could two hidden stars
+look like a black hole?
+
+2
+00:00:04,150 --> 00:00:08,950
+We took forty-one real spectra
+of a red giant from Gaia.
+
+3
+00:00:09,310 --> 00:00:11,896
+A spectrum spreads out starlight,
+
+4
+00:00:11,896 --> 00:00:14,560
+revealing a pattern of dark lines.
+
+5
+00:00:14,970 --> 00:00:19,850
+We added the moving lines
+of two simulated stars.
+
+6
+00:00:20,260 --> 00:00:22,921
+Together, they
+supplied just over one
+
+7
+00:00:22,921 --> 00:00:25,370
+percent of the light in this band.
+
+8
+00:00:25,850 --> 00:00:30,120
+Then we tried to find them,
+nine hundred different ways.
+
+9
+00:00:30,610 --> 00:00:32,793
+Even when we knew where to look,
+
+10
+00:00:32,793 --> 00:00:35,110
+the signals overlapped with noise.
+
+11
+00:00:35,520 --> 00:00:39,080
+So the two stars could
+still be hiding there.
+

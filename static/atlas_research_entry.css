@@ -51,7 +51,7 @@
   place-items: center;
   border-radius: inherit;
   background: linear-gradient(90deg,#07192a 1%,#07192acc 18%,transparent 53%),
-              url('/static/atlas-research/hero.jpg') center / cover;
+              url('/static/atlas-research/vela/2MASS.png') center / cover;
   color: #ffc87c;
 }
 .atlas-target span {
@@ -195,7 +195,7 @@
     background-size: cover;
     background-image: linear-gradient(0deg,#07192a,transparent 55%),
                       linear-gradient(90deg,#07192a,transparent 58%),
-                      url('/static/atlas-research/hero.jpg');
+                      url('/static/atlas-research/vela/2MASS.png');
   }
   .atlas-target svg { width: 50px; height: 50px; }
   .atlas-research-feature .eyebrow { font-size: 10px; letter-spacing: 1.3px; gap: 6px; }

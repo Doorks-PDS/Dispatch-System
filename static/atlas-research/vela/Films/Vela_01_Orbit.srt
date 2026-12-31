@@ -1,0 +1,43 @@
+1
+00:00:00,200 --> 00:00:03,960
+Why does this red giant
+keep changing speed?
+
+2
+00:00:04,250 --> 00:00:08,970
+Each dot is a measurement
+from the Gaia space telescope.
+
+3
+00:00:09,350 --> 00:00:13,440
+The pattern repeats about every
+three and three quarter years.
+
+4
+00:00:13,930 --> 00:00:16,483
+The giant and its unseen companion
+
+5
+00:00:16,483 --> 00:00:18,740
+orbit a common center of mass.
+
+6
+00:00:19,200 --> 00:00:23,640
+Could a black hole be pulling
+on the giant? Possibly.
+
+7
+00:00:24,040 --> 00:00:28,830
+But two stars orbiting each other
+could produce the same pull.
+
+8
+00:00:29,200 --> 00:00:34,390
+And the giant is so bright
+that it could hide them both.
+
+9
+00:00:34,950 --> 00:00:39,480
+So we tried to hide two
+stars in the real data.
+

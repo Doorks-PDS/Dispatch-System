@@ -1,0 +1,39 @@
+1
+00:00:00,160 --> 00:00:03,960
+What are the odds this giant is
+orbiting a black hole?
+
+2
+00:00:04,250 --> 00:00:09,500
+We tried a simpler question. Can the
+wobble tell two explanations apart?
+
+3
+00:00:09,880 --> 00:00:14,830
+In one model, a single dark object
+pulls on the giant.
+
+4
+00:00:15,080 --> 00:00:19,760
+In the other, two smaller stars share
+exactly the same mass.
+
+5
+00:00:20,020 --> 00:00:25,400
+Their light shifts the position we
+measure, but only by a little.
+
+6
+00:00:25,750 --> 00:00:31,020
+We simulated both cases equally often,
+with errors like the ones in the data.
+
+7
+00:00:31,400 --> 00:00:36,870
+Our test picked the right answer about
+fifty-nine percent of the time.
+
+8
+00:00:37,230 --> 00:00:41,600
+That tells us how well the test works.
+The companion is still a mystery.

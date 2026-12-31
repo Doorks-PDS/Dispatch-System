@@ -1,0 +1,48 @@
+1
+00:00:00,200 --> 00:00:04,290
+How do we know this
+giant is really moving?
+
+2
+00:00:04,580 --> 00:00:09,420
+Split its light into a spectrum,
+and you’ll see dark lines.
+
+3
+00:00:09,830 --> 00:00:14,720
+Here’s one of them, measured
+as the star moves away from us.
+
+4
+00:00:15,060 --> 00:00:19,700
+When the star recedes faster,
+the line shifts toward the red.
+
+5
+00:00:20,150 --> 00:00:25,410
+But what if one line is
+giving us the wrong speed?
+
+6
+00:00:25,780 --> 00:00:30,340
+We covered up the strongest lines
+and measured the weaker ones.
+
+7
+00:00:30,660 --> 00:00:32,935
+They still showed a swing of about
+
+8
+00:00:32,935 --> 00:00:35,540
+twelve kilometers
+per second, each way.
+
+9
+00:00:35,880 --> 00:00:38,251
+That strengthens the
+case for the orbit.
+
+10
+00:00:38,251 --> 00:00:40,330
+What’s pulling on it is still open.
+

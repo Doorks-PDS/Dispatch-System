@@ -1,0 +1,40 @@
+1
+00:00:00,200 --> 00:00:03,800
+How could two stars hide in a single
+point of light?
+
+2
+00:00:04,040 --> 00:00:08,700
+Imagine this red giant has two smaller
+stars orbiting each other beside it.
+
+3
+00:00:09,000 --> 00:00:14,040
+In one model, they supply just one
+percent of the light in this red band.
+
+4
+00:00:14,420 --> 00:00:19,820
+Move into the blue, and together they
+supply about ten percent.
+
+5
+00:00:20,150 --> 00:00:25,750
+Sounds easier. But in that blue
+window, far fewer photons reach us.
+
+6
+00:00:26,060 --> 00:00:31,430
+So here’s the test. Split the light
+into a spectrum on several nights.
+
+7
+00:00:31,680 --> 00:00:36,530
+Look for two faint sets of lines
+moving in opposite directions.
+
+8
+00:00:36,860 --> 00:00:42,520
+If those lines trade places again and
+again, we could finally see what’s
+pulling on the giant.

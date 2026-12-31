@@ -1,0 +1,44 @@
+1
+00:00:00,200 --> 00:00:04,400
+Which star is changing the light we
+see in Vela?
+
+2
+00:00:04,650 --> 00:00:09,240
+We lined up fifty-seven groups of
+measurements from the Gaia telescope.
+
+3
+00:00:09,600 --> 00:00:13,620
+As the system gets fainter, it also
+gets a little redder.
+
+4
+00:00:14,040 --> 00:00:19,840
+In one model, a cooler patch on the
+giant could explain both changes.
+
+5
+00:00:20,120 --> 00:00:24,600
+It would cover about two percent of
+the disk we see.
+
+6
+00:00:24,950 --> 00:00:30,040
+If two hidden stars caused the whole
+change by dimming together,
+
+7
+00:00:30,310 --> 00:00:34,260
+we’d expect a much bigger shift in
+color in that model.
+
+8
+00:00:34,600 --> 00:00:38,830
+That points us back to the giant. We
+haven’t seen a spot.
+
+9
+00:00:39,160 --> 00:00:42,700
+And the source of the pull is still a
+separate question.

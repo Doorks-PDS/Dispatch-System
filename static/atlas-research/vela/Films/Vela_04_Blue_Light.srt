@@ -1,0 +1,49 @@
+1
+00:00:00,200 --> 00:00:03,970
+Could blue light tell us
+what's pulling on this giant?
+
+2
+00:00:04,300 --> 00:00:06,752
+A telescope in Chile captured
+
+3
+00:00:06,752 --> 00:00:09,620
+this image using a near-UV filter.
+
+4
+00:00:09,980 --> 00:00:14,300
+Hot stars stand out at
+these shorter wavelengths.
+
+5
+00:00:14,790 --> 00:00:17,573
+We tried seventy-two versions of
+
+6
+00:00:17,573 --> 00:00:20,270
+a model with one hot companion.
+
+7
+00:00:20,690 --> 00:00:25,150
+Even the closest predicted about
+twenty percent too much light.
+
+8
+00:00:25,560 --> 00:00:27,910
+Two smaller stars could hide more
+
+9
+00:00:27,910 --> 00:00:30,120
+easily. So could a dark object.
+
+10
+00:00:30,550 --> 00:00:34,920
+To tell them apart, we'd look
+for two sets of moving lines.
+
+11
+00:00:35,360 --> 00:00:39,600
+For now, the orbit is clear. The
+companion is still a mystery.
+

@@ -1,0 +1,55 @@
+1
+00:00:00,260 --> 00:00:04,180
+Could this giant star have
+a planet we’ve missed?
+
+2
+00:00:04,510 --> 00:00:07,176
+Imagine a planet the size of Jupiter
+
+3
+00:00:07,176 --> 00:00:09,330
+crossing the face of the Sun.
+
+4
+00:00:09,650 --> 00:00:13,500
+It would block about one
+percent of the light.
+
+5
+00:00:13,900 --> 00:00:18,780
+Now put that same planet
+in front of our red giant.
+
+6
+00:00:19,110 --> 00:00:23,880
+In this model, the dip shrinks
+to just six parts per million.
+
+7
+00:00:24,180 --> 00:00:26,639
+So we added artificial
+transits to real
+
+8
+00:00:26,639 --> 00:00:29,160
+measurements from
+NASA’s TESS telescope.
+
+9
+00:00:29,530 --> 00:00:31,888
+Even with the timing supplied, that
+
+10
+00:00:31,888 --> 00:00:34,180
+tiny shadow was lost in the noise.
+
+11
+00:00:34,490 --> 00:00:37,043
+We found no convincing
+planet signal.
+
+12
+00:00:37,043 --> 00:00:39,120
+A planet could still be there.
+

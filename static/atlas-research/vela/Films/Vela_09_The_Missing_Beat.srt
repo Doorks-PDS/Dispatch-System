@@ -1,0 +1,47 @@
+1
+00:00:00,200 --> 00:00:02,000
+Can two rhythms sound like one?
+
+2
+00:00:02,490 --> 00:00:07,790
+A red giant in Vela seems to brighten
+and fade every four hundred and forty
+days.
+
+3
+00:00:08,060 --> 00:00:12,060
+So we tried an experiment. We made a
+simulated star.
+
+4
+00:00:12,320 --> 00:00:18,090
+Its brightness changes every four
+hundred and fifty-seven days, exactly
+three times per orbit.
+
+5
+00:00:18,420 --> 00:00:23,560
+We added a smaller yearly wave and
+sampled the light on the dates Gaia
+observed.
+
+6
+00:00:23,850 --> 00:00:26,740
+Then we asked the computer to find
+just one rhythm.
+
+7
+00:00:27,140 --> 00:00:30,160
+It came back with four hundred and
+forty-three days.
+
+8
+00:00:30,530 --> 00:00:36,860
+That’s close to what we measured, even
+though we never put that rhythm into
+the simulation.
+
+9
+00:00:37,260 --> 00:00:40,640
+We still need to find out what sets
+the timing.

@@ -6,7 +6,7 @@
   <meta name="atlas-page-revision" content="atlas-806">
   {% if page == "home" %}
   {% set title = "Astronomy, AI research and interactive experiments" %}
-  {% set description = "Explore Aquila’s Lantern through five short films, telescope data and interactive models. Try an AI evidence check or explore Atlas training and software." %}
+  {% set description = "Explore Vela Field Notes and Aquila’s Lantern through short films, telescope data and interactive models. Discover Atlas AI training and software." %}
   {% else %}
   {% set description = "Explore self-paced AI courses, bring hands-on training to your office, or plan custom software around the way your team works." %}
   {% endif %}
@@ -17,7 +17,7 @@
   <meta property="og:type" content="website">
   <meta property="og:title" content="{{ title }} | Atlas AI">
   <meta property="og:description" content="{{ description }}">
-  <meta property="og:image" content="https://dispatch-system-pl8q.onrender.com{{ '/static/atlas-research/hero.jpg' if page == 'home' else '/static/atlas_courses/workshop.webp' if page == 'learning' else '/static/atlas_hero_mountains.webp' }}">
+  <meta property="og:image" content="https://dispatch-system-pl8q.onrender.com{{ '/static/atlas-research/vela/2MASS.png' if page == 'home' else '/static/atlas_courses/workshop.webp' if page == 'learning' else '/static/atlas_hero_mountains.webp' }}">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="stylesheet" href="/static/atlas_storefront_612.css?v=806-blog2">
   {% if page == 'learning' %}<link rel="stylesheet" href="/static/atlas_courses/catalog.css?v=lang1">{% endif %}
@@ -26,7 +26,7 @@
   <script defer src="/static/atlas_courses/workshop-catalog.js?v=1"></script>
   {% endif %}
   <link rel="stylesheet" href="/static/atlas_moses_public.css">
-  <link rel="stylesheet" href="/static/atlas_research_entry.css?v=6">
+  <link rel="stylesheet" href="/static/atlas_research_entry.css?v=7">
   {% if page == 'learning' %}
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"CollectionPage","name":"Atlas Learning Center","description":"Business AI workshops, self-paced courses and instructor-led training.","publisher":{"@type":"Organization","name":"Saddleback Design Co."}}</script>
   {% elif page == 'home' %}
@@ -65,10 +65,10 @@
       </svg>
       Featured research
     </p>
-    <h1 id="atlas-research-title">Aquila’s Lantern</h1>
-    <p>What pulls this red giant around its 3.7‑year orbit? Two faint stars could explain the motion. A black hole remains unconfirmed.</p>
+    <h1 id="atlas-research-title">Vela Field Notes</h1>
+    <p>What moves this red giant? Follow its 3.76-year orbit in twelve short films and see how two faint stars could hide in its glare.</p>
     <div class="atlas-research-links">
-      <a class="button light" href="/static/atlas-research/index.html">Open study <span aria-hidden="true">→</span></a>
+      <a class="button light" href="/static/atlas-research/vela/index.html">Open study <span aria-hidden="true">→</span></a>
       <a href="/static/atlas-research/library.html">Browse research</a>
     </div>
   </div>
@@ -77,27 +77,28 @@
       <circle cx="40" cy="40" r="26"/>
       <path d="M40 2v16m0 44v16M2 40h16m44 0h16"/>
     </svg>
-    <span>Gaia 4504239959788703744</span>
+    <span>Gaia 5308690388015620608</span>
   </div>
   <details class="atlas-evidence">
-    <summary><svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="m3 1 11 7-11 7z"/></svg> 38-second film &amp; study notes</summary>
+    <summary><svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="m3 1 11 7-11 7z"/></svg> 40-second film &amp; study notes</summary>
     <div class="evidence-records">
       <figure>
-        <video controls playsinline preload="none" poster="/static/atlas-research/Lensing.jpg" width="270" height="480"
-               aria-label="Can gravity reveal the companion? A narrated diagram film with on-screen text"
-               src="/static/atlas-research/Atlas_Lantern_Reel.mp4">
-          <a href="/static/atlas-research/Atlas_Lantern_Reel.mp4">Watch the film (MP4)</a>
+        <video controls playsinline preload="none" poster="/static/atlas-research/vela/Films/Vela_01_Orbit.jpg" width="270" height="480"
+               aria-label="What moves this giant? A narrated film with on-screen captions"
+               src="/static/atlas-research/vela/Films/Vela_01_Orbit.mp4">
+          <a href="/static/atlas-research/vela/Films/Vela_01_Orbit.mp4">Watch the film (MP4)</a>
         </video>
-        <figcaption>AI narration · <a href="/static/atlas-research/index.html#lensing-script">Transcript</a></figcaption>
+        <figcaption>AI narration · <a href="/static/atlas-research/vela/index.html#transcript1">Transcript</a></figcaption>
       </figure>
       <div>
-        <h2 id="evidence-title">Did the star brighten by 0.0038%?</h2>
-        <div>Imagine an AI summary said it did. The figure comes from a simulation of a compact object passing directly in front of the star. We found no such flash in the data.</div>
+        <h2 id="evidence-title">One dark object or two faint stars?</h2>
+        <div>Gaia measured the changing speed of a giant in Vela. Both explanations could account for its motion. Try changing the giant’s mass to see how much pull the companion would need to exert.</div>
         <div class="model-links">
-          <a href="/static/atlas-research/Lantern_Lensing.html">Try the model</a>
-          <a href="/static/atlas-research/index.html#gravity">Inspect the evidence</a>
+          <a href="/static/atlas-research/vela/Vela_Mass_Lab.html">Try the model</a>
+          <a href="/static/atlas-research/vela/Vela_Field_Notes.pdf">Read the paper</a>
         </div>
-        <p>Candidate selected by <a href="https://doi.org/10.1051/0004-6361/202557587">Müller-Horn et al. (2026)</a>. Sky image from Pan-STARRS1 via CDS. ESA Gaia and DPAC, NASA Swift via HEASARC and NRAO VLASS via CADC. FEROS spectra from the MPG/ESO 2.2 m telescope at La Silla, programme 115.28K4.001. Based on data obtained from the ESO Science Archive Facility with DOI: <a href="https://doi.eso.org/10.18727/archive/24">10.18727/archive/24</a>. <a href="/static/atlas-research/index.html#credits">All sources</a></p>
+        <p>Exploratory working paper with AI assistance. The companion remains unidentified. Orbit data from ESA/Gaia/DPAC. Infrared field from 2MASS, a joint project of the University of Massachusetts and IPAC/Caltech funded by NASA and NSF. <a href="/static/atlas-research/vela/index.html#credits">All sources</a></p>
+        <p>Earlier study &nbsp; · &nbsp; <a href="/static/atlas-research/index.html">Aquila’s Lantern</a></p>
       </div>
     </div>
   </details>

@@ -1,0 +1,50 @@
+1
+00:00:00,200 --> 00:00:04,200
+If two stars are hiding here,
+why don't we see eclipses?
+
+2
+00:00:04,620 --> 00:00:06,768
+We looked for repeating dips in
+
+3
+00:00:06,768 --> 00:00:09,120
+eight sectors of NASA’s TESS data.
+
+4
+00:00:09,520 --> 00:00:13,890
+A seven day pattern stood out.
+Then we checked the timing.
+
+5
+00:00:14,300 --> 00:00:17,037
+Some of the deepest dips came right
+
+6
+00:00:17,037 --> 00:00:19,620
+at the edges of gaps in the data.
+
+7
+00:00:20,040 --> 00:00:23,570
+When we trimmed those
+edges, the pattern weakened.
+
+8
+00:00:24,040 --> 00:00:28,630
+So we simulated twenty-four
+thousand ways a pair could orbit.
+
+9
+00:00:29,090 --> 00:00:31,794
+Only about one in ten
+passed our eclipse
+
+10
+00:00:31,794 --> 00:00:34,230
+test, even with the timing supplied.
+
+11
+00:00:34,670 --> 00:00:39,980
+Most pairs never line up for an
+eclipse from our point of view.
+
