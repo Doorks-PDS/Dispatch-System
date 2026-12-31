@@ -10,6 +10,15 @@
   <title>Aquila’s Lantern · Atlas AI Research</title>
   <link rel="stylesheet" href="research.css">
   <script defer src="research.js"></script>
+  <meta property="og:image" content="https://dispatch-system-pl8q.onrender.com/static/atlas-research/Aquilas_Lantern.jpg">
+  <style>
+    #feature{display:grid;grid-template-columns:minmax(0,1.9fr) minmax(0,1fr);gap:4%;align-items:center;padding-block:clamp(32px,5vw,70px);border-top:1px solid var(--line)}
+    #feature video{aspect-ratio:16/9;margin:0}
+    #feature h2{font-size:clamp(32px,3.1vw,44px)}
+    #feature .actions{margin-top:12px;gap:4px 18px}
+    #feature .note{font-size:14px}
+    @media(max-width:900px){#feature{grid-template-columns:1fr;gap:22px}}
+  </style>
 </head>
 <body id="top">
   <a class="skip" href="#main">Skip to the study</a>
@@ -41,7 +50,8 @@
           <p style="font-size:0.98rem;line-height:1.5">An exploratory study of a candidate from <a style="color:inherit;text-decoration:underline" href="https://doi.org/10.1051/0004-6361/202557587">Müller-Horn et al. (2026)</a>. This working paper has yet to undergo peer review.</p><p class="lead">The red giant completes an orbit every 3.7 years. Is it circling two faint stars, a neutron star or a black hole?</p>
           <div class="actions">
             <a class="button" href="Lantern_Mass.pdf">Read the study <span>PDF</span></a>
-            <a class="watch" href="#gravity"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><circle cx="12" cy="12" r="10.8" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M10 7.5L17 12 10 16.5Z" fill="currentColor"/></svg>Watch the reel</a>
+            <a class="watch" href="#feature"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><circle cx="12" cy="12" r="10.8" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M10 7.5L17 12 10 16.5Z" fill="currentColor"/></svg>Watch the film · 3:10</a>
+            <a href="#gravity">Watch the reel</a>
             <a href="Lantern_Lensing.html">Try the model →</a><a href="library.html">Research library</a>
           </div>
         </div>
@@ -55,6 +65,28 @@
         </figure>
       </div>
     </section>
+
+    <section class="wrap" id="feature" aria-labelledby="feature-title">
+      <video id="aquila-film" controls playsinline preload="none" width="1280" height="720"
+             poster="Aquilas_Lantern.jpg" src="Aquilas_Lantern.mp4" aria-label="Aquila’s Lantern" aria-describedby="feature-note">
+        <track kind="captions" srclang="en" label="English" src="Aquilas_Lantern.vtt">
+        <a href="Aquilas_Lantern.mp4">Open the film</a>
+      </video>
+      <div>
+        <p class="kicker"><span>Full film</span><span>03:10</span></p>
+        <h2 id="feature-title">A black hole in hiding?</h2>
+        <p>Three nights in Chile put the orbit to the test. Follow the search for an eclipse and see how blue light could reveal two faint stars.</p>
+        <p class="note" id="feature-note">AI narration and captions. Simulations illustrate possible orbits. The panels compare early measurements with revision 5. The companion remains unidentified.</p>
+        <div class="actions"><a href="Aquilas_Lantern.mp4">Open film</a><a href="Lantern_Mass.pdf">Read revision 5</a><a href="#films">Short films ↓</a></div>
+      </div>
+    </section>
+    <script>
+      document.addEventListener('play', function(event) {
+        if (event.target.tagName === 'VIDEO') document.querySelectorAll('main video').forEach(function(v) {
+          if (v !== event.target && !v.paused) v.pause();
+        });
+      }, true);
+    </script>
 
     <section id="gravity" aria-labelledby="gravity-title">
       <div class="wrap chapter split swift"><div class="explain">
